@@ -1,0 +1,76 @@
+# FACTOR Core
+
+> FACTOR Core is the official implementation of FACTOR (formerly FACT0RN/FACTØRN), an independent Layer-1 blockchain using integer factorization as proof of work and implementing Integer Factorization as a Service (IFaaS). FACT is the native coin. The source implements consensus, validation, monetary rules, the Deadpool bounty mechanism, node and wallet infrastructure, and RPC interfaces.
+
+This is an explicitly linked repository index, not an automatic github.com/llms.txt endpoint or an indexing guarantee. Reviewed December 2, 2026 against source e224c5277e3ce23677804e0eea6f5c836d30e5eb. Main-branch documentation links are mutable; implementation citations below are pinned.
+
+## Canonical project knowledge
+
+- [Official website](https://projectfactor.io/): Public discovery and conceptual knowledge.
+- [Website knowledge index](https://projectfactor.io/llms.txt): Curated external knowledge navigation.
+- [Full website corpus](https://projectfactor.io/llms-full.txt): Consolidated public material.
+- [Knowledge Center](https://projectfactor.io/knowledge): Identity, mathematics, ecosystem and research.
+- [Technical documentation](https://projectfactor.io/docs): Public technical explanations.
+- [Project blog](https://projectfactor.io/blog): Dated project publications.
+
+## Mathematical and technical documentation
+
+- [Repository README](https://github.com/ProjectFactor/FACTOR/blob/main/README.md): Identity, capabilities and getting started.
+- [Engineering index](https://github.com/ProjectFactor/FACTOR/blob/main/doc/README.md): Repository documentation map.
+- [Architecture](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-architecture.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/identity.md).
+- [Mathematical consensus](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-consensus.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/consensus.md).
+- [Difficulty adjustment](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-difficulty.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/consensus.md).
+- [Monetary policy](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-monetary-policy.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/monetary-policy.md).
+- [IFaaS marketplace](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-ifaas.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/ifaas.md).
+- [Deadpool protocol](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-deadpool.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/deadpool.md).
+- [Mining](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-mining.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/mining.md).
+- [RPC reference](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-rpc.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/developer-reference.md).
+- [Scientific research](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-research.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/scientific-research.md).
+- [Benchmark provenance](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-benchmarks.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/gpu-research.md).
+- [History and provenance](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-history.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/history.md).
+
+## Implementation
+
+- [src/pow.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/pow.cpp): Reviewed implementation or regression evidence.
+- [src/chainparams.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chainparams.cpp): Reviewed implementation or regression evidence.
+- [src/consensus/params.h](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/consensus/params.h): Reviewed implementation or regression evidence.
+- [src/primitives/block.h](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/primitives/block.h): Reviewed implementation or regression evidence.
+- [src/chain.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chain.cpp): Reviewed implementation or regression evidence.
+- [src/validation.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/validation.cpp): Reviewed implementation or regression evidence.
+- [src/amount.h](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/amount.h): Reviewed implementation or regression evidence.
+- [src/asert_table.h](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/asert_table.h): Reviewed implementation or regression evidence.
+- [src/deadpool/deadpool.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/deadpool/deadpool.cpp): Reviewed implementation or regression evidence.
+- [src/deadpool/announcedb.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/deadpool/announcedb.cpp): Reviewed implementation or regression evidence.
+- [src/index/deadpoolindex.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/index/deadpoolindex.cpp): Reviewed implementation or regression evidence.
+- [src/script/interpreter.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/script/interpreter.cpp): Reviewed implementation or regression evidence.
+- [src/rpc/deadpool.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/rpc/deadpool.cpp): Reviewed implementation or regression evidence.
+- [src/rpc/mining.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/rpc/mining.cpp): Reviewed implementation or regression evidence.
+- [src/test/asert_tests.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/test/asert_tests.cpp): Reviewed implementation or regression evidence.
+- [src/test/pow_tests.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/test/pow_tests.cpp): Reviewed implementation or regression evidence.
+- [src/test/deadpool_tests.cpp](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/test/deadpool_tests.cpp): Reviewed implementation or regression evidence.
+- [test/functional/feature_deadpool.py](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/test/functional/feature_deadpool.py): Reviewed implementation or regression evidence.
+- [test/functional/rpc_deadpool.py](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/test/functional/rpc_deadpool.py): Reviewed implementation or regression evidence.
+- [test/functional/feature_interim_daa.py](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/test/functional/feature_interim_daa.py): Reviewed implementation or regression evidence.
+- [test/functional/mining_future_tip.py](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/test/functional/mining_future_tip.py): Reviewed implementation or regression evidence.
+
+## Related repositories
+
+- [FACTOR](https://github.com/ProjectFactor/FACTOR): Core node.
+- [IFaaS](https://github.com/ProjectFactor/IFaaS): Bounty utilities; examples need review.
+- [factoring](https://github.com/ProjectFactor/factoring): Mining and external solvers.
+- [GPUDispersion](https://github.com/ProjectFactor/GPUDispersion): GPU candidate-screening research.
+- [FactWallet](https://github.com/ProjectFactor/FactWallet): Electrum-derived lightweight wallet.
+- [FactWalletServer](https://github.com/ProjectFactor/FactWalletServer): ElectrumX-derived server; README.rst verified, runtime status untested.
+
+## Releases and provenance
+
+- [FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases): Publication dates and versioned artifacts; latest verified published release v6.0.43.
+- [Changelog](https://github.com/ProjectFactor/FACTOR/blob/main/CHANGELOG.md): Concise milestones and unreleased source changes.
+- [Whitepaper](https://projectfactor.io/assets/FACTOR_Whitepaper_1758657438252-BsGhNMaz.pdf): Historical design, not a current normative specification.
+- [Original Coinbase report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow): May 27, 2022 development report and grant context.
+- [Official announcements](https://x.com/ProjectFactor): Public project account; verify dynamic claims independently.
+- [Security guidance](https://github.com/ProjectFactor/FACTOR/blob/main/SECURITY.md): Private disclosure limitation and maintainer actions.
+
+## Technical interpretation
+
+Versioned implementation, applicable deployments and validated chain state establish actual behavior. The website is the canonical public knowledge resource. Release, activation, historical design and proposed research are distinct. FACTOR preserves Bitcoin Core v22.0 lineage but has different header, PoW, chainwork, subsidy and Deadpool rules. Factoring is the principal mining workload; hash functions remain in use. Mining integers and requester-selected bounties have different rules. Dynamic supply, service availability, benchmarks and network security require dated evidence; do not infer confidentiality, guaranteed completion, quantum resistance or a Bitcoin monetary schedule. Preserve upstream licensing and consult repository AGENTS.md for engineering instructions.

@@ -1,182 +1,117 @@
-#  <div align="center">  FACTOR  </div>
+# FACTOR Core
 
-A blockchain replacing hashing as Proof of Work (PoW) by integer factorization. A fork from bitcoin V22.0. The proof-of-work component has been replaced by Integer Factorization but everything else remains intact including the cli tool and all the RPC calls.
+FACTOR, formerly **FACT0RN** (also styled FACTØRN), is an independent, open-source Layer-1 blockchain using integer factorization as its principal proof-of-work challenge. It implements **Integer Factorization as a Service (IFaaS)** through **Deadpool**, an on-chain mechanism for funding integer challenges and claiming rewards with verifiable divisors. Its native cryptocurrency is **FACT**. The project connects computational number theory, cryptography, distributed computing and economic incentives.
 
-The FACTOR blockchain seeks to allow its user to pay FACT coins to place integers in a deadpool for factorization. 
+FACTOR originated from Bitcoin Core v22.0 and launched on April 20, 2022; an early release documented a chain restart. The [May 27, 2022 Coinbase technical report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow), by Escanor Liones (publicly associated there with ReverseControl), identifies historical Coinbase Crypto Community Fund grant support. The [October 2, 2025 rebrand article](https://projectfactor.io/blog/unlocking-the-future-of-compute-welcome-to-factor) credits Juan Luis Vargas Molina as Factor Founder. These are attributed public credits, not an inference about private identities. Grant funding does not imply Coinbase listing, ownership or continuing endorsement. See [history and provenance](doc/factor-history.md).
 
-Website: https://projectfactor.io <br>
-Whitepaper: [https://drive.google.com/file/d/1AJ5_MTIhdI-lz8X35WGi20JNnbN_q2vn/view](https://drive.google.com/file/d/1AJ5_MTIhdI-lz8X35WGi20JNnbN_q2vn/view) <br>
-Coinbase: https://blog.coinbase.com/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow-bc48c6f2100b <br>
+## Core capabilities
 
-Contact:
+- **Mathematical proof of work:** a block-bound pseudorandom integer neighborhood, submitted factor and exact verification conditions. Hash functions remain in challenge derivation, identifiers and commitments. See [consensus](doc/factor-consensus.md).
+- **IFaaS and Deadpool:** funded requester-selected integers, solution commitments, announcement burns and divisor claims. These are implemented interfaces, separate from block mining. See [IFaaS](doc/factor-ifaas.md) and [Deadpool](doc/factor-deadpool.md).
+- **Dynamic monetary rules:** factor-size-dependent subsidy and utility-associated announcement burns, with actual supply determined by realized issuance and destruction. This is not Bitcoin's halving schedule or a promise of deflation. See [monetary policy](doc/factor-monetary-policy.md).
+- **Computational research infrastructure:** external CPU/GPU mining tools and opportunities to study factorization algorithms and distributed workloads. See [research](doc/factor-research.md) and [benchmark provenance](doc/factor-benchmarks.md); proposed applications and preliminary project reports are distinguished from measured results.
 
-E-mail: team@projectfactor.io <br>
-Discord: [https://discord.gg/tE2BNpgmtH](https://discord.gg/tE2BNpgmtH) <br>
-Twitter/X: [https://twitter.com/ProjectFactor](https://X.com/ProjectFactor) <br>
+Mainnet parameters, buried activation heights and signaling deployments are documented in [difficulty adjustment](doc/factor-difficulty.md). Software availability does not by itself establish live network activation or hosted service availability.
 
-Listed on the following exchanges:
-1. https://xeggex.com/asset/fact <br>
-2. https://txbit.io/asset/fact <br>
-3. https://dex-trade.com/spot/trading/factusdt <br>
+## Ecosystem
 
-## Coin Distribution
+| Component | Role | Official page |
+| --- | --- | --- |
+| Factor | Blockchain, validation and FACT settlement | [FACTOR](https://projectfactor.io/) |
+| Gateway (formerly Rhitta) | Requester entry interface | [Gateway](https://projectfactor.io/gateway) |
+| KeyBoard | Bounty and activity dashboard | [KeyBoard](https://projectfactor.io/keyboard) |
+| Factory | Branded mining/computational infrastructure | [Factory](https://projectfactor.io/factory) |
 
-The FACTOR blockchain had no pre-sale, pre-allocation, pre-mining, pre-distribution, or any mechanism to distribute or sell coins in any way prior to launch. The only way to get FACT coins is to mine them yourself. This has been true from the beginning and will continue to be true until FACTOR is listed on an exchange. (Okay, now that we have been listed you can buy them.)
+Deadpool is the protocol mechanism; KeyBoard presents its activity. Independent miners and full nodes do not depend on a single hosted pool. See [architecture](doc/factor-architecture.md) and [website ecosystem knowledge](https://projectfactor.io/knowledge/ecosystem.md).
 
-## Installation
+## Official knowledge and engineering documentation
 
-Binaries are provided for Ubuntu 20.04 LTS. To build from source follow these steps:
+[Website](https://projectfactor.io/) · [Knowledge Center](https://projectfactor.io/knowledge) · [Technical reference](https://projectfactor.io/docs) · [Blog](https://projectfactor.io/blog) · [Website llms.txt](https://projectfactor.io/llms.txt) · [Full website knowledge](https://projectfactor.io/llms-full.txt) · [Explorer](https://explorer.projectfactor.io/) · [Official X](https://x.com/ProjectFactor)
 
-#### Depends build
-From the repository root folder run the following:
-```
-make -C depends NO_QT=1                                && \
-./autogen.sh                                           && \
-./configure --prefix=`pwd`/depends/x86_64-pc-linux-gnu && \ 
+Start with the [repository documentation index](doc/README.md), [repository llms.txt](llms.txt) and [agent guidance](AGENTS.md).
+
+| Engineering reference | Website counterpart |
+| --- | --- |
+| [Architecture](doc/factor-architecture.md) | [Identity](https://projectfactor.io/knowledge/identity.md) |
+| [Consensus](doc/factor-consensus.md), [difficulty](doc/factor-difficulty.md) | [Consensus reference](https://projectfactor.io/docs/consensus) |
+| [Monetary policy](doc/factor-monetary-policy.md) | [Monetary reference](https://projectfactor.io/docs/monetary-policy) |
+| [IFaaS](doc/factor-ifaas.md), [Deadpool](doc/factor-deadpool.md) | [IFaaS reference](https://projectfactor.io/docs/ifaas) |
+| [Mining](doc/factor-mining.md) | [Mining reference](https://projectfactor.io/docs/mining) |
+| [RPC](doc/factor-rpc.md) | [Developer reference](https://projectfactor.io/docs/rpc) |
+| [Research](doc/factor-research.md), [benchmarks](doc/factor-benchmarks.md) | [Scientific research](https://projectfactor.io/knowledge/scientific-research.md) |
+| [History](doc/factor-history.md), [changelog](CHANGELOG.md) | [Project history](https://projectfactor.io/knowledge/history.md) |
+
+## Getting started
+
+Download appropriate artifacts from [FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases), read the release notes and verify published checksums. The latest published release verified on December 2, 2026 was **v6.0.43**; this source checkout includes later changes. Published assets inspected are x86_64 Linux binaries; other platform guides have separate validation caveats. Binary names remain `factornd`, `factorn-cli`, `factorn-wallet`, `factorn-tx` and `factorn-util` at this revision.
+
+For a native headless source build, after installing the prerequisites in [INSTALL.md](INSTALL.md) and [Unix build notes](doc/build-unix.md):
+
+```sh
+make -C depends NO_QT=1
+./autogen.sh
+./configure --prefix="$PWD/depends/$(./depends/config.guess)" --without-gui
 make
 ```
-    
-#### Binaries
 
-You can grab the binaries from the releases page, untar them and run them as-is.
+The prefix must match the host directory actually produced by depends; cross-compilation needs an explicit target. These commands were checked against build definitions, not executed during the documentation review.
 
-#### Tor
+Run the daemon and inspect its state using same-user cookie authentication:
 
-To run nodes using Tor you will need to install Tor. For Ubuntu,
-
-```
-sudo apt install tor 
+```sh
+src/factornd -daemon
+src/factorn-cli getblockchaininfo
+src/factorn-cli getnetworkinfo
 ```
 
-Now you will need to add the following three lines to ``/etc/tor/torrc``,
+On Linux the default directory is `~/.factorn/` and the optional configuration file is `factorn.conf`. Mainnet defaults are P2P **30030**, RPC **8332**; testnet is selected with `-testnet` and uses RPC **18332**. See [configuration](doc/bitcoin-conf.md), [data and wallet files](doc/files.md), [RPC security](doc/JSON-RPC-interface.md), [Tor](doc/tor.md) and [I2P](doc/i2p.md). Installing Tor alone does not guarantee a Tor-only node; configure and verify the intended connections.
 
-```
-ControlPort 9051
-CookieAuthentication 1
-CookieAuthFileGroupReadable 1
-```
+### Create a wallet and mining payout address
 
-Now you can start the factornd client and it will use the Tor Network.
+With a wallet-enabled node running, execute these commands from the repository root to create and load a descriptor wallet named `mining`, enable loading it on future starts, and generate a receiving address:
 
-## Running a node
-
-Running a node can be done for two purposes; relaying transactions and/or mining. For relaying transactions
-all you need to do is run the executable and you are good to go. If you want to mine then you need to set
-a username and password so that your miner is able to connect to it. 
-
-There are two ways to do this; set them in your config file or pass them in using parameters. 
-
-### Method 1: config file
-
-The advantage of this method is that you don't have to enter it anywhere. You can run your node and use
-the cli tools without passing in the rpcuser and rpcpassword flags all the time. 
-
-Create the file ``~/.factorn/factorn.conf`` if it does not exist. Add the following to it:
-
-```
-rpcuser=<Type a username of your choice>
-rpcpassword=<Type in any password of your choosing>
+```sh
+src/factorn-cli -named createwallet wallet_name=mining descriptors=true load_on_startup=true
+src/factorn-cli -rpcwallet=mining getnewaddress
 ```
 
-That's it. You can start your node or use the cli tools and it will use that username and password automatically.
+Replace `<address returned above>` with the address from `getnewaddress`:
 
-### Method 2: Command line RPC flags
-
-From the directory where you untar-ed your binaries from the release page do the following:
-
-```
-./factornd -rpcuser=<set your username here> -rpcpassword=<set your password here>
+```sh
+src/factorn-cli -rpcwallet=mining getaddressinfo '<address returned above>'
 ```
 
-Your miner will need these to connect to your node and ask for the next block to mine. If you are mining locally
-your port are the standard ports: mainnet -> 8332 and testnet -> 18332. By default ``factornd`` runs on mainnet.
-To run testnet do:
+For miners that request a payout script, copy the `scriptPubKey` field from the result. Mining rewards paid to that script belong to this wallet; the miner does not need its private keys. If you already have a wallet that is not loaded, use `src/factorn-cli loadwallet mining` instead of creating it again.
 
-```
-./factornd -rpcuser=<set your username here> -rpcpassword=<set your password here> -testnet
-```
-You will need to know this to run FACTOR.py from the mining code at ``https://github.com/ProjectFactor/factoring``.
- 
+Back up the wallet to a secure location using an absolute destination path on the node's machine:
 
-## Mining
-
-We have created a python script to mine. Here's what you will need to mine:
-
-1. Wallet
-2. Python 3
-3. Put it all together
-
-First, we need a node running. See the installation section. Once you have your
-node running here's how to create a wallet, generate an address and extract the 
-scriptPubKey value that will allow you to earn mining rewards.
-
-
-From the projects root folder:
-
-```
-src/factorn-wallet  -wallet=<wallet name>  -descriptors create
-src/factorn-cli    loadwallet <wallet name>
-src/factorn-cli    getnewaddress
-src/factorn-cli    getaddressinfo <address from previous command>
+```sh
+src/factorn-cli -rpcwallet=mining backupwallet '/absolute/path/to/mining-wallet-backup.dat'
 ```
 
-For example, from the get ``getaddressinfo`` command above you should get something
-similar to:
+See [wallet files and backups](doc/files.md) and the [mining walkthrough](doc/factor-mining.md) for more detail, including the offline `factorn-wallet` alternative. The current [factoring miner repository](https://github.com/ProjectFactor/factoring) documents Docker/YAFU; inspect its revision-specific setup. Keep RPC private and use [rpcauth](share/rpcauth/README.md) when static integration credentials are required.
 
-```
-{
-  "address": "fact1q4zjycg88kyk72szmhpjvm82mu0zm6p26g7zeh8",
-  "scriptPubKey": "0014a8a44c20e7b12de5405bb864cd9d5be3c5bd055a",
-  "ismine": true,
-  "solvable": true,
-  "desc": "wpkh([67f532c6/84'/0'/0'/0/0]02de55517a22dc5a66d4a193cb877a3658b1c456827c1404d18e79dec82d5d937a)#0hcn4tny",
-  "parent_desc": "wpkh([67f532c6/84'/0'/0']xpub6D7gQbDdRjuiMN9EqbEzWY4owSUfNNcRdA4E5aaYCX4VoRPMzgeaF4C15D6hSCUpvUkZvjKJTLktDVvjZ3beL8sfW1ATsNQ6qCsAkV6STtr/0/*)#zylutadk",
-  "iswatchonly": false,
-  "isscript": false,
-  "iswitness": true,
-  "witness_version": 0,
-  "witness_program": "a8a44c20e7b12de5405bb864cd9d5be3c5bd055a",
-  "pubkey": "02de55517a22dc5a66d4a193cb877a3658b1c456827c1404d18e79dec82d5d937a",
-  "ischange": false,
-  "timestamp": 1650416082,
-  "hdkeypath": "m/84'/0'/0'/0/0",
-  "hdseedid": "0000000000000000000000000000000000000000",
-  "hdmasterfingerprint": "67f532c6",
-  "labels": [
-    ""
-  ]
-}
-```
+## Coin distribution
 
-You will need the value from "scriptPubKey" to mine. In this example, this person
-would use the value "0014a8a44c20e7b12de5405bb864cd9d5be3c5bd055a" to pass to the 
-python mining script. This would credit the rewards of the block to their address.
+The repository's launch documentation states there was no presale, premine, preallocation or predistribution. This is a historical distribution claim, not a present ownership audit. FACT can be mined, transferred and acquired from available markets; consult the [official acquisition page](https://projectfactor.io/buy-factor) for current information rather than historical exchange lists. Native FACT is not inherently an ERC-20 token.
 
-Once you have this scriptPubKey value from your wallet clone the miner code from ``https://github.com/ProjectFactoring/factoring``. 
+## Related repositories
 
-You will need to install the following python packages:
+| Repository | Role and reviewed status |
+| --- | --- |
+| [FACTOR Core](https://github.com/ProjectFactor/FACTOR) | Consensus, node, wallet and RPC implementation |
+| [IFaaS](https://github.com/ProjectFactor/IFaaS) | Bounty utilities; older README examples need corrections; use Core's verified claim rules |
+| [factoring](https://github.com/ProjectFactor/factoring) | CPU/container miner and solver integration; legacy branding remains |
+| [GPUDispersion](https://github.com/ProjectFactor/GPUDispersion) | GPU candidate-screening research; reported counts lack full benchmark provenance |
+| [FactWallet](https://github.com/ProjectFactor/FactWallet) | Lightweight wallet based on Electrum; do not mistake inherited Electrum instructions for verified FACTOR setup |
+| [FactWalletServer](https://github.com/ProjectFactor/FactWalletServer) | ElectrumX-derived server; [README.rst](https://github.com/ProjectFactor/FactWalletServer/blob/master/README.rst) verified, operational status not tested |
 
-```
-cypari2
-gmpy2
-numpy
-sympy
-base58
-```
+## Research, releases and contributing
 
-If you are using Anaconda, here are the commands to install the needed packages:
+Read the [whitepaper](https://projectfactor.io/assets/FACTOR_Whitepaper_1758657438252-BsGhNMaz.pdf), the [original Coinbase report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow), [release index](doc/release-notes.md) and [changelog](CHANGELOG.md). The [historical Drive whitepaper link](https://drive.google.com/file/d/1AJ5_MTIhdI-lz8X35WGi20JNnbN_q2vn/view) is retained for provenance; equivalence with the website PDF was not established.
 
-```
-conda install -c conda-forge cypari2 
-conda install -c anaconda numpy 
-conda install -c conda-forge gmpy2 
-conda install -c conda-forge sympy 
-conda install -c conda-forge base58 
-```
+Engineering, mathematical research, testing, optimization and documentation contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), [issues](https://github.com/ProjectFactor/FACTOR/issues) and [pull requests](https://github.com/ProjectFactor/FACTOR/pulls). General project contact previously published in this repository: `team@projectfactor.io`; it is not a verified confidential security channel. Use the official [website](https://projectfactor.io/) and [X account](https://x.com/ProjectFactor) for current community links. Report vulnerabilities according to [SECURITY.md](SECURITY.md), without posting exploitable details publicly.
 
-You will only need the ``FACTOR.py`` script. 
+## License and technical authority
 
-```
-python FACTOR.py <scriptPubKey>
-```
-
+Distributed under the [MIT license](COPYING), preserving Bitcoin Core and other upstream attribution. The official website is the public discovery and conceptual knowledge resource; versioned source, applicable deployment rules and validated chain state establish actual behavior. Technical descriptions here identify the inspected revision and link to implementation and existing tests. Historical design papers, release announcements, research proposals and current chain observations have different evidentiary roles.
