@@ -1,3 +1,13 @@
+# FACTOR Tor operation
+
+FACTOR retains Tor networking code in [`torcontrol.cpp`](../src/torcontrol.cpp) and [`netbase.cpp`](../src/netbase.cpp). Configure the actual `factornd` using `factorn.conf`; see [installation](../INSTALL.md) and [configuration](bitcoin-conf.md). A running SOCKS proxy at 127.0.0.1:9050 can be selected with `-proxy=127.0.0.1:9050`. To restrict outbound peer networks, inspect `-onlynet=onion` and verify `getnetworkinfo`, `getpeerinfo` and logs. Installing Tor or enabling its control port alone does not guarantee all traffic is Tor-only.
+
+Automatic onion-service management requires a reachable Tor control interface and authorized cookie/password access. The historical README used `ControlPort 9051`, `CookieAuthentication 1`, `CookieAuthFileGroupReadable 1`; group-readable cookies grant control access and require correctly restricted group membership. Use the daemon's `-help` and Tor's own configuration guidance for the actual service setup. FACTOR's mainnet P2P port is 30030, not Bitcoin's 8333; RPC remains private and must not be exposed through an onion service.
+
+The inherited guide below preserves useful Tor v3 procedures. Its Bitcoin executable/path/port examples and upstream version dates require adaptation; no Tor deployment or connectivity test was run in this review.
+
+## Upstream Tor reference
+
 # TOR SUPPORT IN BITCOIN
 
 It is possible to run Bitcoin Core as a Tor onion service, and connect to such services.

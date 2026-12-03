@@ -1,3 +1,9 @@
+# FACTOR Apple Silicon status
+
+This existing FACTOR M1/Ventura guide is retained and its repository URL corrected. It was not retested on current macOS for this review; the example Darwin host prefix is illustrative, not universal. Use the exact absolute directory emitted by depends. GMP and Crypto++ are built by the base dependency set. Executables/configuration remain `factornd`, `factorn-cli` and `factorn.conf`; public rebranding does not rename them.
+
+See [installation/platform status](../INSTALL.md), [dependencies](dependencies.md), [release artifacts](https://github.com/ProjectFactor/FACTOR/releases) and [mining](https://projectfactor.io/docs/mining). FACT0RN in the original prose below is the historical project name.
+
 # Apple Silicon Build Guide
 
 **Updated for MacOS Ventura**
@@ -66,7 +72,8 @@ Now that all the required dependencies are installed, let's clone the FACT0RN re
 All build scripts and commands will run from this directory.
 
 ``` bash
-git clone https://github.com/FACT0RN/FACT0RN.git
+git clone https://github.com/ProjectFactor/FACTOR.git
+cd FACTOR
 ```
 
 ## Building FACT0RN
@@ -84,14 +91,14 @@ this command, you will need this later. It looks something like
 ...
 copying packages: native_b2 native_ds_store native_mac_alias boost libevent
 cryptopp gmp bdb sqlite miniupnpc libnatpmp zeromq
-to: /Users/you/FACT0RN/depends/aarch64-apple-darwin22.3.0
+to: /Users/you/FACTOR/depends/aarch64-apple-darwin22.3.0
 ```
 
 ### 2. Configuration
 
 ``` bash
 ./autogen.sh
-./configure --prefix=/Users/you/FACT0RN/depends/aarch64-apple-darwin22.3.0 --with-gui=no
+./configure --prefix=/Users/you/FACTOR/depends/aarch64-apple-darwin22.3.0 --with-gui=no
 ```
 
 ##### Further Configuration
@@ -117,7 +124,7 @@ make        # use "-j N" here for N parallel jobs
 factornd should now be available at `./src/factornd`.
 
 The first time you run `factornd`, it will start downloading the blockchain.
-This process could take up to a couple of hours.
+Synchronization duration depends on chain state, storage, CPU and connectivity; no current completion time is guaranteed.
 
 By default, blockchain and wallet data files will be stored in:
 

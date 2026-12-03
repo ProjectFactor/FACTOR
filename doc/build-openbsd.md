@@ -1,3 +1,13 @@
+# FACTOR applicability: OpenBSD
+
+The guide below preserves historical Bitcoin Core platform procedures and upstream attribution. It is **not a verified current FACTOR support claim**. This review inspected build definitions and published x86_64 Linux artifacts but did not build or run this target. Old OS/SDK versions and upstream release claims below describe that historical context.
+
+For FACTOR, start with [INSTALL.md](../INSTALL.md) and [dependencies](dependencies.md). Clone [ProjectFactor/FACTOR](https://github.com/ProjectFactor/FACTOR), use the actual host-specific depends/config.site output, and include GMP and Crypto++ as required by [`configure.ac`](../configure.ac). Core executables are `factornd`, `factorn-cli`, `factorn-wallet`, `factorn-tx`, `factorn-util`; GUI builds use `factorn-qt`. Names in build-system paths such as `bitcoin_config.h` may legitimately remain upstream names and must not be mechanically renamed.
+
+Configuration remains `factorn.conf`, with platform paths in [files.md](files.md); do not reuse a Bitcoin data directory. Upstream clone/run/package commands below require adaptation and validation before use. Current FACTOR downloads are on [releases](https://github.com/ProjectFactor/FACTOR/releases); see [mining reference](https://projectfactor.io/docs/mining). Record platform/toolchain/test evidence before advertising support.
+
+## Historical upstream procedure
+
 OpenBSD build guide
 ======================
 (updated for OpenBSD 6.9)
