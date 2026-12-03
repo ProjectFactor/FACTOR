@@ -1,3 +1,13 @@
+# FACTOR development context
+
+FACTOR descends from Bitcoin Core v22.0; the substantial coding-style, locking, lifetime, serialization and review notes below preserve upstream engineering knowledge. Historical upstream policy, external Doxygen pages and Bitcoin protocol examples are references, not an assertion of FACTOR governance or identical behavior. Use [CONTRIBUTING.md](../CONTRIBUTING.md) for this project's contribution workflow and [SECURITY.md](../SECURITY.md) for disclosure.
+
+Before a protocol change, trace [consensus](factor-consensus.md), [difficulty](factor-difficulty.md), [monetary rules](factor-monetary-policy.md) and [Deadpool](factor-deadpool.md) through the exact revision and applicable deployments. Review sign/byte conventions, native-endian challenge operations, floating-point reward/work arithmetic, fixed-point tables and activation boundaries. Do not replace these with approximately equivalent calculations. Preserve original copyright and licensing.
+
+Existing commands after a working build are `make check`, `src/test/test_factorn --run_test=asert_tests,pow_tests,deadpool_tests` and `python3 test/functional/test_runner.py feature_deadpool.py rpc_deadpool.py feature_interim_daa.py mining_future_tip.py`. Target names are checked against Makefiles/test files; they were not run in this documentation review. See [build requirements](../INSTALL.md). Update technical documentation for behavior changes and prepare reciprocal [website knowledge](https://projectfactor.io/knowledge) links; keep [llms.txt](../llms.txt) useful without adding a content pipeline.
+
+## Upstream engineering notes
+
 Developer Notes
 ===============
 
@@ -226,7 +236,7 @@ Recommendations:
 - Avoid linking to external documentation; links can break.
 
 - Javadoc and all valid Doxygen comments are stripped from Doxygen source code
-  previews (`STRIP_CODE_COMMENTS = YES` in [Doxyfile.in](doc/Doxyfile.in)). If
+  previews (`STRIP_CODE_COMMENTS = YES` in [Doxyfile.in](Doxyfile.in)). If
   you want a comment to be preserved, it must instead use `//` or `/* */`.
 
 ### Generating Documentation
@@ -318,9 +328,9 @@ which includes known Valgrind warnings in our dependencies that cannot be fixed
 in-tree. Example use:
 
 ```shell
-$ valgrind --suppressions=contrib/valgrind.supp src/test/test_bitcoin
+$ valgrind --suppressions=contrib/valgrind.supp src/test/test_factorn
 $ valgrind --suppressions=contrib/valgrind.supp --leak-check=full \
-      --show-leak-kinds=all src/test/test_bitcoin --log_level=test_suite
+      --show-leak-kinds=all src/test/test_factorn --log_level=test_suite
 $ valgrind -v --leak-check=full src/bitcoind -printtoconsole
 $ ./test/functional/test_runner.py --valgrind
 ```
