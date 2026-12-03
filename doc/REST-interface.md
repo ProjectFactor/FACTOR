@@ -1,3 +1,9 @@
+# FACTOR REST interface context
+
+Endpoints below are implemented in [`src/rest.cpp`](../src/rest.cpp) and enabled with `-rest`. They are node-local, unauthenticated interfaces on the configured RPC port, not an official hosted API. Keep access restricted; JSON-RPC authentication does not authenticate REST requests. Binary headers/blocks use [FACTOR serialization](factor-consensus.md), not Bitcoin's 80-byte header. Chain-info difficulty is FACTOR's integer bit-length parameter, not a compact hash target.
+
+The endpoint overview derives from upstream Bitcoin Core documentation; illustrative chain data is historical. See [FACTOR RPC](factor-rpc.md), [RPC security](JSON-RPC-interface.md) and [website integration reference](https://projectfactor.io/docs/rpc).
+
 Unauthenticated REST Interface
 ==============================
 
@@ -60,7 +66,7 @@ Given a height: returns hash of block in best-block-chain at height provided.
 #### Chaininfos
 `GET /rest/chaininfo.json`
 
-Returns various state info regarding block chain processing.
+Returns FACTOR chain-state information through the node implementation. Field types and meanings follow [`blockchain.cpp`](../src/rpc/blockchain.cpp); the inherited field summary below is not an independent schema.
 Only supports JSON as output format.
 * chain : (string) current network name (main, test, signet, regtest)
 * blocks : (numeric) the current number of blocks processed in the server
@@ -72,7 +78,7 @@ Only supports JSON as output format.
 * chainwork : (string) total amount of work in active chain, in hexadecimal
 * pruned : (boolean) if the blocks are subject to pruning
 * pruneheight : (numeric) highest block available
-* softforks : (array) status of softforks in progress
+* softforks : (object) named deployment status entries, as returned by the chain-info implementation
 
 #### Query UTXO set
 `GET /rest/getutxos/<checkmempool>/<txid>-<n>/<txid>-<n>/.../<txid>-<n>.<bin|hex|json>`
@@ -81,7 +87,7 @@ The getutxo command allows querying of the UTXO set given a set of outpoints.
 See BIP64 for input and output serialisation:
 https://github.com/bitcoin/bips/blob/master/bip-0064.mediawiki
 
-Example:
+Historical upstream example (transaction, address and height are not FACTOR chain data):
 ```
 $ curl localhost:18332/rest/getutxos/checkmempool/b2cdfd7b89def827ff8af7cd9bff7627ff72e5e8b0f71210f92ea7a4000c5d75-0.json 2>/dev/null | json_pp
 {
@@ -117,4 +123,4 @@ Only supports JSON as output format.
 
 Risks
 -------------
-Running a web browser on the same node with a REST enabled bitcoind can be a risk. Accessing prepared XSS websites could read out tx/block data of your node by placing links like `<script src="http://127.0.0.1:8332/rest/tx/1234567890.json">` which might break the nodes privacy.
+Running a web browser on the same node with a REST enabled `factornd` can be a risk. Accessing prepared XSS websites could read out tx/block data of your node by placing links like `<script src="http://127.0.0.1:8332/rest/tx/1234567890.json">` which might break the nodes privacy.
