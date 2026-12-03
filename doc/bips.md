@@ -1,3 +1,11 @@
+# BIP lineage and FACTOR applicability
+
+FACTOR inherits Bitcoin Core v22.0 engineering but does not inherit Bitcoin network activation dates or monetary/PoW rules. [`chainparams.cpp`](../src/chainparams.cpp) sets mainnet BIP34, BIP65, BIP66, CSV, SegWit and Taproot buried heights to 1; flags and validation still need to be inspected for precise behavior. FACTOR also has Deadpool and hard-difficulty-removal deployments, and BIP9-style interim/ASERT signaling. See [consensus](factor-consensus.md), [difficulty](factor-difficulty.md) and [`consensus/params.h`](../src/consensus/params.h).
+
+The retained list below documents **upstream Bitcoin Core implementation history through v22.0**, not an audited list of every BIP's compatibility with FACTOR. In particular, BIP42's Bitcoin emission schedule does not describe [FACTOR monetary policy](factor-monetary-policy.md); BIP22/23-style mining RPCs carry FACTOR-specific fields/serialization; Bitcoin's header format is not FACTOR's. Wallet and networking lineage does not certify all inherited examples or features for every FACTOR build.
+
+## Upstream implementation history
+
 BIPs that are implemented by Bitcoin Core (up-to-date up to **v22.0**):
 
 * [`BIP 9`](https://github.com/bitcoin/bips/blob/master/bip-0009.mediawiki): The changes allowing multiple soft-forks to be deployed in parallel have been implemented since **v0.12.1**  ([PR #7575](https://github.com/bitcoin/bitcoin/pull/7575))
