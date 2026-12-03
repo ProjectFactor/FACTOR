@@ -1,88 +1,41 @@
-Bitcoin Core
-=============
+# FACTOR Core documentation
 
-Setup
----------------------
-Bitcoin Core is the original Bitcoin client and it builds the backbone of the network. It downloads and, by default, stores the entire history of Bitcoin transactions, which requires a few hundred gigabytes of disk space. Depending on the speed of your computer and network connection, the synchronization process can take anywhere from a few hours to a day or more.
+This repository is the engineering reference for FACTOR, formerly FACT0RN. Start with [the project README](../README.md), [installation](../INSTALL.md) and [repository llms.txt](../llms.txt). The [official website](https://projectfactor.io/), [Knowledge Center](https://projectfactor.io/knowledge), [technical pages](https://projectfactor.io/docs) and [blog](https://projectfactor.io/blog) provide complementary public explanations.
 
-To download Bitcoin Core, visit [bitcoincore.org](https://bitcoincore.org/en/download/).
+## FACTOR technical references
 
-Running
----------------------
-The following are some helpful notes on how to run Bitcoin Core on your native platform.
+The following guides describe source revision `e224c5277` (version fields 6.0.43), reviewed December 2, 2026. They link to implementation and existing tests; they do not assert live activation without chain evidence.
 
-### Unix
+| Engineering guide | Website knowledge |
+| --- | --- |
+| [Architecture](factor-architecture.md) | [Architecture](https://projectfactor.io/knowledge/identity.md) |
+| [Mathematical consensus](factor-consensus.md) | [Mathematical consensus](https://projectfactor.io/knowledge/consensus.md) |
+| [Difficulty adjustment](factor-difficulty.md) | [Difficulty adjustment](https://projectfactor.io/knowledge/consensus.md) |
+| [Monetary policy](factor-monetary-policy.md) | [Monetary policy](https://projectfactor.io/knowledge/monetary-policy.md) |
+| [IFaaS marketplace](factor-ifaas.md) | [IFaaS marketplace](https://projectfactor.io/knowledge/ifaas.md) |
+| [Deadpool protocol](factor-deadpool.md) | [Deadpool protocol](https://projectfactor.io/knowledge/deadpool.md) |
+| [Mining](factor-mining.md) | [Mining](https://projectfactor.io/knowledge/mining.md) |
+| [RPC reference](factor-rpc.md) | [RPC reference](https://projectfactor.io/knowledge/developer-reference.md) |
+| [Scientific research](factor-research.md) | [Scientific research](https://projectfactor.io/knowledge/scientific-research.md) |
+| [Benchmark provenance](factor-benchmarks.md) | [Benchmark provenance](https://projectfactor.io/knowledge/gpu-research.md) |
+| [History and provenance](factor-history.md) | [History and provenance](https://projectfactor.io/knowledge/history.md) |
 
-Unpack the files into a directory and run:
+## Operating and integrating
 
-- `bin/bitcoin-qt` (GUI) or
-- `bin/bitcoind` (headless)
+- [Installation and platform status](../INSTALL.md), [Unix builds](build-unix.md), [dependencies](dependencies.md).
+- [Node configuration](bitcoin-conf.md), [data files and wallet backups](files.md), [wallet and payout setup](factor-mining.md#wallet-and-payout-setup).
+- [JSON-RPC and authentication](JSON-RPC-interface.md), [FACTOR RPC methods](factor-rpc.md), [REST](REST-interface.md).
+- [Tor](tor.md), [I2P](i2p.md), [service startup](init.md), [DNS seed context](dnsseed-policy.md).
+- [Security reporting](../SECURITY.md), [contributing](../CONTRIBUTING.md), [developer notes](developer-notes.md), [agent instructions](../AGENTS.md).
+- [Functional tests](../test/functional/README.md), [unit test context](../src/test/README.md), [fuzzing](fuzzing.md), [benchmarking](benchmarking.md).
+- [FACTOR release index](release-notes.md), [changelog](../CHANGELOG.md), [release preparation](release-process.md).
 
-### Windows
+## Inherited engineering references
 
-Unpack the files into a directory, and then run bitcoin-qt.exe.
+FACTOR descends from Bitcoin Core v22.0. The following references preserve useful upstream material. Upstream executable names, platform results, activation dates, governance and service configuration are not automatically FACTOR instructions. Confirm against this checkout and the FACTOR guides above; upstream release notes remain historical archives.
 
-### macOS
+[Platform status](../INSTALL.md#build-from-source) covers [Intel macOS](build-osx.md), [Apple Silicon](build-apple-silicon.md), [Windows](build-windows.md), [FreeBSD](build-freebsd.md), [OpenBSD](build-openbsd.md), [NetBSD](build-netbsd.md) and [Android](build-android.md).
 
-Drag Bitcoin Core to your applications folder, and then run Bitcoin Core.
+Other retained references: [BIP lineage](bips.md), [PSBT](psbt.md), [descriptors](descriptors.md), [external signers](external-signer.md), [ZMQ](zmq.md), [shared libraries](shared-libraries.md), [memory](reduce-memory.md), [traffic](reduce-traffic.md), [productivity](productivity.md), [translations](translation_process.md), [assets attribution](assets-attribution.md). Bitcoin-specific examples need interpretation, not mechanical renaming.
 
-### Need Help?
-
-* See the documentation at the [Bitcoin Wiki](https://en.bitcoin.it/wiki/Main_Page)
-for help and more information.
-* Ask for help on [Bitcoin StackExchange](https://bitcoin.stackexchange.com).
-* Ask for help on #bitcoin on Libera Chat. If you don't have an IRC client, you can use [web.libera.chat](https://web.libera.chat/#bitcoin).
-* Ask for help on the [BitcoinTalk](https://bitcointalk.org/) forums, in the [Technical Support board](https://bitcointalk.org/index.php?board=4.0).
-
-Building
----------------------
-The following are developer notes on how to build Bitcoin Core on your native platform. They are not complete guides, but include notes on the necessary libraries, compile flags, etc.
-
-- [Dependencies](dependencies.md)
-- [macOS Build Notes](build-osx.md)
-- [Unix Build Notes](build-unix.md)
-- [Windows Build Notes](build-windows.md)
-- [FreeBSD Build Notes](build-freebsd.md)
-- [OpenBSD Build Notes](build-openbsd.md)
-- [NetBSD Build Notes](build-netbsd.md)
-- [Android Build Notes](build-android.md)
-- [Gitian Building Guide (External Link)](https://github.com/bitcoin-core/docs/blob/master/gitian-building.md)
-
-Development
----------------------
-The Bitcoin repo's [root README](/README.md) contains relevant information on the development process and automated testing.
-
-- [Developer Notes](developer-notes.md)
-- [Productivity Notes](productivity.md)
-- [Release Notes](release-notes.md)
-- [Release Process](release-process.md)
-- [Source Code Documentation (External Link)](https://doxygen.bitcoincore.org/)
-- [Translation Process](translation_process.md)
-- [Translation Strings Policy](translation_strings_policy.md)
-- [JSON-RPC Interface](JSON-RPC-interface.md)
-- [Unauthenticated REST Interface](REST-interface.md)
-- [Shared Libraries](shared-libraries.md)
-- [BIPS](bips.md)
-- [Dnsseed Policy](dnsseed-policy.md)
-- [Benchmarking](benchmarking.md)
-
-### Resources
-* Discuss on the [BitcoinTalk](https://bitcointalk.org/) forums, in the [Development & Technical Discussion board](https://bitcointalk.org/index.php?board=6.0).
-* Discuss project-specific development on #bitcoin-core-dev on Libera Chat. If you don't have an IRC client, you can use [web.libera.chat](https://web.libera.chat/#bitcoin-core-dev).
-
-### Miscellaneous
-- [Assets Attribution](assets-attribution.md)
-- [bitcoin.conf Configuration File](bitcoin-conf.md)
-- [Files](files.md)
-- [Fuzz-testing](fuzzing.md)
-- [I2P Support](i2p.md)
-- [Init Scripts (systemd/upstart/openrc)](init.md)
-- [PSBT support](psbt.md)
-- [Reduce Memory](reduce-memory.md)
-- [Reduce Traffic](reduce-traffic.md)
-- [Tor Support](tor.md)
-- [ZMQ](zmq.md)
-
-License
----------------------
-Distributed under the [MIT software license](/COPYING).
+Distributed under the [MIT license](../COPYING), preserving upstream notices.
