@@ -1,3 +1,15 @@
+# FACTOR release notes
+
+Use [official FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases) for artifacts and original announcements, [CHANGELOG.md](../CHANGELOG.md) for dated milestones, and [history](factor-history.md) for provenance. On December 2, 2026 the latest published release verified was v6.0.43; reviewed HEAD `e224c5277` includes later regtest and ASERT-reporting changes. A release date does not establish activation: see [difficulty](factor-difficulty.md).
+
+Key releases: [v5.0.69 — IFaaS](https://github.com/ProjectFactor/FACTOR/releases/tag/v5.0.69), [v5.3.69 — interim DAA](https://github.com/ProjectFactor/FACTOR/releases/tag/v5.3.69), [v5.3.420 — header validation](https://github.com/ProjectFactor/FACTOR/releases/tag/v5.3.420), [v6.0.43 — ASERT-inspired adjustment](https://github.com/ProjectFactor/FACTOR/releases/tag/v6.0.43).
+
+## Bitcoin Core v22.0 archive
+
+The complete original text below is retained in place for provenance and compatibility with existing paths/tooling. Its Bitcoin download, support, security, platform and upgrade instructions apply to historical upstream Bitcoin Core, not FACTOR. Older files in [release-notes/](release-notes/) are likewise upstream archives. For FACTOR use [INSTALL.md](../INSTALL.md), [SECURITY.md](../SECURITY.md) and [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+---
+
 22.0 Release Notes
 ==================
 
