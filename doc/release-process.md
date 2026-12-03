@@ -1,3 +1,22 @@
+# Preparing a FACTOR release
+
+This section is FACTOR preparation guidance, not a grant of publishing or administrative authority. Maintainers must confirm the release owner, supported versions, security backport policy, signing keys and platforms. Bitcoin Core's lead-maintainer, website, detached-signature, mailing-list and package-store procedures below are **historical upstream reference only**.
+
+1. Select the exact source commit and review changes since the last FACTOR tag. Check version fields in [`configure.ac`](../configure.ac) and generated packaging metadata for consistency; the names remain `factorn*` in this checkout. Record upstream security backports with their provenance.
+2. Review consensus-sensitive changes, deployment parameters, boundary behavior and old/new node compatibility. Publish activation evidence separately from release dates; consult [difficulty](factor-difficulty.md), [Deadpool](factor-deadpool.md) and [changelog](../CHANGELOG.md).
+3. Build with the intended toolchains and run meaningful existing unit/functional tests, plus platform-specific checks. Record exact commands, commits and results. Verify release artifact runtime libraries and names, checksums and any approved signatures; do not invent signing keys or platform support.
+4. Prepare version-specific release notes and upgrade/backup instructions. Keep [release-notes.md](release-notes.md) as the FACTOR index and preserve upstream archives. Update affected technical docs, [llms.txt](../llms.txt) and a handoff for the official website's knowledge/reference pages.
+5. Resolve private disclosure and support policy with maintainers before making promises. [SECURITY.md](../SECURITY.md) records the verified reporting limitation. No upstream contact or key is automatically valid for FACTOR.
+6. Obtain explicit authorization before tagging/pushing, creating a remote release, changing settings or deploying. Publish only to approved FACTOR destinations such as [the Core release page](https://github.com/ProjectFactor/FACTOR/releases); do not execute the upstream upload commands below as FACTOR instructions.
+
+The December 2, 2026 documentation review verified published x86_64 Linux assets and release dates, not a reproducible-build attestation or active supported-version matrix. See [installation](../INSTALL.md).
+
+## Historical Bitcoin Core release procedure
+
+The original text is retained below for engineering provenance, including deterministic builds, signatures and storage-size estimation. Its branches, roles, services, credentials, recipients and release-policy statements apply to upstream Bitcoin Core, not FACTOR.
+
+---
+
 Release Process
 ====================
 

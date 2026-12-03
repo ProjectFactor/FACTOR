@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
+about: Suggest an improvement to FACTOR Core
 title: ''
 labels: Feature
 assignees: ''
@@ -18,3 +18,5 @@ assignees: ''
 
 **Additional context**
 <!-- Add any other context or screenshots about the feature request here. -->
+
+For consensus or research proposals, distinguish implemented behavior from the proposal, state assumptions and include source or reproducible evidence. Describe compatibility/deployment implications and affected documentation. Read [security guidance](https://github.com/ProjectFactor/FACTOR/blob/main/SECURITY.md) before discussing vulnerabilities publicly.
