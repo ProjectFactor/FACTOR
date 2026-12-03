@@ -1,3 +1,29 @@
+# FACTOR dependencies and component selection
+
+Authority: [`configure.ac`](../configure.ac), [`depends/packages/packages.mk`](../depends/packages/packages.mk) and the package recipes at the reviewed source revision `e224c5277`. See [installation](../INSTALL.md) and [Unix builds](build-unix.md).
+
+| Dependency | FACTOR role | Evidence |
+| --- | --- | --- |
+| GMP | Required integer arithmetic, PoW and Deadpool | [`gmp.mk`](../depends/packages/gmp.mk) pins 6.3.0; configure checks `__gmpz_init` |
+| Crypto++ | Required challenge hash construction | [`cryptopp.mk`](../depends/packages/cryptopp.mk) pins 8.6.0; configure links `cryptopp` |
+| Boost and libevent | Required core utilities/networking | Depends base package set and configure checks |
+| Berkeley DB 4.8 | Optional legacy wallet backend | Disable with `--without-bdb` or `--disable-wallet`; incompatible BDB changes wallet portability |
+| SQLite | Optional descriptor wallet backend | Disable with `--without-sqlite` or `--disable-wallet` |
+| Qt, qrencode | Optional GUI/QR | `--without-gui`; depends `NO_QT=1` |
+| ZeroMQ | Optional notifications | `--with-zmq`; depends `NO_ZMQ=1` |
+| miniupnpc, libnatpmp | Optional port mapping | `--without-miniupnpc`, `--without-natpmp` |
+| libmultiprocess/capnp | Experimental optional multiprocess build | Depends `MULTIPROCESS=1`, configure options |
+
+The project uses C++17 and Autotools. Consult actual configure checks for minimum versions and package recipes for pinned build inputs; a pin is not a current security assessment. The ASERT table generator uses modern Python Decimal logarithms and type syntax; do not assume the inherited Python 3.6 test minimum can run every new utility. Deadpool functional tests additionally import `sympy`.
+
+No dependencies were upgraded and no platform was rebuilt in this review. CI scripts contain historical targets; their presence does not certify current support.
+
+## Upstream v22 dependency reference
+
+The table and notes below are retained from Bitcoin Core v22.0. **Its “CVEs” column and “version used” entries are historical, not a current vulnerability scan, FACTOR bill of materials or support matrix.** FACTOR adds GMP/Crypto++ and has changed some pins. Use current recipes and an independent security review for deployment decisions.
+
+---
+
 Dependencies
 ============
 

@@ -1,23 +1,21 @@
-Bitcoin Core
-=============
+FACTOR Core on Windows
+======================
 
-Intro
------
-Bitcoin is a free open source peer-to-peer electronic cash system that is
-completely decentralized, without the need for a central server or trusted
-parties.  Users hold the crypto keys to their own money and transact directly
-with each other, with the help of a P2P network to check for double-spending.
+FACTOR (formerly FACT0RN) is an independent factoring-proof-of-work blockchain
+with the Deadpool integer-factorization bounty mechanism and native FACT coin.
+It descends from Bitcoin Core v22.0 under the MIT license; Bitcoin binaries,
+chain data and support services are not FACTOR installation instructions.
 
+Current FACTOR releases: https://github.com/ProjectFactor/FACTOR/releases
+Project knowledge: https://projectfactor.io/
 
-Setup
------
-Unpack the files into a directory and run bitcoin-qt.exe.
+See ../INSTALL.md and build-windows.md for platform status and build context.
+The reviewed release assets were x86_64 Linux; a current Windows release/build
+was not verified. GUI builds are named factorn-qt.exe and the daemon factornd.exe.
+Do not infer artifact availability just from these build target names.
 
-Bitcoin Core is the original Bitcoin client and it builds the backbone of the network.
-However, it downloads and stores the entire history of Bitcoin transactions;
-depending on the speed of your computer and network connection, the synchronization
-process can take anywhere from a few hours to a day or more.
-
-See the bitcoin wiki at:
-  https://en.bitcoin.it/wiki/Main_Page
-for more help and information.
+The default Windows data directory is %APPDATA%\Factorn\ and configuration
+file is factorn.conf. Keep it separate from Bitcoin data. See files.md for
+wallet backups and JSON-RPC-interface.md for authentication and private access.
+Report FACTOR issues to https://github.com/ProjectFactor/FACTOR/issues;
+consult ../SECURITY.md before reporting vulnerabilities.

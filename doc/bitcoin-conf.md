@@ -1,10 +1,12 @@
-# `bitcoin.conf` Configuration File
+# `factorn.conf` configuration file
 
-The configuration file is used by `bitcoind`, `bitcoin-qt` and `bitcoin-cli`.
+This page retains the historical `bitcoin-conf.md` filename for link compatibility. Configuration names and platform directories are verified in [`util/system.cpp`](../src/util/system.cpp); see [FACTOR installation](../INSTALL.md), [RPC authentication](JSON-RPC-interface.md) and [data layout](files.md).
+
+The configuration file is used by `factornd`, `factorn-qt` and `factorn-cli`.
 
 All command-line options (except for `-?`, `-help`, `-version` and `-conf`) may be specified in a configuration file, and all configuration file options (except for `includeconf`) may also be specified on the command line. Command-line options override values set in the configuration file and configuration file options override values set in the GUI.
 
-Changes to the configuration file while `bitcoind` or `bitcoin-qt` is running only take effect after restarting.
+Changes to the configuration file while `factornd` or `factorn-qt` is running only take effect after restarting.
 
 ## Configuration File Format
 
@@ -49,16 +51,18 @@ rpcport=4000
 
 ## Configuration File Path
 
-The configuration file is not automatically created; you can create it using your favorite text editor. By default, the configuration file name is `bitcoin.conf` and it is located in the Bitcoin data directory, but both the Bitcoin data directory and the configuration file path may be changed using the `-datadir` and `-conf` command-line options.
+The configuration file is not automatically created; you can create it using your favorite text editor. By default, the configuration file name is `factorn.conf` and it is located in the FACTOR data directory, but both the FACTOR data directory and the configuration file path may be changed using the `-datadir` and `-conf` command-line options.
 
-The `includeconf=<file>` option in the `bitcoin.conf` file can be used to include additional configuration files.
+The `includeconf=<file>` option in the `factorn.conf` file can be used to include additional configuration files.
 
 ### Default configuration file locations
 
 Operating System | Data Directory | Example Path
 -- | -- | --
-Windows | `%APPDATA%\Bitcoin\` | `C:\Users\username\AppData\Roaming\Bitcoin\bitcoin.conf`
-Linux | `$HOME/.bitcoin/` | `/home/username/.bitcoin/bitcoin.conf`
-macOS | `$HOME/Library/Application Support/Bitcoin/` | `/Users/username/Library/Application Support/Bitcoin/bitcoin.conf`
+Windows | `%APPDATA%\Factorn\` | `C:\Users\username\AppData\Roaming\Factorn\factorn.conf`
+Linux | `$HOME/.factorn/` | `/home/username/.factorn/factorn.conf`
+macOS | `$HOME/Library/Application Support/Factorn/` | `/Users/username/Library/Application Support/Factorn/factorn.conf`
 
-You can find an example bitcoin.conf file in [share/examples/bitcoin.conf](../share/examples/bitcoin.conf).
+The inherited [share/examples/bitcoin.conf](../share/examples/bitcoin.conf) is an option-format reference, not a current FACTOR parameter or path specification.
+
+Local CLI clients normally use `.cookie`; no `rpcuser` or `rpcpassword` is necessary for same-user local operation. Use [rpcauth](../share/rpcauth/README.md) for integrations requiring static credentials, with private network access. Mainnet defaults: P2P 30030, RPC 8332; `-testnet` uses RPC 18332. A `proxy=127.0.0.1:9050` setting requires a working Tor SOCKS proxy; selecting Tor-only reachability requires separate options and verification.

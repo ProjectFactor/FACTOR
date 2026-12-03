@@ -1,3 +1,47 @@
+# Building FACTOR Core on Unix
+
+This FACTOR-specific section takes precedence over the historical Bitcoin Core notes below. See [INSTALL.md](../INSTALL.md) for published artifacts and platform status. The current source names the daemon `factornd`, CLI `factorn-cli`, wallet tool `factorn-wallet` and optional GUI `factorn-qt`. Release assets reviewed are x86_64 Linux; no fresh build was executed for this documentation task.
+
+## FACTOR prerequisites and native build
+
+Use a C++17 compiler, GNU make, Autoconf/Automake, libtool, pkg-config and Python 3. Depends builds also need download/archive/patch tools and, for relevant recipes, CMake and bison. On Debian/Ubuntu, the existing recipes use packages such as:
+
+```sh
+sudo apt-get install build-essential autoconf automake libtool pkg-config python3 curl cmake bison patch
+```
+
+Package availability depends on the distribution release. Core requires Boost, libevent, GMP and Crypto++. For a system-library headless descriptor-wallet build, a typical Debian/Ubuntu package set is:
+
+```sh
+sudo apt-get install libboost-dev libboost-system-dev libboost-filesystem-dev libboost-test-dev libevent-dev libgmp-dev libcrypto++-dev libsqlite3-dev
+./autogen.sh
+./configure --without-gui --without-bdb
+make
+```
+
+These are source-derived dependency instructions, not a validated package matrix. `--without-bdb` omits legacy Berkeley DB wallets; it does not disable SQLite descriptor wallets. A node without a wallet can use `--disable-wallet`; it can still serve mining templates.
+
+For a native build using the repository's pinned dependencies:
+
+```sh
+make -C depends NO_QT=1
+./autogen.sh
+./configure --prefix="$PWD/depends/$(./depends/config.guess)" --without-gui
+make
+```
+
+Confirm the actual host directory emitted by depends. Alternatively use the absolute generated `CONFIG_SITE` path, as described in [depends usage](../depends/README.md); cross compilation requires the selected target's config.site and toolchain. Do not guess `x86_64-pc-linux-gnu` on a different host. Parallel jobs must fit available RAM; historical memory estimates below are not guarantees.
+
+Verify configured components with `./configure --help` and the configure summary. Optional Qt, ZMQ, UPnP/NAT-PMP, wallet backends and experimental multiprocess settings are described in [dependencies](dependencies.md). Required libraries and names come from [`configure.ac`](../configure.ac), [`src/Makefile.am`](../src/Makefile.am) and [`depends/packages/packages.mk`](../depends/packages/packages.mk).
+
+After a working build, use `make check`, `src/test/test_factorn`, and the existing [functional test runner](../test/functional/README.md) as appropriate. See [contributing](../CONTRIBUTING.md). Startup and [mining](https://projectfactor.io/docs/mining) require a synchronized node and private RPC configuration, not a successful compile alone.
+
+## Historical upstream Unix reference
+
+The original Bitcoin Core instructions below are retained as engineering history, including Berkeley DB, hardening and cross-compilation context. Their Bitcoin clone URLs, executables, platform claims and package versions are not current FACTOR commands. Apply the FACTOR prerequisites above; preserve upstream attribution and verify any adapted procedure.
+
+---
+
 UNIX BUILD NOTES
 ====================
 Some notes on how to build Bitcoin Core in Unix.

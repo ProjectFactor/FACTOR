@@ -1,3 +1,11 @@
+# FACTOR I2P operation
+
+The source retains I2P/SAM support in [`src/i2p.cpp`](../src/i2p.cpp). Use `factornd` and `factorn.conf`, inspect `-i2psam` and `-i2pacceptincoming` in the selected binary's help, and verify peers/logs against the intended network. Protect the data directory's `i2p_private_key`. See [configuration](bitcoin-conf.md) and [files](files.md).
+
+The guide below is inherited Bitcoin Core I2P reference material. Its upstream-tested router versions are not FACTOR test results; executable/path examples require adaptation. No I2P router or node integration was exercised in this review.
+
+## Upstream I2P reference
+
 # I2P support in Bitcoin Core
 
 It is possible to run Bitcoin Core as an

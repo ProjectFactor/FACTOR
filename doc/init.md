@@ -1,3 +1,11 @@
+# FACTOR service startup
+
+Run the actual daemon `factornd`; verify installation and startup with [INSTALL.md](../INSTALL.md). The files listed below in `contrib/init/` are inherited Bitcoin templates and are **not ready-to-install FACTOR service units**. Their paths, service users, executable/config names, permissions and network ports must be adapted and reviewed by an operator. This documentation task does not modify those service files.
+
+FACTOR uses `factorn.conf`, Linux data directory `~/.factorn/`, PID `factornd.pid`, mainnet P2P 30030 and RPC 8332. Use a dedicated service identity, protect wallet/config/cookie access, and keep RPC private. See [configuration](bitcoin-conf.md), [files](files.md) and [RPC security](JSON-RPC-interface.md). Confirm graceful shutdown and restart behavior on the selected platform before relying on unattended startup.
+
+## Historical upstream service templates
+
 Sample init scripts and service configuration for bitcoind
 ==========================================================
 
