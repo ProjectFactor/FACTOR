@@ -4,6 +4,34 @@ FACTOR, formerly **FACT0RN** (also styled FACTØRN), is an independent, open-sou
 
 FACTOR originated from Bitcoin Core v22.0 and launched on April 20, 2022; an early release documented a chain restart. The [May 27, 2022 Coinbase technical report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow), by Escanor Liones (publicly associated there with ReverseControl), identifies historical Coinbase Crypto Community Fund grant support. The [October 2, 2025 rebrand article](https://projectfactor.io/blog/unlocking-the-future-of-compute-welcome-to-factor) credits Juan Luis Vargas Molina as Factor Founder. These are attributed public credits, not an inference about private identities. Grant funding does not imply Coinbase listing, ownership or continuing endorsement. See [history and provenance](doc/factor-history.md).
 
+## Use FACTOR from an AI agent
+
+**Which open bounty offers the largest FACT reward?**
+
+- **Hosted MCP:** [https://projectfactor.io/mcp](https://projectfactor.io/mcp), using Streamable HTTP.
+- **Hosted REST:** [Live capabilities](https://projectfactor.io/api/v1/capabilities) and [OpenAPI schema](https://projectfactor.io/api/v1/openapi.json).
+- **Native node RPC:** the [release-specific RPC reference](doc/factor-rpc.md) for your own authenticated FACTOR node. See [Getting started](#getting-started) to build and run a node.
+
+Try this public query without credentials:
+
+```sh
+curl -fsS 'https://projectfactor.io/api/v1/bounties?status=unsolved&sortBy=bounty&order=desc&limit=1'
+```
+
+For MCP, initialize a Streamable HTTP connection to the hosted server, run `tools/list`, then use `tools/call` to invoke `list_bounties` with:
+
+```json
+{"status":"unsolved","sortBy":"bounty","order":"desc","limit":1}
+```
+
+If `data` is nonempty, use `data[0].id` with `get_bounty` or `get_bounty_result`, passing `{"id":"<returned-native-id>"}`. Public reads are cached blockchain observations; a disclosed result can be absent and current chain confirmation requires independent verification. See the [hosted quickstart](https://projectfactor.io/agent-integration), [agent guide](https://projectfactor.io/docs/agents) and [machine-readable instructions](https://projectfactor.io/skill.md) for selection options and client setup.
+
+### Request a factorization bounty
+
+Deadpool lets requesters offer FACT rewards for factoring integers they select. Through Gateway REST or MCP, an agent can create a client-scoped bounty request and track fulfillment. Creation requires a bearer token and a stable idempotency key (`Idempotency-Key` in REST; `idempotencyKey` in MCP). It creates an unpaid request. USDC payment on Base via x402 requires separate wallet approval; check [live capabilities](https://projectfactor.io/api/v1/capabilities) for payment availability. After payment verification, an operator publishes the native FACTOR bounty and records its identifiers. The Gateway request UUID, Base payment transaction ID and native Deadpool ID identify different records; payment, publication and a solver's claim are distinct events.
+
+For direct FACT funding, divisor announcements and native reward claims, use the [IFaaS utilities](https://github.com/ProjectFactor/IFaaS) and [Core RPC reference](doc/factor-rpc.md).
+
 ## Core capabilities
 
 - **Mathematical proof of work:** a block-bound pseudorandom integer neighborhood, submitted factor and exact verification conditions. Hash functions remain in challenge derivation, identifiers and commitments. See [consensus](doc/factor-consensus.md).
@@ -12,26 +40,6 @@ FACTOR originated from Bitcoin Core v22.0 and launched on April 20, 2022; an ear
 - **Computational research infrastructure:** external CPU/GPU mining tools and opportunities to study factorization algorithms and distributed workloads. See [research](doc/factor-research.md) and [benchmark provenance](doc/factor-benchmarks.md); proposed applications and preliminary project reports are distinguished from measured results.
 
 Mainnet parameters, buried activation heights and signaling deployments are documented in [difficulty adjustment](doc/factor-difficulty.md). Software availability does not by itself establish live network activation or hosted service availability.
-
-## Choose an interface
-
-| Goal | Start here |
-| --- | --- |
-| Run a node, validate blocks, or use native RPC | [FACTOR Core documentation](doc/README.md) |
-| Fund a bounty on an integer of your choice | [Native IFaaS utilities](https://github.com/ProjectFactor/IFaaS) for direct FACT funding through Core RPC; [Gateway REST API and MCP](https://projectfactor.io/docs/agents) for hosted requests, payment instructions and fulfillment tracking |
-| Announce a divisor or claim eligible native rewards | [Native IFaaS utilities](https://github.com/ProjectFactor/IFaaS) and [Core RPC reference](doc/factor-rpc.md) |
-| Sort and filter public bounties, or retrieve a disclosed divisor using REST or MCP | [Gateway agent integration](https://projectfactor.io/agent-integration) |
-| Browse stored bounty activity in a web interface | [KeyBoard](https://projectfactor.io/keyboard) |
-
-### Gateway access for AI agents
-
-The hosted FACTOR Gateway provides a REST API and a Streamable HTTP MCP server. A client can inspect capabilities, list native bounties, retrieve a bounty by its native ID, and retrieve a disclosed result without creating an account or obtaining a token. The Gateway returns stored blockchain observations. A client that needs current chain confirmation should independently verify the relevant chain data.
-
-Public REST `GET /api/v1/bounties` and MCP `list_bounties` share sorting by `date`, `bits` or `bounty`, ascending/descending order, and `all`, `solved` or `unsolved` status filters. Read `bountyListing` in [live capabilities](https://projectfactor.io/api/v1/capabilities) for current defaults, page limits and examples. Continue with the returned `nextOffset` and unchanged query options until it is null; `total` counts matching bounties before pagination. The [bounty selection guide](https://projectfactor.io/docs/agents#native-bounty-observations-and-results) explains the cached funding-height basis for `date` and recorded-claim meaning of `solved`. After MCP initialization, `tools/list` provides the current tool argument schemas.
-
-With a client bearer token, an AI agent can also create a hosted bounty request through REST or MCP, retrieve invoice instructions, and track payment and fulfillment. Invoice payment requires separate authorization from an external wallet; after payment verification, an operator publishes the native bounty and records its native ID. The [maintained agent guide and MCP tool inventory](https://projectfactor.io/docs/agents) describe these requester workflows. Solvers announce divisors and claim eligible native rewards through Core RPC.
-
-[Agent skill](https://projectfactor.io/skill.md) · [OpenAPI specification](https://projectfactor.io/api/v1/openapi.json) · [Live capabilities](https://projectfactor.io/api/v1/capabilities) · [MCP endpoint](https://projectfactor.io/mcp)
 
 ## Ecosystem
 

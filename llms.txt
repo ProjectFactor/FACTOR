@@ -4,6 +4,15 @@
 
 This is an explicitly linked repository index, not an automatic github.com/llms.txt endpoint or an indexing guarantee. Reviewed December 2, 2026 against source e224c5277e3ce23677804e0eea6f5c836d30e5eb. Main-branch documentation links are mutable; implementation citations below are pinned.
 
+## Hosted Gateway integration and native RPC
+
+- [Hosted agent quickstart](https://projectfactor.io/agent-integration): First public bounty query and hosted request workflows; [repository walkthrough](README.md#use-factor-from-an-ai-agent).
+- [Remote MCP server](https://projectfactor.io/mcp): Streamable HTTP; initialize, inspect `tools/list`, then call public tools without credentials.
+- [Gateway agent skill](https://projectfactor.io/skill.md): Maintained REST and MCP workflows, including bearer tokens, stable idempotency keys and separately authorized USDC payments on Base via x402.
+- [Gateway live capabilities](https://projectfactor.io/api/v1/capabilities): Current payment availability and `bountyListing` selection options, defaults, page limits and continuation examples.
+- [Gateway OpenAPI specification](https://projectfactor.io/api/v1/openapi.json): Published hosted REST methods, authorization, query parameters, defaults and response schemas.
+- [Native node RPC reference](doc/factor-rpc.md): Source-versioned methods for your own authenticated FACTOR node; native solver announcements and claims use Core RPC. [Website RPC overview](https://projectfactor.io/docs/rpc).
+
 ## Canonical project knowledge
 
 - [Official website](https://projectfactor.io/): Public discovery and conceptual knowledge.
@@ -12,13 +21,6 @@ This is an explicitly linked repository index, not an automatic github.com/llms.
 - [Knowledge Center](https://projectfactor.io/knowledge): Identity, mathematics, ecosystem and research.
 - [Technical documentation](https://projectfactor.io/docs): Public technical explanations.
 - [Project blog](https://projectfactor.io/blog): Dated project publications.
-
-## Hosted Gateway integration
-
-- [Gateway agent integration](https://projectfactor.io/agent-integration): Public bounty sorting, status filters and pagination, plus hosted request creation, invoices and fulfillment tracking through REST or MCP; native solver announcements and claims use Core RPC.
-- [Gateway agent skill](https://projectfactor.io/skill.md): Maintained REST and Streamable HTTP MCP workflows; initialize MCP and use `tools/list` for current tool argument schemas.
-- [Gateway OpenAPI specification](https://projectfactor.io/api/v1/openapi.json): Published hosted REST methods, authorization, query parameters, defaults and response schemas.
-- [Gateway live capabilities](https://projectfactor.io/api/v1/capabilities): Current hosted configuration and `bountyListing` selection options, defaults, page limits and continuation examples; refresh before relying on payment availability.
 
 ## Mathematical and technical documentation
 
