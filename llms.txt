@@ -13,6 +13,13 @@ This is an explicitly linked repository index, not an automatic github.com/llms.
 - [Technical documentation](https://projectfactor.io/docs): Public technical explanations.
 - [Project blog](https://projectfactor.io/blog): Dated project publications.
 
+## Hosted Gateway integration
+
+- [Gateway agent integration](https://projectfactor.io/agent-integration): Public bounty sorting, status filters and pagination, plus hosted request creation, invoices and fulfillment tracking through REST or MCP; native solver announcements and claims use Core RPC.
+- [Gateway agent skill](https://projectfactor.io/skill.md): Maintained REST and Streamable HTTP MCP workflows; initialize MCP and use `tools/list` for current tool argument schemas.
+- [Gateway OpenAPI specification](https://projectfactor.io/api/v1/openapi.json): Published hosted REST methods, authorization, query parameters, defaults and response schemas.
+- [Gateway live capabilities](https://projectfactor.io/api/v1/capabilities): Current hosted configuration and `bountyListing` selection options, defaults, page limits and continuation examples; refresh before relying on payment availability.
+
 ## Mathematical and technical documentation
 
 - [Repository README](https://github.com/ProjectFactor/FACTOR/blob/main/README.md): Identity, capabilities and getting started.

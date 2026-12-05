@@ -25,11 +25,19 @@ A full node checks and relays blocks and transactions without needing to mine. A
 | Name | Role | Project page |
 | --- | --- | --- |
 | Factor | Blockchain and FACT settlement | [FACTOR](https://projectfactor.io/) |
-| Gateway (formerly Rhitta) | Requester entry interface | [Gateway](https://projectfactor.io/gateway) |
+| Gateway (formerly Rhitta) | Hosted bounty intake, public REST and MCP discovery, client-scoped requests, and fulfillment tracking. | [Gateway](https://projectfactor.io/gateway) |
 | KeyBoard | Bounty/activity observability interface | [KeyBoard](https://projectfactor.io/keyboard) |
 | Factory | Branded mining/computational infrastructure | [Factory](https://projectfactor.io/factory) |
 
 These website roles do not establish service availability, capacity or a dependency of consensus on a hosted service. Independent nodes, solo miners and compatible pools can participate.
+
+FACTOR Core validates the native chain. Gateway is a separately deployed service that accepts hosted requests through REST or MCP and exposes public bounty observations. A Gateway request UUID identifies a service record. After native publication, the recorded native bounty ID identifies the on-chain challenge in the public bounty interfaces. Payment verification, native publication, and a solver’s claim are distinct events.
+
+Public bounty listing through REST or MCP filters and sorts cached observations before pagination. Bounty responses include `bits` and `firstEntryBlockHeight`; `date` order uses the earliest cached native funding-entry block height, not a calendar timestamp or cache-refresh time. `solved` means a native claim is recorded, rather than merely a disclosed divisor. Missing sort observations come last in either direction, with native bounty ID ascending as the tie-breaker. Follow `nextOffset` with unchanged options until null; `total` is the filtered count. Offset pages can shift when the cache changes, and cached FACT rewards are not exact settlement quotes. The [live capabilities](https://projectfactor.io/api/v1/capabilities) advertise this public contract as `bountyListing`; the [hosted listing reference](https://projectfactor.io/docs/agents#native-bounty-observations-and-results) maintains its details.
+
+Gateway's client-scoped REST and MCP interfaces let AI agents create bounty requests, retrieve invoice instructions, and monitor payment and fulfillment. Request creation and invoice retrieval do not move funds. An external wallet authorizes invoice payment, and an operator handles native publication after payment verification. Solvers use native Core RPC to announce divisors and claim eligible rewards; these transactions are outside the current Gateway MCP tool inventory.
+
+A bearer token scopes access to private Gateway request records. It does not make a subsequently published native bounty confidential: native bounty integers, related transactions and disclosed results are public. See the [Gateway agent integration guide](https://projectfactor.io/agent-integration).
 
 ## Trace a claim
 
