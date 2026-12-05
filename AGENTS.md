@@ -9,6 +9,8 @@ FACTOR (formerly FACT0RN/FACTØRN) is an independent UTXO Layer-1 with factoring
 
 Use the checked-out source and applicable chain state as technical authority. The [official website](https://projectfactor.io/) is the public knowledge resource. Papers, release announcements, deployed chain observations and research proposals have different status. Never infer activation from a tag or invent metrics/support claims. Start with [doc/README.md](doc/README.md), [llms.txt](llms.txt) and the versioned references in `doc/factor-*.md`.
 
+For hosted Gateway integration questions, use the [published agent skill](https://projectfactor.io/skill.md) and [OpenAPI document](https://projectfactor.io/api/v1/openapi.json). For consensus, native RPC, and Deadpool validation, use this repository’s implementation and release-specific documentation.
+
 ## Source map and conventions
 
 | Area | Sources and existing tests |

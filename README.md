@@ -13,12 +13,32 @@ FACTOR originated from Bitcoin Core v22.0 and launched on April 20, 2022; an ear
 
 Mainnet parameters, buried activation heights and signaling deployments are documented in [difficulty adjustment](doc/factor-difficulty.md). Software availability does not by itself establish live network activation or hosted service availability.
 
+## Choose an interface
+
+| Goal | Start here |
+| --- | --- |
+| Run a node, validate blocks, or use native RPC | [FACTOR Core documentation](doc/README.md) |
+| Fund a bounty on an integer of your choice | [Native IFaaS utilities](https://github.com/ProjectFactor/IFaaS) for direct FACT funding through Core RPC; [Gateway REST API and MCP](https://projectfactor.io/docs/agents) for hosted requests, payment instructions and fulfillment tracking |
+| Announce a divisor or claim eligible native rewards | [Native IFaaS utilities](https://github.com/ProjectFactor/IFaaS) and [Core RPC reference](doc/factor-rpc.md) |
+| Sort and filter public bounties, or retrieve a disclosed divisor using REST or MCP | [Gateway agent integration](https://projectfactor.io/agent-integration) |
+| Browse stored bounty activity in a web interface | [KeyBoard](https://projectfactor.io/keyboard) |
+
+### Gateway access for AI agents
+
+The hosted FACTOR Gateway provides a REST API and a Streamable HTTP MCP server. A client can inspect capabilities, list native bounties, retrieve a bounty by its native ID, and retrieve a disclosed result without creating an account or obtaining a token. The Gateway returns stored blockchain observations. A client that needs current chain confirmation should independently verify the relevant chain data.
+
+Public REST `GET /api/v1/bounties` and MCP `list_bounties` share sorting by `date`, `bits` or `bounty`, ascending/descending order, and `all`, `solved` or `unsolved` status filters. Read `bountyListing` in [live capabilities](https://projectfactor.io/api/v1/capabilities) for current defaults, page limits and examples. Continue with the returned `nextOffset` and unchanged query options until it is null; `total` counts matching bounties before pagination. The [bounty selection guide](https://projectfactor.io/docs/agents#native-bounty-observations-and-results) explains the cached funding-height basis for `date` and recorded-claim meaning of `solved`. After MCP initialization, `tools/list` provides the current tool argument schemas.
+
+With a client bearer token, an AI agent can also create a hosted bounty request through REST or MCP, retrieve invoice instructions, and track payment and fulfillment. Invoice payment requires separate authorization from an external wallet; after payment verification, an operator publishes the native bounty and records its native ID. The [maintained agent guide and MCP tool inventory](https://projectfactor.io/docs/agents) describe these requester workflows. Solvers announce divisors and claim eligible native rewards through Core RPC.
+
+[Agent skill](https://projectfactor.io/skill.md) · [OpenAPI specification](https://projectfactor.io/api/v1/openapi.json) · [Live capabilities](https://projectfactor.io/api/v1/capabilities) · [MCP endpoint](https://projectfactor.io/mcp)
+
 ## Ecosystem
 
 | Component | Role | Official page |
 | --- | --- | --- |
 | Factor | Blockchain, validation and FACT settlement | [FACTOR](https://projectfactor.io/) |
-| Gateway (formerly Rhitta) | Requester entry interface | [Gateway](https://projectfactor.io/gateway) |
+| Gateway (formerly Rhitta) | Hosted bounty intake, public REST and MCP discovery, client-scoped requests, and fulfillment tracking. | [Gateway](https://projectfactor.io/gateway) |
 | KeyBoard | Bounty and activity dashboard | [KeyBoard](https://projectfactor.io/keyboard) |
 | Factory | Branded mining/computational infrastructure | [Factory](https://projectfactor.io/factory) |
 
@@ -100,7 +120,7 @@ The repository's launch documentation states there was no presale, premine, prea
 | Repository | Role and reviewed status |
 | --- | --- |
 | [FACTOR Core](https://github.com/ProjectFactor/FACTOR) | Consensus, node, wallet and RPC implementation |
-| [IFaaS](https://github.com/ProjectFactor/IFaaS) | Bounty utilities; older README examples need corrections; use Core's verified claim rules |
+| [IFaaS](https://github.com/ProjectFactor/IFaaS) | Native bounty utilities through Core RPC; review the documented script limitations and Core's claim rules |
 | [factoring](https://github.com/ProjectFactor/factoring) | CPU/container miner and solver integration; legacy branding remains |
 | [GPUDispersion](https://github.com/ProjectFactor/GPUDispersion) | GPU candidate-screening research; reported counts lack full benchmark provenance |
 | [FactWallet](https://github.com/ProjectFactor/FactWallet) | Lightweight wallet based on Electrum; do not mistake inherited Electrum instructions for verified FACTOR setup |

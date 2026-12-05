@@ -25,6 +25,7 @@ The following guides describe source revision `e224c5277` (version fields 6.0.43
 - [Installation and platform status](../INSTALL.md), [Unix builds](build-unix.md), [dependencies](dependencies.md).
 - [Node configuration](bitcoin-conf.md), [data files and wallet backups](files.md), [wallet and payout setup](factor-mining.md#wallet-and-payout-setup).
 - [JSON-RPC and authentication](JSON-RPC-interface.md), [FACTOR RPC methods](factor-rpc.md), [REST](REST-interface.md).
+- [Hosted Gateway REST API and MCP](https://projectfactor.io/agent-integration): public bounty sorting, status filters and pagination, plus client-scoped request workflows.
 - [Tor](tor.md), [I2P](i2p.md), [service startup](init.md), [DNS seed context](dnsseed-policy.md).
 - [Security reporting](../SECURITY.md), [contributing](../CONTRIBUTING.md), [developer notes](developer-notes.md), [agent instructions](../AGENTS.md).
 - [Functional tests](../test/functional/README.md), [unit test context](../src/test/README.md), [fuzzing](fuzzing.md), [benchmarking](benchmarking.md).
