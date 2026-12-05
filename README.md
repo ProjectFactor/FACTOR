@@ -2,8 +2,6 @@
 
 FACTOR, formerly **FACT0RN** (also styled FACTØRN), is an independent, open-source Layer-1 blockchain using integer factorization as its principal proof-of-work challenge. It implements **Integer Factorization as a Service (IFaaS)** through **Deadpool**, an on-chain mechanism for funding integer challenges and claiming rewards with verifiable divisors. Its native cryptocurrency is **FACT**. The project connects computational number theory, cryptography, distributed computing and economic incentives.
 
-FACTOR originated from Bitcoin Core v22.0 and launched on April 20, 2022; an early release documented a chain restart. The [May 27, 2022 Coinbase technical report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow), by Escanor Liones (publicly associated there with ReverseControl), identifies historical Coinbase Crypto Community Fund grant support. The [October 2, 2025 rebrand article](https://projectfactor.io/blog/unlocking-the-future-of-compute-welcome-to-factor) credits Juan Luis Vargas Molina as Factor Founder. These are attributed public credits, not an inference about private identities. Grant funding does not imply Coinbase listing, ownership or continuing endorsement. See [history and provenance](doc/factor-history.md).
-
 ## Use FACTOR from an AI agent
 
 **Which open bounty offers the largest FACT reward?**
@@ -18,7 +16,7 @@ Try this public query without credentials:
 curl -fsS 'https://projectfactor.io/api/v1/bounties?status=unsolved&sortBy=bounty&order=desc&limit=1'
 ```
 
-For MCP, initialize a Streamable HTTP connection to the hosted server, run `tools/list`, then use `tools/call` to invoke `list_bounties` with:
+For MCP, initialize a Streamable HTTP connection to the hosted server, run `tools/list`, then use `tools/call` to invoke `list_bounties` with these **tool arguments**:
 
 ```json
 {"status":"unsolved","sortBy":"bounty","order":"desc","limit":1}
@@ -31,6 +29,8 @@ If `data` is nonempty, use `data[0].id` with `get_bounty` or `get_bounty_result`
 Deadpool lets requesters offer FACT rewards for factoring integers they select. Through Gateway REST or MCP, an agent can create a client-scoped bounty request and track fulfillment. Creation requires a bearer token and a stable idempotency key (`Idempotency-Key` in REST; `idempotencyKey` in MCP). It creates an unpaid request. USDC payment on Base via x402 requires separate wallet approval; check [live capabilities](https://projectfactor.io/api/v1/capabilities) for payment availability. After payment verification, an operator publishes the native FACTOR bounty and records its identifiers. The Gateway request UUID, Base payment transaction ID and native Deadpool ID identify different records; payment, publication and a solver's claim are distinct events.
 
 For direct FACT funding, divisor announcements and native reward claims, use the [IFaaS utilities](https://github.com/ProjectFactor/IFaaS) and [Core RPC reference](doc/factor-rpc.md).
+
+Read [history and provenance](doc/factor-history.md) for the launch, Bitcoin Core lineage, public credits and historical grant context.
 
 ## Core capabilities
 
@@ -135,6 +135,8 @@ The repository's launch documentation states there was no presale, premine, prea
 | [FactWalletServer](https://github.com/ProjectFactor/FactWalletServer) | ElectrumX-derived server; [README.rst](https://github.com/ProjectFactor/FactWalletServer/blob/master/README.rst) verified, operational status not tested |
 
 ## Research, releases and contributing
+
+FACTOR originated from Bitcoin Core v22.0 and launched on April 20, 2022; an early release documented a chain restart. The [May 27, 2022 Coinbase technical report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow), by Escanor Liones (publicly associated there with ReverseControl), identifies historical Coinbase Crypto Community Fund grant support. The [October 2, 2025 rebrand article](https://projectfactor.io/blog/unlocking-the-future-of-compute-welcome-to-factor) credits Juan Luis Vargas Molina as Factor Founder. These are attributed public credits, not an inference about private identities. Grant funding does not imply Coinbase listing, ownership or continuing endorsement. See [history and provenance](doc/factor-history.md).
 
 Read the [whitepaper](https://projectfactor.io/assets/FACTOR_Whitepaper_1758657438252-BsGhNMaz.pdf), the [original Coinbase report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow), [release index](doc/release-notes.md) and [changelog](CHANGELOG.md). The [historical Drive whitepaper link](https://drive.google.com/file/d/1AJ5_MTIhdI-lz8X35WGi20JNnbN_q2vn/view) is retained for provenance; equivalence with the website PDF was not established.
 
