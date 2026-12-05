@@ -2,6 +2,8 @@
 
 This repository is the engineering reference for FACTOR, formerly FACT0RN. Start with [the project README](../README.md), [installation](../INSTALL.md) and [repository llms.txt](../llms.txt). The [official website](https://projectfactor.io/), [Knowledge Center](https://projectfactor.io/knowledge), [technical pages](https://projectfactor.io/docs) and [blog](https://projectfactor.io/blog) provide complementary public explanations.
 
+Agent and developer entry points: [hosted quickstart](https://projectfactor.io/agent-integration) · [agent instructions](https://projectfactor.io/skill.md) · [live capabilities](https://projectfactor.io/api/v1/capabilities) · [OpenAPI schema](https://projectfactor.io/api/v1/openapi.json) · [Streamable HTTP MCP server](https://projectfactor.io/mcp) · [native node RPC reference](factor-rpc.md). The [README walkthrough](../README.md#use-factor-from-an-ai-agent) starts with a public bounty query; native RPC requires your own authenticated node.
+
 ## FACTOR technical references
 
 The following guides describe source revision `e224c5277` (version fields 6.0.43), reviewed December 2, 2026. They link to implementation and existing tests; they do not assert live activation without chain evidence.
@@ -25,7 +27,6 @@ The following guides describe source revision `e224c5277` (version fields 6.0.43
 - [Installation and platform status](../INSTALL.md), [Unix builds](build-unix.md), [dependencies](dependencies.md).
 - [Node configuration](bitcoin-conf.md), [data files and wallet backups](files.md), [wallet and payout setup](factor-mining.md#wallet-and-payout-setup).
 - [JSON-RPC and authentication](JSON-RPC-interface.md), [FACTOR RPC methods](factor-rpc.md), [REST](REST-interface.md).
-- [Hosted Gateway REST API and MCP](https://projectfactor.io/agent-integration): public bounty sorting, status filters and pagination, plus client-scoped request workflows.
 - [Tor](tor.md), [I2P](i2p.md), [service startup](init.md), [DNS seed context](dnsseed-policy.md).
 - [Security reporting](../SECURITY.md), [contributing](../CONTRIBUTING.md), [developer notes](developer-notes.md), [agent instructions](../AGENTS.md).
 - [Functional tests](../test/functional/README.md), [unit test context](../src/test/README.md), [fuzzing](fuzzing.md), [benchmarking](benchmarking.md).

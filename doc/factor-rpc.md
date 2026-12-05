@@ -2,6 +2,8 @@
 
 FACTOR Core exposes node-local JSON-RPC for chain inspection, mining, wallets and Deadpool. This inventory describes registered FACTOR-specific methods at the reviewed revision.
 
+For public bounty queries or client-scoped hosted requests, start with the [Gateway REST and MCP quickstart](https://projectfactor.io/agent-integration) and [agent guide](https://projectfactor.io/docs/agents). Those hosted interfaces are separate from the authenticated node-local RPC methods below.
+
 Reviewed source: [`e224c5277`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chainparams.cpp), version fields 6.0.43; documentation review December 2, 2026. This is a descriptive engineering reference. The applicable implementation and validated chain state determine active behavior; release publication alone does not prove activation.
 
 ## Authentication and versioning
