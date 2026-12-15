@@ -19,6 +19,7 @@ the current startup guards; do not use validation binaries on live node data.
 - [FreeBSD](build-freebsd.md), [OpenBSD](build-openbsd.md), and [NetBSD](build-netbsd.md) build status
 - [Configuration](bitcoin-conf.md) and [data paths](files.md)
 - [Release gates](release-process.md) and [FACTOR manpages](man/README.md)
+- [v32.1 validation audit](factor-v32-release-audit.md) records completed checks and remaining release decisions.
 
 ## Inherited engineering manuals
 
