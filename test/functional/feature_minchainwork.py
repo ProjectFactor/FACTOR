@@ -25,16 +25,12 @@ from test_framework.util import (
     assert_not_equal,
 )
 
-# 2 hashes required per regtest block (with no difficulty adjustment)
-REGTEST_WORK_PER_BLOCK = 2
-
 class MinimumChainWorkTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 3
 
-        self.extra_args = [[], ["-minimumchainwork=0x65"], ["-minimumchainwork=0x65"]]
-        self.node_min_work = [0, 101, 101]
+        self.extra_args = [[], [], []]
 
     def setup_network(self):
         # This test relies on the chain setup being:
@@ -43,23 +39,26 @@ class MinimumChainWorkTest(BitcoinTestFramework):
         # peers, so ensure that we're mining on an outbound peer and testing
         # block relay to inbound peers.
         self.setup_nodes()
-        for i in range(self.num_nodes-1):
-            self.connect_nodes(i+1, i)
-
-        # Set clock of node2 2 days ahead, to keep it in IBD during this test.
-        self.nodes[2].setmocktime(int(time.time()) + 48*60*60)
 
     def run_test(self):
         # Start building a chain on node0.  node2 shouldn't be able to sync until node1's
         # minchainwork is exceeded
-        starting_chain_work = REGTEST_WORK_PER_BLOCK # Genesis block's work
-        self.log.info(f"Testing relay across node 1 (minChainWork = {self.node_min_work[1]})")
-
-        starting_blockcount = self.nodes[2].getblockcount()
-
-        num_blocks_to_generate = int((self.node_min_work[1] - starting_chain_work) / REGTEST_WORK_PER_BLOCK)
+        # FACTOR chainwork is based on factoring difficulty rather than the
+        # constant two hashes per regtest block assumed by Bitcoin's test.
+        # Mine in isolation, then set the threshold one unit above observed work.
+        num_blocks_to_generate = 49
         self.log.info(f"Generating {num_blocks_to_generate} blocks on node0")
         hashes = self.generate(self.nodes[0], num_blocks_to_generate, sync_fun=self.no_op)
+        minimum_work = int(self.nodes[0].getblockheader(hashes[-1])['chainwork'], 16) + 1
+        self.log.info(f"Testing relay across node 1 (minChainWork = {minimum_work})")
+        for i in (1, 2):
+            self.restart_node(i, extra_args=[f"-minimumchainwork={minimum_work:#x}"])
+        # Set clock of node2 2 days ahead, to keep it in IBD during this test.
+        self.nodes[2].setmocktime(int(time.time()) + 48*60*60)
+        for i in range(self.num_nodes-1):
+            self.connect_nodes(i+1, i)
+
+        starting_blockcount = self.nodes[2].getblockcount()
 
         self.log.info(f"Node0 current chain work: {self.nodes[0].getblockheader(hashes[-1])['chainwork']}")
         self.log.info("Verifying node 2 has no more blocks than before")

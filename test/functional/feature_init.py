@@ -17,7 +17,7 @@ from test_framework.test_node import (
     BITCOIN_PID_FILENAME_DEFAULT,
     ErrorMatch,
 )
-from test_framework.util import assert_equal
+from test_framework.util import assert_equal, util_xor
 
 ALL_INDEX_ARGS = [
     '-txindex=1',
@@ -243,8 +243,15 @@ class InitTest(BitcoinTestFramework):
                 with open(target_file, "r+b") as tf:
                     # Since the genesis block is not checked by -checkblocks, the
                     # perturbation window must be chosen such that a higher block
-                    # in blk*.dat is affected.
-                    tf.seek(150)
+                    # in blk*.dat is affected. Offset 150 lies inside FACTOR's
+                    # genesis block; use the next
+                    # record in blk00000.dat, accounting for block-file XOR.
+                    if file_patt == 'blocks/blk*.dat' and target_file.name == 'blk00000.dat':
+                        header = util_xor(tf.read(8), node.read_xor_key(), offset=0)
+                        first_block_size = int.from_bytes(header[4:8], 'little')
+                        tf.seek(8 + first_block_size + 8 + 150)
+                    else:
+                        tf.seek(150)
                     tf.write(b"1" * 200)
 
             start_expecting_error(err_fragment, startup_args)

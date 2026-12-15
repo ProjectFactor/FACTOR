@@ -22,6 +22,8 @@ from test_framework.messages import (
     CTxOut,
     CTxWitness,
     MAX_BLOCK_WEIGHT,
+    MAX_BLOCK_SIGOPS_COST,
+    MAX_PROTOCOL_MESSAGE_LENGTH,
     MSG_BLOCK,
     MSG_TX,
     MSG_WITNESS_FLAG,
@@ -91,8 +93,6 @@ from test_framework.util import (
 from test_framework.wallet import MiniWallet
 from test_framework.wallet_util import generate_keypair
 
-
-MAX_SIGOP_COST = 80000
 
 SEGWIT_HEIGHT = 120
 
@@ -229,7 +229,8 @@ class SegWitTest(BitcoinTestFramework):
         """Build a block on top of node0's tip."""
         tip = self.nodes[0].getbestblockhash()
         height = self.nodes[0].getblockcount() + 1
-        block_time = self.nodes[0].getblockheader(tip)["mediantime"] + 1
+        # FACTOR requires a strict increase over the predecessor's timestamp.
+        block_time = self.nodes[0].getblockheader(tip)["time"] + 1
         block = create_block(int(tip, 16), height=height, ntime=block_time)
         return block
 
@@ -311,7 +312,8 @@ class SegWitTest(BitcoinTestFramework):
         # Create a transaction that spends the coinbase
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(txid, 0), b""))
-        tx.vout.append(CTxOut(49 * 100000000, CScript([OP_TRUE, OP_DROP] * 15 + [OP_TRUE])))
+        initial_value = block.vtx[0].vout[0].nValue - 1000
+        tx.vout.append(CTxOut(initial_value, CScript([OP_TRUE, OP_DROP] * 15 + [OP_TRUE])))
 
         # Check that serializing it with or without witness is the same
         # This is a sanity check of our testing framework.
@@ -320,7 +322,7 @@ class SegWitTest(BitcoinTestFramework):
         self.test_node.send_and_ping(msg_tx(tx))  # make sure the block was processed
         assert tx.txid_hex in self.nodes[0].getrawmempool()
         # Save this transaction for later
-        self.utxo.append(UTXO(tx.txid_int, 0, 49 * 100000000))
+        self.utxo.append(UTXO(tx.txid_int, 0, initial_value))
         self.generate(self.nodes[0], 1)
 
     @subtest
@@ -816,17 +818,15 @@ class SegWitTest(BitcoinTestFramework):
     @subtest
     def test_block_malleability(self):
 
-        # Make sure that a block that has too big a virtual size
-        # because of a too-large coinbase witness is not permanently
-        # marked bad.
+        # A malformed coinbase witness must not permanently mark an otherwise
+        # valid block header bad. FACTOR's 80M weight limit is tested below.
         block = self.build_next_block()
         add_witness_commitment(block)
         block.solve()
 
         block.vtx[0].wit.vtxinwit[0].scriptWitness.stack.append(b'a' * 5000000)
-        assert block.get_weight() > MAX_BLOCK_WEIGHT
+        assert block.get_weight() < MAX_BLOCK_WEIGHT
 
-        # We can't send over the p2p network, because this is too big to relay
         assert_equal('bad-witness-nonce-size', self.nodes[0].submitblock(block.serialize().hex()))
 
         assert_not_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
@@ -884,10 +884,7 @@ class SegWitTest(BitcoinTestFramework):
 
     @subtest
     def test_witness_block_size(self):
-        # TODO: Test that non-witness carrying blocks can't exceed 1MB
-        # Skipping this test for now; this is covered in feature_block.py
-
-        # Test that witness-bearing blocks are limited at ceil(base + wit/4) <= 1MB.
+        # Test FACTOR's 80M block-weight boundary with witness-heavy blocks.
         block = self.build_next_block()
 
         assert len(self.utxo) > 0
@@ -897,7 +894,7 @@ class SegWitTest(BitcoinTestFramework):
         # This should give us plenty of room to tweak the spending tx's
         # virtual size.
         NUM_DROPS = 200  # 201 max ops per script!
-        NUM_OUTPUTS = 50
+        NUM_OUTPUTS = 400
 
         witness_script = CScript([OP_2DROP] * NUM_DROPS + [OP_TRUE])
         script_pubkey = script_to_p2wsh_script(witness_script)
@@ -910,7 +907,7 @@ class SegWitTest(BitcoinTestFramework):
         child_value = int(value / NUM_OUTPUTS)
         for _ in range(NUM_OUTPUTS):
             parent_tx.vout.append(CTxOut(child_value, script_pubkey))
-        parent_tx.vout[0].nValue -= 50000
+        parent_tx.vout[0].nValue -= min(50000, child_value // 2)
         assert parent_tx.vout[0].nValue > 0
 
         child_tx = CTransaction()
@@ -922,22 +919,27 @@ class SegWitTest(BitcoinTestFramework):
             child_tx.wit.vtxinwit[-1].scriptWitness.stack = [b'a' * 195] * (2 * NUM_DROPS) + [witness_script]
         self.update_witness_block_with_transactions(block, [parent_tx, child_tx])
 
-        additional_bytes = MAX_BLOCK_WEIGHT - block.get_weight()
+        remaining_weight = MAX_BLOCK_WEIGHT + 1 - block.get_weight()
+        # CompactSize for each witness element grows from one to three bytes
+        # when its length crosses 252. Account for those two bytes exactly.
+        max_delta = MAX_SCRIPT_ELEMENT_SIZE - 195 + 2
+        assert 0 < remaining_weight < NUM_OUTPUTS * 2 * NUM_DROPS * max_delta
         i = 0
-        while additional_bytes > 0:
-            # Add some more bytes to each input until we hit MAX_BLOCK_WEIGHT+1
-            extra_bytes = min(additional_bytes + 1, 55)
+        while remaining_weight > 0:
+            delta = min(remaining_weight, max_delta)
+            if delta in (58, 59):
+                delta = 57
+            extra_bytes = delta if delta <= 57 else delta - 2
             block.vtx[-1].wit.vtxinwit[int(i / (2 * NUM_DROPS))].scriptWitness.stack[i % (2 * NUM_DROPS)] = b'a' * (195 + extra_bytes)
-            additional_bytes -= extra_bytes
+            remaining_weight -= delta
             i += 1
 
         block.vtx[0].vout.pop()  # Remove old commitment
         add_witness_commitment(block)
         block.solve()
         assert_equal(block.get_weight(), MAX_BLOCK_WEIGHT + 1)
-        # Make sure that our test case would exceed the old max-network-message
-        # limit
-        assert len(block.serialize()) > 2 * 1024 * 1024
+        # Block-family messages use FACTOR's 80M cap; ordinary messages retain 4M.
+        assert len(block.serialize()) > MAX_PROTOCOL_MESSAGE_LENGTH
 
         test_witness_block(self.nodes[0], self.test_node, block, accepted=False, reason='bad-blk-weight')
 
@@ -1864,22 +1866,22 @@ class SegWitTest(BitcoinTestFramework):
         """Test sigop counting is correct inside witnesses."""
 
         # Keep this under MAX_OPS_PER_SCRIPT (201)
-        witness_script = CScript([OP_TRUE, OP_IF, OP_TRUE, OP_ELSE] + [OP_CHECKMULTISIG] * 5 + [OP_CHECKSIG] * 193 + [OP_ENDIF])
+        witness_script = CScript([OP_TRUE, OP_IF, OP_TRUE, OP_ELSE] + [OP_CHECKMULTISIG] * 5 + [OP_CHECKSIG] * 150 + [OP_ENDIF])
         script_pubkey = script_to_p2wsh_script(witness_script)
 
-        sigops_per_script = 20 * 5 + 193 * 1
+        sigops_per_script = 20 * 5 + 150
         # We'll produce 2 extra outputs, one with a program that would take us
         # over max sig ops, and one with a program that would exactly reach max
         # sig ops
-        outputs = (MAX_SIGOP_COST // sigops_per_script) + 2
-        extra_sigops_available = MAX_SIGOP_COST % sigops_per_script
-        p2sh_outputs = MAX_SIGOP_COST // (sigops_per_script * WITNESS_SCALE_FACTOR) + 1
+        outputs = (MAX_BLOCK_SIGOPS_COST // sigops_per_script) + 2
+        extra_sigops_available = MAX_BLOCK_SIGOPS_COST % sigops_per_script
+        p2sh_outputs = MAX_BLOCK_SIGOPS_COST // (sigops_per_script * WITNESS_SCALE_FACTOR) + 1
 
         # We chose the number of checkmultisigs/checksigs to make this work:
         assert extra_sigops_available < 100  # steer clear of MAX_OPS_PER_SCRIPT
 
         # This script, when spent with the first
-        # N(=MAX_SIGOP_COST//sigops_per_script) outputs of our transaction,
+        # N(=MAX_BLOCK_SIGOPS_COST//sigops_per_script) outputs of our transaction,
         # would push us just over the block sigop limit.
         witness_script_toomany = CScript([OP_TRUE, OP_IF, OP_TRUE, OP_ELSE] + [OP_CHECKSIG] * (extra_sigops_available + 1) + [OP_ENDIF])
         script_pubkey_toomany = script_to_p2wsh_script(witness_script_toomany)

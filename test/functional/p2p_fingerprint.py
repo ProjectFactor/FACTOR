@@ -32,16 +32,16 @@ class P2PFingerprintTest(BitcoinTestFramework):
         self.num_nodes = 1
 
     # Build a chain of blocks on top of given one
-    def build_chain(self, nblocks, prev_hash, prev_height, prev_median_time):
+    def build_chain(self, nblocks, prev_hash, prev_height, prev_time):
         blocks = []
         for _ in range(nblocks):
-            block = create_block(int(prev_hash, 16), height=prev_height + 1, ntime=prev_median_time + 1)
+            block = create_block(int(prev_hash, 16), height=prev_height + 1, ntime=prev_time + 1)
             block.solve()
 
             blocks.append(block)
             prev_hash = block.hash_hex
             prev_height += 1
-            prev_median_time += 1
+            prev_time += 1
         return blocks
 
     # Send a getdata request for a given block hash
@@ -72,7 +72,8 @@ class P2PFingerprintTest(BitcoinTestFramework):
         # Create longer chain starting 2 blocks before current tip
         height = len(block_hashes) - 2
         block_hash = block_hashes[height - 1]
-        block_time = self.nodes[0].getblockheader(block_hash)["mediantime"] + 1
+        # FACTOR requires each header time to exceed its direct predecessor.
+        block_time = self.nodes[0].getblockheader(block_hash)["time"]
         new_blocks = self.build_chain(5, block_hash, height, block_time)
 
         # Force reorg to a longer chain

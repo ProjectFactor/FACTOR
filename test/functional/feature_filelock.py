@@ -31,7 +31,14 @@ class FilelockTest(BitcoinTestFramework):
 
         self.log.info("Check that we can't start a second bitcoind instance using the same datadir")
         expected_msg = f"Error: Cannot obtain a lock on directory {datadir}. {self.config['environment']['CLIENT_NAME']} is probably already running."
-        self.nodes[1].assert_start_raises_init_error(extra_args=[f'-datadir={self.nodes[0].datadir_path}', '-noserver'], expected_msg=expected_msg)
+        # The isolated validation binary rejects duplicate -datadir options
+        # before lock acquisition. Supply only the directory under test.
+        original_args = self.nodes[1].args
+        self.nodes[1].args = [arg for arg in original_args if not arg.startswith('-datadir=')]
+        try:
+            self.nodes[1].assert_start_raises_init_error(extra_args=[f'-datadir={self.nodes[0].datadir_path}', '-noserver'], expected_msg=expected_msg)
+        finally:
+            self.nodes[1].args = original_args
 
         self.log.info("Check that we can't start a second bitcoind instance using the same blocksdir")
         expected_msg = f"Error: Cannot obtain a lock on directory {blocksdir}. {self.config['environment']['CLIENT_NAME']} is probably already running."

@@ -5,7 +5,8 @@
 """Test processing of unrequested blocks.
 
 Setup: two nodes, node0 + node1, not connected to each other. Node1 will have
-nMinimumChainWork set to 0x10, so it won't process low-work unrequested blocks.
+nMinimumChainWork set just above the work of a FACTOR height-2 chain, so it
+won't process low-work unrequested blocks.
 
 We have one P2PInterface connection to node0 called test_node, and one to node1
 called min_work_node.
@@ -67,7 +68,8 @@ class AcceptBlockTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 2
-        self.extra_args = [[], ["-minimumchainwork=0x10"]]
+        # FACTOR regtest assigns 2369 work per header, including genesis.
+        self.extra_args = [[], [f"-minimumchainwork={hex(3 * 2369 + 1)}"]]
 
     def setup_network(self):
         self.setup_nodes()

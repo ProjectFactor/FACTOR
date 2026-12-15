@@ -82,7 +82,8 @@ class BIP66Test(BitcoinTestFramework):
         unDERify(spendtx)
 
         tip = self.nodes[0].getbestblockhash()
-        block_time = self.nodes[0].getblockheader(tip)['mediantime'] + 1
+        # FACTOR requires strict increase over the previous block's timestamp.
+        block_time = self.nodes[0].getblockheader(tip)['time'] + 1
         block = create_block(int(tip, 16), height=DERSIG_HEIGHT - 1, ntime=block_time, txlist=[spendtx])
         block.solve()
 
@@ -93,19 +94,21 @@ class BIP66Test(BitcoinTestFramework):
         self.test_dersig_info(is_active=True)  # Not active as of current tip, but next block must obey rules
         assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
 
-        self.log.info("Test that blocks must now be at least version 3")
+        self.log.info("Test FACTOR's minimum block version independently of DERSIG")
         tip = block.hash_int
         block_time += 1
         block = create_block(tip, height=DERSIG_HEIGHT, ntime=block_time, version=2)
+        block.nVersion = 0
         block.solve()
 
-        with self.nodes[0].assert_debug_log(expected_msgs=[f'{block.hash_hex}, bad-version(0x00000002)']):
+        with self.nodes[0].assert_debug_log(expected_msgs=[f'{block.hash_hex}, bad-version(0x00000000)']):
             peer.send_and_ping(msg_block(block))
             assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
             peer.sync_with_ping()
 
         self.log.info("Test that transactions with non-DER signatures cannot appear in a block")
-        block.nVersion = 4
+        # FACTOR allows version 2 here; script encoding activates by height.
+        block.nVersion = 2
 
         coin_txid = self.coinbase_txids[1]
         spendtx = self.create_tx(coin_txid)

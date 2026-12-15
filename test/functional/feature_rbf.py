@@ -23,6 +23,9 @@ from test_framework.address import ADDRESS_BCRT1_UNSPENDABLE
 from test_framework.mempool_util import DEFAULT_CLUSTER_LIMIT
 
 MAX_REPLACEMENT_LIMIT = 100
+# FACTOR regtest coinbase outputs are much smaller than Bitcoin's. Scale only
+# the large test amounts; leave policy-sized fees and relay feerates intact.
+TEST_COIN = COIN // 100
 
 class ReplaceByFeeTest(BitcoinTestFramework):
     def set_test_params(self):
@@ -115,8 +118,8 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         assert_raises_rpc_error(-26, f"{reject_details}", self.nodes[0].sendrawtransaction, tx_hex, 0)
 
 
-        # Extra 0.1 BTC fee
-        tx.vout[0].nValue -= int(0.1 * COIN)
+        # Extra 0.001 FACT fee
+        tx.vout[0].nValue -= TEST_COIN // 10
         tx1b_hex = tx.serialize().hex()
         # Works when enabled
         tx1b_txid = self.nodes[0].sendrawtransaction(tx1b_hex, 0)
@@ -131,36 +134,36 @@ class ReplaceByFeeTest(BitcoinTestFramework):
     def test_doublespend_chain(self):
         """Doublespend of a long chain"""
 
-        initial_nValue = 5 * COIN
+        initial_nValue = 5 * TEST_COIN
         tx0_outpoint = self.make_utxo(self.nodes[0], initial_nValue)
 
         prevout = tx0_outpoint
         remaining_value = initial_nValue
         chain_txids = []
         for _ in range(DEFAULT_CLUSTER_LIMIT):
-            if remaining_value <= 1 * COIN:
+            if remaining_value <= TEST_COIN:
                 break
-            remaining_value -= int(0.1 * COIN)
+            remaining_value -= TEST_COIN // 10
             prevout = self.wallet.send_self_transfer(
                 from_node=self.nodes[0],
                 utxo_to_spend=prevout,
                 sequence=0,
-                fee=Decimal("0.1"),
+                fee=Decimal("0.001"),
             )["new_utxo"]
             chain_txids.append(prevout["txid"])
 
         # Whether the double-spend is allowed is evaluated by including all
-        # child fees - 4 BTC - so this attempt is rejected.
+        # child fees - 0.04 FACT - so this attempt is rejected.
         dbl_tx = self.wallet.create_self_transfer(
             utxo_to_spend=tx0_outpoint,
             sequence=0,
-            fee=Decimal("3"),
+            fee=Decimal("0.03"),
         )["tx"]
         dbl_tx_hex = dbl_tx.serialize().hex()
 
         # This will raise an exception due to insufficient fee
         reject_reason = "insufficient fee"
-        reject_details = f"{reject_reason}, rejecting replacement {dbl_tx.txid_hex}, less fees than conflicting txs; 3.00 < 4.00"
+        reject_details = f"{reject_reason}, rejecting replacement {dbl_tx.txid_hex}, less fees than conflicting txs; 0.03 < 0.04"
         res = self.nodes[0].testmempoolaccept(rawtxs=[dbl_tx_hex])[0]
         assert_equal(res["reject-reason"], reject_reason)
         assert_equal(res["reject-details"], reject_details)
@@ -169,7 +172,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
 
 
         # Accepted with sufficient fee
-        dbl_tx.vout[0].nValue = int(0.1 * COIN)
+        dbl_tx.vout[0].nValue = TEST_COIN // 10
         dbl_tx_hex = dbl_tx.serialize().hex()
         self.nodes[0].sendrawtransaction(dbl_tx_hex, 0)
 
@@ -180,7 +183,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
     def test_doublespend_tree(self):
         """Doublespend of a big tree of transactions"""
 
-        initial_nValue = 5 * COIN
+        initial_nValue = 5 * TEST_COIN
         tx0_outpoint = self.make_utxo(self.nodes[0], initial_nValue)
 
         def branch(prevout, initial_value, max_txs, tree_width=5, fee=0.00001 * COIN, _total_txs=None):
@@ -225,11 +228,11 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         # This will raise an exception due to insufficient fee
         assert_raises_rpc_error(-26, "insufficient fee", self.nodes[0].sendrawtransaction, dbl_tx_hex, 0)
 
-        # 0.1 BTC fee is enough
+        # 0.001 FACT fee is enough
         dbl_tx_hex = self.wallet.create_self_transfer(
             utxo_to_spend=tx0_outpoint,
             sequence=0,
-            fee=(Decimal(fee) / COIN) * n + Decimal("0.1"),
+            fee=(Decimal(fee) / COIN) * n + Decimal("0.001"),
         )["hex"]
         self.nodes[0].sendrawtransaction(dbl_tx_hex, 0)
 
@@ -240,13 +243,13 @@ class ReplaceByFeeTest(BitcoinTestFramework):
 
     def test_replacement_feeperkb(self):
         """Replacement requires fee-per-KB to be higher"""
-        tx0_outpoint = self.make_utxo(self.nodes[0], int(1.1 * COIN))
+        tx0_outpoint = self.make_utxo(self.nodes[0], 11 * TEST_COIN // 10)
 
         self.wallet.send_self_transfer(
             from_node=self.nodes[0],
             utxo_to_spend=tx0_outpoint,
             sequence=0,
-            fee=Decimal("0.1"),
+            fee=Decimal("0.001"),
         )
 
         # Higher fee, but the fee per KB is much lower, so the replacement is
@@ -263,14 +266,14 @@ class ReplaceByFeeTest(BitcoinTestFramework):
 
     def test_spends_of_conflicting_outputs(self):
         """Replacements that spend conflicting tx outputs are rejected"""
-        utxo1 = self.make_utxo(self.nodes[0], int(1.2 * COIN))
-        utxo2 = self.make_utxo(self.nodes[0], 3 * COIN)
+        utxo1 = self.make_utxo(self.nodes[0], 12 * TEST_COIN // 10)
+        utxo2 = self.make_utxo(self.nodes[0], 3 * TEST_COIN)
 
         tx1a = self.wallet.send_self_transfer(
             from_node=self.nodes[0],
             utxo_to_spend=utxo1,
             sequence=0,
-            fee=Decimal("0.1"),
+            fee=Decimal("0.001"),
         )
         tx1a_utxo = tx1a["new_utxo"]
 
@@ -296,7 +299,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
             from_node=self.nodes[0],
             utxo_to_spend=tx1a_utxo,
             sequence=0,
-            fee=Decimal("0.1"),
+            fee=Decimal("0.001"),
         )["new_utxo"]
 
         tx2_hex = self.wallet.create_self_transfer_multi(
@@ -310,20 +313,20 @@ class ReplaceByFeeTest(BitcoinTestFramework):
 
     def test_new_unconfirmed_inputs(self):
         """Replacements that add new unconfirmed inputs may be accepted"""
-        confirmed_utxo = self.make_utxo(self.nodes[0], int(1.1 * COIN))
-        unconfirmed_utxo = self.make_utxo(self.nodes[0], int(0.2 * COIN), confirmed=False)
+        confirmed_utxo = self.make_utxo(self.nodes[0], 11 * TEST_COIN // 10)
+        unconfirmed_utxo = self.make_utxo(self.nodes[0], 2 * TEST_COIN // 10, confirmed=False)
 
         self.wallet.send_self_transfer(
             from_node=self.nodes[0],
             utxo_to_spend=confirmed_utxo,
             sequence=0,
-            fee=Decimal("0.1"),
+            fee=Decimal("0.001"),
         )
 
         tx2 = self.wallet.create_self_transfer_multi(
             utxos_to_spend=[confirmed_utxo, unconfirmed_utxo],
             sequence=0,
-            amount_per_output=1 * COIN,
+            amount_per_output=TEST_COIN,
         )["tx"]
         tx2_hex = tx2.serialize().hex()
 
@@ -333,7 +336,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
 
     def test_new_unconfirmed_input_with_low_feerate(self):
         """Replacements that add new unconfirmed inputs are allowed, but must pass the feerate diagram check"""
-        confirmed_utxos = [self.make_utxo(self.nodes[0], int(1.1 * COIN)) for _ in range(3)]
+        confirmed_utxos = [self.make_utxo(self.nodes[0], 11 * TEST_COIN // 10) for _ in range(3)]
         large_low_feerate = self.wallet.create_self_transfer(utxo_to_spend=confirmed_utxos[0], target_vsize=10000, fee=Decimal("0.00001000"))
         self.nodes[0].sendrawtransaction(large_low_feerate['hex'])
         unconfirmed_utxo = large_low_feerate['new_utxo']
@@ -353,9 +356,9 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         # distinct clusters
 
         # Start by creating a single transaction with many outputs
-        initial_nValue = 10 * COIN
+        initial_nValue = 10 * TEST_COIN
         utxo = self.make_utxo(self.nodes[0], initial_nValue)
-        fee = int(0.0001 * COIN)
+        fee = 500  # Covers the 101-output split and each small child tx.
         split_value = int((initial_nValue - fee) / (MAX_REPLACEMENT_LIMIT + 1))
 
         splitting_tx_utxos = self.wallet.send_self_transfer_multi(
@@ -407,13 +410,13 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         # correctly used by replacement logic
 
         # 1. Check that feeperkb uses modified fees
-        tx0_outpoint = self.make_utxo(self.nodes[0], int(1.1 * COIN))
+        tx0_outpoint = self.make_utxo(self.nodes[0], 11 * TEST_COIN // 10)
 
         tx1a_txid = self.wallet.send_self_transfer(
             from_node=self.nodes[0],
             utxo_to_spend=tx0_outpoint,
             sequence=0,
-            fee=Decimal("0.1"),
+            fee=Decimal("0.001"),
         )["txid"]
 
         # Higher fee, but the actual fee per KB is much lower.
@@ -428,7 +431,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         assert_raises_rpc_error(-26, "does not improve feerate diagram", self.nodes[0].sendrawtransaction, tx1b_hex, 0)
 
         # Use prioritisetransaction to set tx1a's fee to 0.
-        self.nodes[0].prioritisetransaction(txid=tx1a_txid, fee_delta=int(-0.1 * COIN))
+        self.nodes[0].prioritisetransaction(txid=tx1a_txid, fee_delta=-TEST_COIN // 10)
 
         # Now tx1b should be able to replace tx1a
         tx1b_txid = self.nodes[0].sendrawtransaction(tx1b_hex, 0)
@@ -436,28 +439,28 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         assert tx1b_txid in self.nodes[0].getrawmempool()
 
         # 2. Check that absolute fee checks use modified fee.
-        tx1_outpoint = self.make_utxo(self.nodes[0], int(1.1 * COIN))
+        tx1_outpoint = self.make_utxo(self.nodes[0], 11 * TEST_COIN // 10)
 
         # tx2a
         self.wallet.send_self_transfer(
             from_node=self.nodes[0],
             utxo_to_spend=tx1_outpoint,
             sequence=0,
-            fee=Decimal("0.1"),
+            fee=Decimal("0.001"),
         )
 
         # Lower fee, but we'll prioritise it
         tx2b = self.wallet.create_self_transfer(
             utxo_to_spend=tx1_outpoint,
             sequence=0,
-            fee=Decimal("0.09"),
+            fee=Decimal("0.0009"),
         )
 
         # Verify tx2b cannot replace tx2a.
         assert_raises_rpc_error(-26, "insufficient fee", self.nodes[0].sendrawtransaction, tx2b["hex"], 0)
 
         # Now prioritise tx2b to have a higher modified fee
-        self.nodes[0].prioritisetransaction(txid=tx2b["txid"], fee_delta=int(0.1 * COIN))
+        self.nodes[0].prioritisetransaction(txid=tx2b["txid"], fee_delta=TEST_COIN // 10)
 
         # tx2b should now be accepted
         tx2b_txid = self.nodes[0].sendrawtransaction(tx2b["hex"], 0)
@@ -467,7 +470,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
     def test_rpc(self):
         us0 = self.wallet.get_utxo()
         ins = [us0]
-        outs = {ADDRESS_BCRT1_UNSPENDABLE: Decimal(1.0000000)}
+        outs = {ADDRESS_BCRT1_UNSPENDABLE: Decimal("0.01")}
         rawtx0 = self.nodes[0].createrawtransaction(ins, outs, 0, True)
         rawtx1 = self.nodes[0].createrawtransaction(ins, outs, 0, False)
         json0 = self.nodes[0].decoderawtransaction(rawtx0)
@@ -534,7 +537,7 @@ class ReplaceByFeeTest(BitcoinTestFramework):
     def test_fullrbf(self):
         # BIP125 signaling is not respected
 
-        confirmed_utxo = self.make_utxo(self.nodes[0], int(2 * COIN))
+        confirmed_utxo = self.make_utxo(self.nodes[0], 2 * TEST_COIN)
         assert self.nodes[0].getmempoolinfo()["fullrbf"]
 
         # Create an explicitly opt-out BIP125 transaction, which will be ignored

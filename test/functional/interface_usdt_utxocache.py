@@ -174,8 +174,9 @@ class UTXOCacheTracepointTest(BitcoinTestFramework):
         # in our UTXO cache.
         EARLY_BLOCK_HEIGHT = 1
         block_1_hash = self.nodes[0].getblockhash(EARLY_BLOCK_HEIGHT)
-        block_1 = self.nodes[0].getblock(block_1_hash)
-        block_1_coinbase_txid = block_1["tx"][0]
+        block_1 = self.nodes[0].getblock(block_1_hash, 2)
+        block_1_coinbase_txid = block_1["tx"][0]["txid"]
+        block_1_coinbase_value = int(block_1["tx"][0]["vout"][0]["value"] * COIN)
 
         # Create a transaction and invalidate it by changing the txid of the previous
         # output to the coinbase txid of the block at height 1.
@@ -203,7 +204,7 @@ class UTXOCacheTracepointTest(BitcoinTestFramework):
                 assert_equal(block_1_coinbase_txid, bytes(event.txid[::-1]).hex())
                 assert_equal(0, event.index)  # prevout index
                 assert_equal(EARLY_BLOCK_HEIGHT, event.height)
-                assert_equal(50 * COIN, event.value)
+                assert_equal(block_1_coinbase_value, event.value)
                 assert_equal(True, event.is_coinbase)
             except AssertionError:
                 self.log.exception("Assertion failed")

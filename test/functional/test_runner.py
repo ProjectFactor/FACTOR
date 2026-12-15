@@ -91,25 +91,34 @@ EXTENDED_SCRIPTS = [
     'feature_dbcrash.py',
     'feature_index_prune.py',
     'feature_utxo_abort_on_error.py',
+    # Requires a local FACTOR v22 daemon via FACTOR_V22_BIN.
+    'feature_factor_mixed_peer.py',
 ]
 
 # Special script to run each bench sanity check
 TOOL_BENCH_SANITY_CHECK = "tool_bench_sanity_check.py"
 
 BASE_SCRIPTS = [
+    # FACTOR defaults to v1. Run the inherited v1-specific cases under v1;
+    # the negotiated FACTOR large-block v2 transport has separate coverage.
     # Special scripts that are "expanded" later
     TOOL_BENCH_SANITY_CHECK,
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     # vv Tests less than 5m vv
     'feature_fee_estimation.py',
+    'feature_deadpool.py',
+    'feature_deadpool_reorg.py',
+    'feature_deadpool_invalid_block.py',
+    'rpc_deadpool.py',
     'feature_taproot.py',
     'feature_block.py',
+    'feature_factor_large_block_relay.py',
+    'p2p_factor_v2_large_block.py',
     'mempool_ephemeral_dust.py',
     'wallet_conflicts.py',
     'p2p_opportunistic_1p1c.py',
     'p2p_node_network_limited.py --v1transport',
-    'p2p_node_network_limited.py --v2transport',
     # vv Tests less than 2m vv
     'mining_getblocktemplate_longpoll.py',
     'p2p_segwit.py',
@@ -123,9 +132,9 @@ BASE_SCRIPTS = [
     'wallet_bumpfee.py',
     'wallet_v3_txs.py',
     'wallet_backup.py',
-    'feature_segwit.py --v2transport',
     'feature_segwit.py --v1transport',
     'p2p_tx_download.py',
+    # Runs against the local FACTOR v22 daemon when FACTOR_V22_BIN is set.
     'feature_txindex_compatibility.py',
     'wallet_avoidreuse.py',
     'feature_abortnode.py',
@@ -158,7 +167,6 @@ BASE_SCRIPTS = [
     'rpc_echo_payload.py',
     'rpc_createmultisig.py',
     'p2p_timeouts.py --v1transport',
-    'p2p_timeouts.py --v2transport',
     'rpc_signer.py',
     'wallet_signer.py',
     'mempool_limit.py',
@@ -187,10 +195,10 @@ BASE_SCRIPTS = [
     'feature_bind_extra.py',
     'mempool_resurrect.py',
     'wallet_txn_doublespend.py --mineblock',
-    'tool_bitcoin_chainstate.py',
+    'tool_factorn_chainstate.py',
     'tool_wallet.py',
     'tool_utils.py',
-    'tool_signet_miner.py',
+    'mining_factor_external.py',
     'wallet_txn_clone.py',
     'wallet_txn_clone.py --segwit',
     'rpc_getchaintips.py',
@@ -201,7 +209,6 @@ BASE_SCRIPTS = [
     'wallet_avoid_mixing_output_types.py',
     'mempool_reorg.py',
     'p2p_block_sync.py --v1transport',
-    'p2p_block_sync.py --v2transport',
     'wallet_createwallet.py --usecli',
     'wallet_createwallet.py',
     'wallet_reindex.py',
@@ -222,13 +229,10 @@ BASE_SCRIPTS = [
     'wallet_transactiontime_rescan.py',
     'p2p_addrv2_relay.py',
     'p2p_compactblocks_hb.py --v1transport',
-    'p2p_compactblocks_hb.py --v2transport',
     'p2p_disconnect_ban.py --v1transport',
-    'p2p_disconnect_ban.py --v2transport',
     'feature_posix_fs_permissions.py',
     'rpc_decodescript.py',
     'rpc_blockchain.py --v1transport',
-    'rpc_blockchain.py --v2transport',
     'mining_template_verification.py',
     'rpc_deprecated.py',
     'wallet_disable.py',
@@ -238,21 +242,17 @@ BASE_SCRIPTS = [
     'p2p_getdata.py',
     'p2p_addrfetch.py',
     'rpc_net.py --v1transport',
-    'rpc_net.py --v2transport',
     'wallet_keypool.py',
     'wallet_descriptor.py',
     'p2p_nobloomfilter_messages.py',
     TEST_FRAMEWORK_UNIT_TESTS,
     'p2p_filter.py',
     'rpc_setban.py --v1transport',
-    'rpc_setban.py --v2transport',
     'p2p_blocksonly.py',
     'mining_prioritisetransaction.py',
     'p2p_invalid_locator.py',
     'p2p_invalid_block.py --v1transport',
-    'p2p_invalid_block.py --v2transport',
     'p2p_invalid_tx.py --v1transport',
-    'p2p_invalid_tx.py --v2transport',
     'p2p_v2_transport.py',
     'p2p_v2_encrypted.py',
     'p2p_v2_misbehaving.py',
@@ -278,14 +278,11 @@ BASE_SCRIPTS = [
     'rpc_preciousblock.py',
     'wallet_importprunedfunds.py',
     'p2p_leak_tx.py --v1transport',
-    'p2p_leak_tx.py --v2transport',
     'p2p_tx_relay_rate_limit.py',
     'p2p_eviction.py',
     'p2p_outbound_eviction.py',
     'p2p_ibd_stalling.py --v1transport',
-    'p2p_ibd_stalling.py --v2transport',
     'p2p_net_deadlock.py --v1transport',
-    'p2p_net_deadlock.py --v2transport',
     'wallet_signmessagewithaddress.py',
     'rpc_signmessagewithprivkey.py',
     'rpc_generate.py',
@@ -299,7 +296,7 @@ BASE_SCRIPTS = [
     'wallet_crosschain.py',
     'mining_basic.py',
     'mining_mainnet.py',
-    'feature_signet.py',
+    'feature_factor_networks.py',
     'p2p_mutated_blocks.py',
     'rpc_named_arguments.py',
     'feature_startupnotify.py',
@@ -308,7 +305,6 @@ BASE_SCRIPTS = [
     'wallet_listdescriptors.py',
     'p2p_leak.py',
     'p2p_bip434_feature.py',
-    'p2p_bip434_feature.py --v2transport',
     'wallet_encryption.py',
     'feature_dersig.py',
     'feature_reindex_init.py',
@@ -360,7 +356,7 @@ BASE_SCRIPTS = [
     'p2p_tx_privacy.py',
     'rpc_getdescriptoractivity.py',
     'rpc_scanblocks.py',
-    'tool_bitcoin.py',
+    'tool_factorn.py',
     'p2p_sendtxrcncl.py',
     'p2p_connection_limits.py',
     'rpc_scantxoutset.py',
@@ -394,12 +390,13 @@ BASE_SCRIPTS = [
     'feature_framework_testshell.py',
     'tool_rpcauth.py',
     'p2p_handshake.py',
-    'p2p_handshake.py --v2transport',
     'interface_ipc_cli.py',
     'feature_dirsymlinks.py',
     'feature_help.py',
     'feature_framework_startup_failures.py',
     'feature_shutdown.py',
+    # Requires FACTOR_V22_LEGACY_SQLITE_WALLET or FACTOR_V22_WALLET.
+    'wallet_factor_legacy_sqlite.py',
     'wallet_migration.py',
     'p2p_ibd_txrelay.py',
     'p2p_seednode.py',
@@ -429,6 +426,7 @@ def main():
                                      formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument('--ansi', action='store_true', default=sys.stdout.isatty(), help="Use ANSI colors and dots in output (enabled by default when standard output is a TTY)")
     parser.add_argument('--combinedlogslen', '-c', type=int, default=0, metavar='n', help='On failure, print a log (of length n lines) to the console, combined from the test framework and all test nodes.')
+    parser.add_argument('--configfile', help='Path to the build-generated functional test config.ini')
     parser.add_argument('--coverage', action='store_true', help='generate a basic coverage report for the RPC interface')
     parser.add_argument('--exclude', '-x', action='append', help='specify a script to exclude. Can be specified multiple times. The .py extension is optional.')
     parser.add_argument('--extended', action='store_true', help='run the extended test suite in addition to the basic tests')
@@ -458,7 +456,7 @@ def main():
 
     # Read config generated by configure.
     config = configparser.ConfigParser()
-    configfile = os.path.abspath(os.path.dirname(__file__)) + "/../config.ini"
+    configfile = args.configfile or os.path.abspath(os.path.dirname(__file__)) + "/../config.ini"
     config.read_file(open(configfile))
 
     passon_args.append("--configfile=%s" % configfile)
@@ -624,7 +622,9 @@ def run_tests(*, test_list, build_dir, tmpdir, jobs=1, enable_coverage=False, ar
     # a hard link or a copy on any platform. See https://github.com/bitcoin/bitcoin/pull/27561.
     sys.path.append(tests_dir)
 
-    cache_tmp_dir = tempfile.TemporaryDirectory(prefix="functional_test_cache")
+    # Keep the shared cache under the selected test root. The validation-only
+    # FACTOR binaries require every datadir to remain inside that root.
+    cache_tmp_dir = tempfile.TemporaryDirectory(prefix="functional_test_cache", dir=tmpdir)
     flags = [f"--cachedir={cache_tmp_dir.name}"] + args
 
     if enable_coverage:
@@ -905,7 +905,7 @@ class RPCCoverage():
     Coverage calculation works by having each test script subprocess write
     coverage files into a particular directory. These files contain the RPC
     commands invoked during testing, as well as a complete listing of RPC
-    commands per `bitcoin-cli help` (`rpc_interface.txt`).
+    commands per `factorn-cli help` (`rpc_interface.txt`).
 
     After all tests complete, the commands run are combined and diff'd against
     the complete list to calculate uncovered RPC commands.

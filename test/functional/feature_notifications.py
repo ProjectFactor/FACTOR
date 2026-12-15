@@ -5,6 +5,7 @@
 """Test the -alertnotify, -blocknotify and -walletnotify options."""
 import os
 import platform
+from decimal import Decimal
 
 from test_framework.address import ADDRESS_BCRT1_UNSPENDABLE
 from test_framework.blocktools import (
@@ -134,7 +135,7 @@ class NotificationsTest(BitcoinTestFramework):
 
             # Generate transaction on node 0, sync mempools, and check for
             # notification on node 1.
-            tx1 = self.nodes[0].sendtoaddress(address=ADDRESS_BCRT1_UNSPENDABLE, amount=1, replaceable=True)
+            tx1 = self.nodes[0].sendtoaddress(address=ADDRESS_BCRT1_UNSPENDABLE, amount=Decimal("0.1"), replaceable=True)
             assert_equal(tx1 in self.nodes[0].getrawmempool(), True)
             self.sync_mempools()
             self.expect_wallet_notify([(tx1, -1, UNCONFIRMED_HASH_STRING)])
@@ -157,7 +158,7 @@ class NotificationsTest(BitcoinTestFramework):
             assert_equal(self.nodes[1].gettransaction(bump1)["confirmations"], 1)
 
             # Generate a second transaction to be bumped.
-            tx2 = self.nodes[0].sendtoaddress(address=ADDRESS_BCRT1_UNSPENDABLE, amount=1, replaceable=True)
+            tx2 = self.nodes[0].sendtoaddress(address=ADDRESS_BCRT1_UNSPENDABLE, amount=Decimal("0.1"), replaceable=True)
             assert_equal(tx2 in self.nodes[0].getrawmempool(), True)
             self.sync_mempools()
             self.expect_wallet_notify([(tx2, -1, UNCONFIRMED_HASH_STRING)])
@@ -182,7 +183,7 @@ class NotificationsTest(BitcoinTestFramework):
                 command_marker = os.path.join(self.options.tmpdir, "walletnotify_injected")
                 # The previous regex replacement expanded `$'` to the command suffix, breaking the shell-escaped wallet name's quote accounting
                 wallet_name = self.nodes[1].createwallet(f"$'$'; echo Pwned > {os.path.basename(command_marker)}; #")["name"]
-                txid = self.nodes[0].sendtoaddress(self.nodes[1].get_wallet_rpc(wallet_name).getnewaddress(), 1)
+                txid = self.nodes[0].sendtoaddress(self.nodes[1].get_wallet_rpc(wallet_name).getnewaddress(), Decimal("0.1"))
                 self.sync_mempools()
                 notify_path = os.path.join(self.walletnotify_dir, notify_outputname(wallet_name, txid))
                 self.wait_until(lambda: os.path.exists(command_marker) or os.path.exists(notify_path), timeout=10)

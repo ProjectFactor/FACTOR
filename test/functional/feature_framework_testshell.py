@@ -40,7 +40,8 @@ def run_testshell_doc_example(functional_tests_dir):
             assert_equal(len(res), 101)
             test.sync_blocks()
             assert_equal(test.nodes[1].getblockchaininfo()["blocks"], 101)
-            assert_equal(test.nodes[0].getbalance(), Decimal('50.0'))
+            matured_reward = test.nodes[0].getblock(test.nodes[0].getblockhash(1), 2)["tx"][0]["vout"][0]["value"]
+            assert_equal(test.nodes[0].getbalance(), matured_reward)
             test.nodes[0].log.info("Successfully mined regtest chain!")
     finally:
         test.shutdown()

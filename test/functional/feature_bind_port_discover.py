@@ -19,9 +19,8 @@ from test_framework.util import (
     tor_port,
 )
 
-# We need to bind to routable addresses for this test. Both addresses must be on an
-# interface that is UP and not a loopback interface (IFF_LOOPBACK). To set these
-# routable addresses on the machine, use:
+# We need two routable addresses assigned to an interface that is UP and not a
+# loopback interface (IFF_LOOPBACK). Both addresses may be IPv6.
 # Linux:
 # First find your interfaces: ip addr show
 # Then use your actual interface names (replace INTERFACE_NAME with yours):
@@ -31,8 +30,12 @@ from test_framework.util import (
 # FreeBSD and MacOS:
 # ifconfig INTERFACE_NAME 1.1.1.5/32 alias && ifconfig INTERFACE_NAME inet6 1111:1111::5/128 alias  # to set up
 # ifconfig INTERFACE_NAME 1.1.1.5 -alias && ifconfig INTERFACE_NAME inet6 1111:1111::5 -alias       # to remove it, after the test
-ADDR1 = os.getenv("BIND_TEST_ROUTABLE_IPV4", "1.1.1.5")
-ADDR2 = os.getenv("BIND_TEST_ROUTABLE_IPV6", "1111:1111::5")
+ADDR1 = os.getenv("BIND_TEST_ROUTABLE_ADDR1", os.getenv("BIND_TEST_ROUTABLE_IPV4", "1.1.1.5"))
+ADDR2 = os.getenv("BIND_TEST_ROUTABLE_ADDR2", os.getenv("BIND_TEST_ROUTABLE_IPV6", "1111:1111::5"))
+
+
+def bind_address(address, port):
+    return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 class BindPortDiscoverTest(BitcoinTestFramework):
     def set_test_params(self):
@@ -50,7 +53,7 @@ class BindPortDiscoverTest(BitcoinTestFramework):
             ['-discover', f'-bind=0.0.0.0:{self.bind_ports[1]}'], # Explicit -bind=0.0.0.0
             # Explicit -whitebind=0.0.0.0, add onion bind to avoid port conflict
             ['-discover', f'-whitebind=0.0.0.0:{self.bind_ports[2]}', f'-bind=127.0.0.1:{tor_port(3)}=onion'],
-            ['-discover', f'-bind={ADDR1}:{self.bind_ports[3]}'], # Explicit -bind=routable_addr
+            ['-discover', f'-bind={bind_address(ADDR1, self.bind_ports[3])}'], # Explicit -bind=routable_addr
         ]
         self.num_nodes = len(self.extra_args)
 
@@ -77,8 +80,8 @@ class BindPortDiscoverTest(BitcoinTestFramework):
             self.cleanup_partially_started_nodes()
             if 'Unable to bind to ' in str(e):
                 raise SkipTest(
-                    "To run this test, set BIND_TEST_ROUTABLE_IPV4 and "
-                    "BIND_TEST_ROUTABLE_IPV6 to addresses assigned to non-loopback "
+                    "To run this test, set BIND_TEST_ROUTABLE_ADDR1 and "
+                    "BIND_TEST_ROUTABLE_ADDR2 to routable addresses assigned to non-loopback "
                     f"interfaces on this machine (currently {ADDR1} and {ADDR2}).")
             raise
 

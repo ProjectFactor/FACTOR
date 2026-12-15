@@ -119,7 +119,8 @@ class BIP65Test(BitcoinTestFramework):
             invalid_cltv_txs.append(spendtx)
 
         tip = self.nodes[0].getbestblockhash()
-        block_time = self.nodes[0].getblockheader(tip)['mediantime'] + 1
+        # FACTOR requires strict increase over the previous block's timestamp.
+        block_time = self.nodes[0].getblockheader(tip)['time'] + 1
         block = create_block(int(tip, 16), height=CLTV_HEIGHT - 1, ntime=block_time, version=3, txlist=invalid_cltv_txs)
         block.solve()
 
@@ -128,19 +129,21 @@ class BIP65Test(BitcoinTestFramework):
         self.test_cltv_info(is_active=True)  # Not active as of current tip, but next block must obey rules
         assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
 
-        self.log.info("Test that blocks must now be at least version 4")
+        self.log.info("Test FACTOR's minimum block version independently of CLTV")
         tip = block.hash_int
         block_time += 1
         block = create_block(tip, height=CLTV_HEIGHT, ntime=block_time, version=3)
+        block.nVersion = 0
         block.solve()
 
-        with self.nodes[0].assert_debug_log(expected_msgs=[f'{block.hash_hex}, bad-version(0x00000003)']):
+        with self.nodes[0].assert_debug_log(expected_msgs=[f'{block.hash_hex}, bad-version(0x00000000)']):
             peer.send_and_ping(msg_block(block))
             assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
             peer.sync_with_ping()
 
         self.log.info("Test that invalid-according-to-CLTV transactions cannot appear in a block")
-        block.nVersion = 4
+        # FACTOR permits version 3 here; CLTV script enforcement is height based.
+        block.nVersion = 3
         block.vtx.append(CTransaction()) # dummy tx after coinbase that will be replaced later
 
         # create and test one invalid tx per CLTV failure reason (5 in total)
@@ -186,7 +189,7 @@ class BIP65Test(BitcoinTestFramework):
                 assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
                 peer.sync_with_ping()
 
-        self.log.info("Test that a version 4 block with a valid-according-to-CLTV transaction is accepted")
+        self.log.info("Test that a FACTOR block with a valid CLTV transaction is accepted")
         cltv_validate(spendtx, CLTV_HEIGHT - 1)
 
         block.vtx.pop(1)

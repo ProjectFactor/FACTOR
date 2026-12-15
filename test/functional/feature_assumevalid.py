@@ -112,7 +112,9 @@ class AssumeValidTest(BitcoinTestFramework):
         # Create a transaction spending the coinbase output with an invalid (null) signature
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.block1.vtx[0].txid_int, 0), scriptSig=b""))
-        tx.vout.append(CTxOut(49 * 100000000, CScript([OP_TRUE])))
+        # FACTOR's height-1 coinbase is far smaller than Bitcoin's 50 BTC.
+        # Spend no more than the actual reward so this tests the bad signature.
+        tx.vout.append(CTxOut(self.block1.vtx[0].vout[0].nValue - 1, CScript([OP_TRUE])))
 
         block102 = create_block(self.tip, height=height, ntime=self.block_time, txlist=[tx])
         self.block_time += 1
@@ -239,7 +241,8 @@ class AssumeValidTest(BitcoinTestFramework):
         with self.nodes[5].assert_debug_log(expected_msgs=[
             f"Enabling script verification at block #1 ({block_1_hash}): best header chainwork below minimumchainwork.",
         ]):
-            self.restart_node(5, extra_args=["-reindex-chainstate", f"-assumevalid={block102.hash_hex}", "-minimumchainwork=0xffff"])
+            # FACTOR's factoring chainwork exceeds 0xffff after 200 headers.
+            self.restart_node(5, extra_args=["-reindex-chainstate", f"-assumevalid={block102.hash_hex}", "-minimumchainwork=0xffffffffffff"])
             assert_equal(self.nodes[5].getblockcount(), 1)
 
 

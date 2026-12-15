@@ -463,7 +463,7 @@ class PackageRelayTest(BitcoinTestFramework):
         low_fee_parent = self.create_tx_below_mempoolminfee(self.wallet)
         high_fee_child = self.wallet.create_self_transfer(
             utxo_to_spend=low_fee_parent["new_utxo"],
-            fee_rate=200*FEERATE_1SAT_VB,
+            fee_rate=100*FEERATE_1SAT_VB,
             target_vsize=100000
         )
 

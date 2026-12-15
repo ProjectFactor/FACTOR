@@ -324,6 +324,10 @@ class BIP68Test(BitcoinTestFramework):
         # This would cause tx2 to be added back to the mempool, which in turn causes
         # tx3 to be removed.
         for i in range(2):
+            # FACTOR v22 requires strict time increase over the predecessor,
+            # even when the median time past would permit an earlier block.
+            parent_time = self.nodes[0].getblockheader(tmpl['previousblockhash'])['time']
+            cur_time = max(cur_time, parent_time + 1)
             block = create_block(tmpl=tmpl, ntime=cur_time)
             block.solve()
             tip = block.hash_int

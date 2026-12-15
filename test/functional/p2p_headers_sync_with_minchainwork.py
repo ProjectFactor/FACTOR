@@ -15,7 +15,6 @@ from test_framework.messages import (
 )
 
 from test_framework.blocktools import (
-    MAX_FUTURE_BLOCK_TIME,
     NORMAL_GBT_REQUEST_PARAMS,
     create_block,
 )
@@ -27,15 +26,22 @@ import time
 
 NODE1_BLOCKS_REQUIRED = 15
 NODE2_BLOCKS_REQUIRED = 2047
+# FACTOR regtest nBits=32 produces a 16-bit factor and 2369 chainwork per
+# header, including genesis. Put each threshold just above the prior height.
+REGTEST_HEADER_WORK = 2369
+# FACTOR regtest's headers-sync memory bound permits a 24-hour future window.
+REGTEST_HEADERS_SYNC_FUTURE_TIME = 24 * 60 * 60
 
 
 class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
     def set_test_params(self):
-        self.rpc_timeout *= 4  # To avoid timeout when generating BLOCKS_TO_MINE
+        self.rpc_timeout = 360  # FACTOR's 4110-block mining RPC can exceed two minutes
         self.setup_clean_chain = True
         self.num_nodes = 4
         # Node0 has no required chainwork; node1 requires 15 blocks on top of the genesis block; node2 requires 2047
-        self.extra_args = [["-minimumchainwork=0x0", "-checkblockindex=0"], ["-minimumchainwork=0x1f", "-checkblockindex=0"], ["-minimumchainwork=0x1000", "-checkblockindex=0"], ["-minimumchainwork=0x1000", "-checkblockindex=0", "-whitelist=noban@127.0.0.1"]]
+        node1_min_work = hex(NODE1_BLOCKS_REQUIRED * REGTEST_HEADER_WORK + 1)
+        node2_min_work = hex(NODE2_BLOCKS_REQUIRED * REGTEST_HEADER_WORK + 1)
+        self.extra_args = [["-minimumchainwork=0x0", "-checkblockindex=0"], [f"-minimumchainwork={node1_min_work}", "-checkblockindex=0"], [f"-minimumchainwork={node2_min_work}", "-checkblockindex=0"], [f"-minimumchainwork={node2_min_work}", "-checkblockindex=0", "-whitelist=noban@127.0.0.1"]]
 
     def setup_network(self):
         self.setup_nodes()
@@ -57,6 +63,8 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
             n.setmocktime(time)
 
     def test_chains_sync_when_long_enough(self):
+        assert_equal(int(self.nodes[0].getblockheader(self.nodes[0].getblockhash(0))["chainwork"], 16), REGTEST_HEADER_WORK)
+        genesis_hash = self.nodes[0].getblockhash(0)
         self.log.info("Generate blocks on the node with no required chainwork, and verify nodes 1 and 2 have no new headers in their headers tree")
         with (
                 self.nodes[1].assert_debug_log(expected_msgs=["[net] Ignoring low-work chain (height=14)"], timeout=2),
@@ -85,7 +93,7 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
             assert_equal(len(chaintips), 1)
             assert {
                 'height': 0,
-                'hash': '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206',
+                'hash': genesis_hash,
                 'branchlen': 0,
                 'status': 'active',
             } in chaintips
@@ -100,7 +108,7 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
 
         assert {
             'height': 0,
-            'hash': '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206',
+            'hash': genesis_hash,
             'branchlen': 0,
             'status': 'active',
         } in self.nodes[2].getchaintips()
@@ -114,7 +122,9 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
         self.generate(self.nodes[0], NODE2_BLOCKS_REQUIRED-self.nodes[0].getblockcount(), sync_fun=self.no_op)
 
         self.log.info("Verify that node2 and node3 will sync the chain when it gets long enough")
-        self.sync_blocks()
+        # FACTOR's full headers cost more to verify; the low-work presync
+        # reached sufficient work at height 2047 after the default timeout.
+        self.sync_blocks(timeout=300)
 
     def test_peerinfo_includes_headers_presync_height(self):
         self.log.info("Test that getpeerinfo() includes headers presync height")
@@ -134,8 +144,9 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
         # Send a group of 2000 headers, forking from genesis.
         new_blocks = []
         hashPrevBlock = int(node.getblockhash(0), 16)
+        fork_time = node.getblockheader(node.getblockhash(0))['time'] + 1
         for i in range(2000):
-            block = create_block(hashprev = hashPrevBlock, tmpl=node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS))
+            block = create_block(hashprev=hashPrevBlock, ntime=fork_time + i, tmpl=node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS))
             block.solve()
             new_blocks.append(block)
             hashPrevBlock = block.hash_int
@@ -148,7 +159,7 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
 
         self.log.info("Test whether a lagging clock aborts low-work headers sync")
         node.disconnect_p2ps()
-        node.setmocktime(node.getblockheader(node.getblockhash(0))['mediantime'] - MAX_FUTURE_BLOCK_TIME - 1)
+        node.setmocktime(node.getblockheader(node.getblockhash(0))['mediantime'] - REGTEST_HEADERS_SYNC_FUTURE_TIME - 1)
         p2p = node.add_p2p_connection(P2PInterface())
         p2p.send_without_ping(headers_message)
         node.wait_until_stopped(expect_error=True, expected_ret_code=[-6,          # Unix
@@ -172,10 +183,16 @@ class RejectLowDifficultyHeadersTest(BitcoinTestFramework):
         self.generate(self.nodes[0], BLOCKS_TO_MINE, sync_fun=self.no_op)
         self.generate(self.nodes[1], BLOCKS_TO_MINE+2, sync_fun=self.no_op)
 
-        self.reconnect_all()
-
         self.mocktime_all(int(time.time()))  # Temporarily hold time to avoid internal timeouts
-        self.sync_blocks(timeout=300) # Ensure tips eventually agree
+        # Verify the deep reorg first, then attach the other peers. FACTOR's
+        # full-header verification can queue several 2000-header batches on
+        # one message thread and delay a third peer's version handshake.
+        self.connect_nodes(0, 1)
+        self.sync_blocks(self.nodes[:2], timeout=300)
+        self.connect_nodes(0, 2)
+        self.sync_blocks(self.nodes[:3], timeout=300)
+        self.connect_nodes(0, 3)
+        self.sync_blocks(timeout=300)
         self.mocktime_all(0)
 
 

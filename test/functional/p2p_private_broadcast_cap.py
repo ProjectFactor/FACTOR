@@ -6,6 +6,8 @@
 rejected (the queue is not modified), rather than evicting existing entries.
 """
 
+from decimal import Decimal
+
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 from test_framework.wallet import MiniWallet
@@ -19,6 +21,7 @@ OVER_CAP = 5
 class PrivateBroadcastCapTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
+        self.setup_clean_chain = True
         # -privatebroadcast is incompatible with the framework's default
         # -connect=0; allow autoconnect (no actual peers will succeed though).
         self.disable_autoconnect = False
@@ -51,7 +54,10 @@ class PrivateBroadcastCapTest(BitcoinTestFramework):
         )
         self.generateblock(node, wallet.get_address(), [parent["hex"]])
 
-        children = [wallet.create_self_transfer(utxo_to_spend=u)
+        # FACTOR's 0.158 FACT coinbase gives each of 10,005 outputs about
+        # 1,080 sats. Use a standard 2 sat/vB child fee so the queue-size test
+        # reaches submission without consuming each output in fees.
+        children = [wallet.create_self_transfer(utxo_to_spend=u, fee_rate=Decimal("0.00002"))
                     for u in parent["new_utxos"]]
         assert_equal(len(children), MAX_TRANSACTIONS + OVER_CAP)
 

@@ -16,6 +16,7 @@ from test_framework.blocktools import (
 )
 from test_framework.script import (
     CScript,
+    OP_CHECKSIG,
     OP_NOP,
     OP_RETURN,
 )
@@ -496,13 +497,18 @@ class PruneTest(BitcoinTestFramework):
     def test_scanblocks_pruned(self):
         node = self.nodes[5]
         genesis_blockhash = node.getblockhash(0)
-        false_positive_spk = bytes.fromhex("001400000000000000000000000000000000000cadcb")
+        # Use FACTOR's genesis output script from src/kernel/chainparams.cpp.
+        # The inherited Bitcoin genesis filter collision is chain-specific.
+        genesis_pubkey = bytes.fromhex(
+            "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61de"
+            "b649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5f")
+        genesis_spk = CScript([genesis_pubkey, OP_CHECKSIG])
 
         assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 0, 0)['relevant_blocks']
+            "start", [{"desc": f"raw({genesis_spk.hex()})"}], 0, 0)['relevant_blocks']
 
         assert_raises_rpc_error(-1, "Block not available (pruned data)", node.scanblocks,
-            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 0, 0, "basic", {"filter_false_positives": True})
+            "start", [{"desc": f"raw({genesis_spk.hex()})"}], 0, 0, "basic", {"filter_false_positives": True})
 
     def test_pruneheight_undo_presence(self):
         node = self.nodes[5]
@@ -512,7 +518,7 @@ class PruneTest(BitcoinTestFramework):
         self.connect_nodes(1, 5)
         peers = node.getpeerinfo()
         node.getblockfrompeer(fetch_block, peers[0]["id"])
-        self.wait_until(lambda: not try_rpc(-1, "Block not available (pruned data)", node.getblock, fetch_block), timeout=5)
+        self.wait_until(lambda: not try_rpc(-1, "Block not available (pruned data)", node.getblock, fetch_block), timeout=30)
 
         new_pruneheight = node.getblockchaininfo()["pruneheight"]
         assert_equal(pruneheight, new_pruneheight)

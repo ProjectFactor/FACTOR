@@ -67,8 +67,8 @@ class LoggingTest(BitcoinTestFramework):
         self.start_node(0, ["-nodebuglogfile"])
         assert not os.path.isfile(default_log_path)
 
-        # just sanity check no crash here
-        self.restart_node(0, [f"-debuglogfile={os.devnull}"])
+        # Sanity check an absolute log path within the isolated FACTOR data root.
+        self.restart_node(0, [f"-debuglogfile={os.path.join(self.options.tmpdir, 'sink.log')}"])
 
         self.log.info("Test -debug and -debugexclude raise when invalid values are passed")
         self.stop_node(0)

@@ -281,12 +281,12 @@ class Binaries:
         return self._argv("node", self.paths.bitcoind, **kwargs)
 
     def rpc_argv(self):
-        "Return argv array that should be used to invoke bitcoin-cli"
-        # Add -nonamed because "bitcoin rpc" enables -named by default, but bitcoin-cli doesn't
+        "Return argv array that should be used to invoke factorn-cli"
+        # Add -nonamed because "factorn rpc" enables -named by default, but factorn-cli doesn't
         return self._argv("rpc", self.paths.bitcoincli) + ["-nonamed"]
 
     def bench_argv(self):
-        "Return argv array that should be used to invoke bench_bitcoin"
+        "Return argv array that should be used to invoke bench_factorn"
         return self._argv("bench", self.paths.bitcoin_bench)
 
     def tx_argv(self):
@@ -302,7 +302,7 @@ class Binaries:
         return self._argv("wallet", self.paths.bitcoinwallet)
 
     def chainstate_argv(self):
-        "Return argv array that should be used to invoke bitcoin-chainstate"
+        "Return argv array that should be used to invoke factorn-chainstate"
         return self._argv("chainstate", self.paths.bitcoinchainstate)
 
     def _argv(self, command, bin_path, *, need_ipc=False, use_gui=False):
@@ -319,6 +319,12 @@ class Binaries:
         """
         if self.bin_dir is not None:
             return [os.path.join(self.bin_dir, os.path.basename(bin_path))]
+        elif use_gui and os.getenv("FACTOR_VALIDATION_ROOT"):
+            return self.valgrind_cmd + [self.paths.factor_gui_validation_bin]
+        elif need_ipc and os.getenv("FACTOR_VALIDATION_ROOT"):
+            # The production multiprocess node is gated while the port is
+            # validated. Exercise IPC with its isolated validation build.
+            return self.valgrind_cmd + [self.paths.factor_ipc_validation_bin]
         elif self.paths.bitcoin_cmd is not None or need_ipc or use_gui:
             # If the current test needs IPC or GUI functionality, use the
             # bitcoin wrapper binary and add appropriate options.
@@ -334,13 +340,15 @@ def get_binary_paths(config):
 
     paths = types.SimpleNamespace()
     binaries = {
-        "bitcoin": "BITCOIN_BIN",
+        "factorn": "BITCOIN_BIN",
+        "factorn-node-validation": "FACTOR_IPC_VALIDATION_BIN",
+        "factorn-qt-validation": "FACTOR_GUI_VALIDATION_BIN",
         "factornd": "BITCOIND",
-        "bench_bitcoin": "BITCOIN_BENCH",
+        "bench_factorn": "BITCOIN_BENCH",
         "factorn-cli": "BITCOINCLI",
         "factorn-util": "BITCOINUTIL",
         "factorn-tx": "BITCOINTX",
-        "bitcoin-chainstate": "BITCOINCHAINSTATE",
+        "factorn-chainstate": "BITCOINCHAINSTATE",
         "factorn-wallet": "BITCOINWALLET",
     }
     # Keep upstream environment variables as overrides for FACTOR binary paths.
@@ -510,7 +518,7 @@ def initialize_datadir(dirname, n, chain, disable_autoconnect=True):
     datadir = get_datadir_path(dirname, n)
     if not os.path.isdir(datadir):
         os.makedirs(datadir)
-    write_config(os.path.join(datadir, "bitcoin.conf"), n=n, chain=chain, disable_autoconnect=disable_autoconnect)
+    write_config(os.path.join(datadir, "factorn.conf"), n=n, chain=chain, disable_autoconnect=disable_autoconnect)
     os.makedirs(os.path.join(datadir, 'stderr'), exist_ok=True)
     os.makedirs(os.path.join(datadir, 'stdout'), exist_ok=True)
     return datadir
@@ -584,18 +592,18 @@ def get_temp_default_datadir(temp_dir: pathlib.Path) -> tuple[dict, pathlib.Path
     temp_dir, as well as the complete path it would return."""
     if platform.system() == "Windows":
         env = dict(APPDATA=str(temp_dir))
-        datadir = temp_dir / "Bitcoin"
+        datadir = temp_dir / "Factorn"
     else:
         env = dict(HOME=str(temp_dir))
         if platform.system() == "Darwin":
-            datadir = temp_dir / "Library/Application Support/Bitcoin"
+            datadir = temp_dir / "Library/Application Support/Factorn"
         else:
-            datadir = temp_dir / ".bitcoin"
+            datadir = temp_dir / ".factorn"
     return env, datadir
 
 
 def append_config(datadir, options):
-    with open(os.path.join(datadir, "bitcoin.conf"), 'a') as f:
+    with open(os.path.join(datadir, "factorn.conf"), 'a') as f:
         for option in options:
             f.write(option + "\n")
 
@@ -603,8 +611,8 @@ def append_config(datadir, options):
 def get_auth_cookie(datadir, chain):
     user = None
     password = None
-    if os.path.isfile(os.path.join(datadir, "bitcoin.conf")):
-        with open(os.path.join(datadir, "bitcoin.conf"), 'r') as f:
+    if os.path.isfile(os.path.join(datadir, "factorn.conf")):
+        with open(os.path.join(datadir, "factorn.conf"), 'r') as f:
             for line in f:
                 if line.startswith("rpcuser="):
                     assert user is None  # Ensure that there is only one rpcuser line

@@ -181,15 +181,16 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
     // Create 2 outputs that match the three scripts above, spending the first
     // coinbase tx.
     CMutableTransaction spend_tx;
+    const CAmount output_amount{m_coinbase_txns[0]->vout[0].nValue / 6};
 
     spend_tx.version = 1;
     spend_tx.vin = {CTxIn{m_coinbase_txns[0]->GetHash(), 0}};
     spend_tx.vout = {
-        CTxOut{11*CENT, p2sh_scriptPubKey},
-        CTxOut{11*CENT, p2wpkh_scriptPubKey},
-        CTxOut{11*CENT, CScript() << OP_CHECKLOCKTIMEVERIFY << OP_DROP << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG},
-        CTxOut{11*CENT, CScript() << OP_CHECKSEQUENCEVERIFY << OP_DROP << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG},
-        CTxOut{11*CENT, p2tr_scriptPubKey},
+        CTxOut{output_amount, p2sh_scriptPubKey},
+        CTxOut{output_amount, p2wpkh_scriptPubKey},
+        CTxOut{output_amount, CScript() << OP_CHECKLOCKTIMEVERIFY << OP_DROP << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG},
+        CTxOut{output_amount, CScript() << OP_CHECKSEQUENCEVERIFY << OP_DROP << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG},
+        CTxOut{output_amount, p2tr_scriptPubKey},
     };
 
     // Sign, with a non-DER signature
@@ -242,7 +243,7 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
         CMutableTransaction invalid_under_p2sh_tx;
         invalid_under_p2sh_tx.version = 1;
         invalid_under_p2sh_tx.vin = {CTxIn{spend_tx.GetHash(), 0}};
-        invalid_under_p2sh_tx.vout = {CTxOut{11*CENT, p2pk_scriptPubKey}};
+        invalid_under_p2sh_tx.vout = {CTxOut{output_amount, p2pk_scriptPubKey}};
         std::vector<unsigned char> vchSig2(p2pk_scriptPubKey.begin(), p2pk_scriptPubKey.end());
         invalid_under_p2sh_tx.vin[0].scriptSig << vchSig2;
 
@@ -255,7 +256,7 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
         invalid_with_cltv_tx.version = 1;
         invalid_with_cltv_tx.nLockTime = 100;
         invalid_with_cltv_tx.vin = {CTxIn{spend_tx.GetHash(), 2, {}, /*nSequenceIn=*/0}};
-        invalid_with_cltv_tx.vout = {CTxOut{11*CENT, p2pk_scriptPubKey}};
+        invalid_with_cltv_tx.vout = {CTxOut{output_amount, p2pk_scriptPubKey}};
 
         // Sign
         std::vector<unsigned char> vchSig;
@@ -278,7 +279,7 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
         CMutableTransaction invalid_with_csv_tx;
         invalid_with_csv_tx.version = 2;
         invalid_with_csv_tx.vin = {CTxIn{spend_tx.GetHash(), 3, {}, /*nSequenceIn=*/100}};
-        invalid_with_csv_tx.vout = {CTxOut{11*CENT, p2pk_scriptPubKey}};
+        invalid_with_csv_tx.vout = {CTxOut{output_amount, p2pk_scriptPubKey}};
 
         // Sign
         std::vector<unsigned char> vchSig;
@@ -304,11 +305,11 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
         CMutableTransaction valid_with_witness_tx;
         valid_with_witness_tx.version = 1;
         valid_with_witness_tx.vin = {CTxIn{spend_tx.GetHash(), 1}};
-        valid_with_witness_tx.vout = {CTxOut{11*CENT, p2pk_scriptPubKey}};
+        valid_with_witness_tx.vout = {CTxOut{output_amount, p2pk_scriptPubKey}};
 
         // Sign
         SignatureData sigdata;
-        BOOST_CHECK(ProduceSignature(keystore, MutableTransactionSignatureCreator(valid_with_witness_tx, 0, 11 * CENT, {.sighash_type = SIGHASH_DEFAULT}), spend_tx.vout[1].scriptPubKey, sigdata));
+        BOOST_CHECK(ProduceSignature(keystore, MutableTransactionSignatureCreator(valid_with_witness_tx, 0, output_amount, {.sighash_type = SIGHASH_DEFAULT}), spend_tx.vout[1].scriptPubKey, sigdata));
         UpdateInput(valid_with_witness_tx.vin[0], sigdata);
 
         // This should be valid under all script flags.
@@ -323,7 +324,7 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
     {
         CMutableTransaction tr_tx;
         tr_tx.vin = {CTxIn{spend_tx.GetHash(), 4}};
-        tr_tx.vout = {CTxOut{11*CENT, p2pk_scriptPubKey}};
+        tr_tx.vout = {CTxOut{output_amount, p2pk_scriptPubKey}};
 
         // Sign P2TR output for key-path spending (i.e. add Schnorr signature to witness stack)
         FlatSigningProvider tr_keystore;
@@ -354,12 +355,12 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, Dersig100Setup)
             CTxIn{spend_tx.GetHash(), 0},
             CTxIn{spend_tx.GetHash(), 1},
         };
-        tx.vout = {CTxOut{22*CENT, p2pk_scriptPubKey}};
+        tx.vout = {CTxOut{2 * output_amount, p2pk_scriptPubKey}};
 
         // Sign
         for (int i = 0; i < 2; ++i) {
             SignatureData sigdata;
-            BOOST_CHECK(ProduceSignature(keystore, MutableTransactionSignatureCreator(tx, i, 11 * CENT, {.sighash_type = SIGHASH_DEFAULT}), spend_tx.vout[i].scriptPubKey, sigdata));
+            BOOST_CHECK(ProduceSignature(keystore, MutableTransactionSignatureCreator(tx, i, output_amount, {.sighash_type = SIGHASH_DEFAULT}), spend_tx.vout[i].scriptPubKey, sigdata));
             UpdateInput(tx.vin[i], sigdata);
         }
 

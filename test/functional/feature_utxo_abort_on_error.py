@@ -20,6 +20,9 @@ try:
 except ImportError:
     plyvel = None
 
+from pathlib import Path
+import subprocess
+
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.test_framework import BitcoinTestFramework, SkipTest
 from test_framework.util import assert_equal
@@ -32,8 +35,11 @@ class UTXOAbortOnErrorTest(BitcoinTestFramework):
         self.num_nodes = 2
 
     def skip_test_if_missing_module(self):
-        if plyvel is None:
-            raise SkipTest("plyvel not available (pip install plyvel)")
+        builddir = Path(self.config['environment']['BUILDDIR'])
+        exeext = self.config['environment']['EXEEXT']
+        self.leveldb_helper = Path(str(builddir / 'bin' / 'factorn-test-leveldb-corrupt-coin') + exeext)
+        if not self.leveldb_helper.is_file() and plyvel is None:
+            raise SkipTest("Build factorn-test-leveldb-corrupt-coin or install plyvel")
 
     def setup_network(self):
         self.setup_nodes() # Start with nodes disconnected
@@ -69,16 +75,15 @@ class UTXOAbortOnErrorTest(BitcoinTestFramework):
         coin_key = b'\x43' + bytes.fromhex(coinbase_txid)[::-1] + b'\x00'
         chainstate_path = str(node0.chain_path / "chainstate")
 
-        # Update entry to mimic an incompatible serialization format
-        with plyvel.DB(chainstate_path, create_if_missing=False, compression=None) as db:
-            existing_value = db.get(coin_key)
-            assert existing_value is not None, f"UTXO {coinbase_txid}:0 not found in db"
-
-            # Write a single-byte value. After XOR deobfuscation this is still just one
-            # byte, far too short for a valid Coin (which needs height VARINT + amount
-            # VARINT + script at minimum). Deserialization will throw "end of data" when
-            # trying to read beyond the first field.
-            db.put(coin_key, b'\x00')
+        # After XOR deobfuscation, one byte is still too short for a valid Coin.
+        if self.leveldb_helper.is_file():
+            subprocess.run([str(self.leveldb_helper), self.options.tmpdir,
+                            chainstate_path, coin_key.hex()], check=True)
+        else:
+            with plyvel.DB(chainstate_path, create_if_missing=False, compression=None) as db:
+                existing_value = db.get(coin_key)
+                assert existing_value is not None, f"UTXO {coinbase_txid}:0 not found in db"
+                db.put(coin_key, b'\x00')
 
         self.log.info("Restart node0 — the unserializable entry is only visible during block validation, not at startup")
         self.start_node(0)

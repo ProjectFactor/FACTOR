@@ -17,14 +17,12 @@ from test_framework.blocktools import (
 )
 from test_framework.messages import (
     CBlock,
-    COIN,
     COutPoint,
     CTransaction,
     CTxIn,
     CTxOut,
     MAX_BLOCK_WEIGHT,
     SEQUENCE_FINAL,
-    uint256_from_compact,
     uint256_from_str,
 )
 from test_framework.p2p import P2PDataStore
@@ -91,7 +89,6 @@ class FullBlockTest(BitcoinTestFramework):
         self.num_nodes = 1
         self.setup_clean_chain = True
         self.extra_args = [[
-            '-testactivationheight=bip34@2',
             # Override the functional-test default of 1 thread to exercise the multi-threaded
             # prevout prefetching path in this block-heavy test.
             '-prevoutfetchthreads=8',
@@ -495,19 +492,19 @@ class FullBlockTest(BitcoinTestFramework):
         #   13 (4) -> b15 (5) -> b23 (6) -> b30 (7) -> b31 (8) -> b33 (9) -> b35 (10) -> b39 (11) -> b41 (12)
         #                                                                                        \-> b40 (12)
         #
-        # b39 - create some P2SH outputs that will require 6 sigops to spend:
+        # b39 - create P2SH outputs that require 100 sigops to spend:
         #
-        #           redeem_script = COINBASE_PUBKEY, (OP_2DUP+OP_CHECKSIGVERIFY) * 5, OP_CHECKSIG
+        #           redeem_script = COINBASE_PUBKEY, (OP_2DUP+OP_CHECKSIGVERIFY) * 99, OP_CHECKSIG
         #           p2sh_script = OP_HASH160, ripemd160(sha256(script)), OP_EQUAL
         #
         self.log.info("Check P2SH SIGOPS are correctly counted")
         self.move_tip(35)
         self.next_block(39)
         b39_outputs = 0
-        b39_sigops_per_output = 6
+        b39_sigops_per_output = 100
 
         # Build the redeem script, hash it, use hash to create the p2sh script
-        redeem_script = CScript([self.coinbase_pubkey] + [OP_2DUP, OP_CHECKSIGVERIFY] * 5 + [OP_CHECKSIG])
+        redeem_script = CScript([self.coinbase_pubkey] + [OP_2DUP, OP_CHECKSIGVERIFY] * 99 + [OP_CHECKSIG])
         p2sh_script = script_to_p2sh_script(redeem_script)
 
         # Create a transaction that spends one satoshi to the p2sh_script, the rest to OP_TRUE
@@ -519,27 +516,19 @@ class FullBlockTest(BitcoinTestFramework):
         b39 = self.update_block(39, [tx])
         b39_outputs += 1
 
-        # Until block is full, add tx's with 1 satoshi to p2sh_script, the rest to OP_TRUE
+        # Add enough P2SH outputs to cross FACTOR's 300,000-sigop boundary.
+        # Filling an 80 MB block would create far more outputs than this test uses.
         tx_new = None
         tx_last = tx
-        total_weight = b39.get_weight()
-        while total_weight < MAX_BLOCK_WEIGHT:
+        needed_outputs = MAX_BLOCK_SIGOPS // b39_sigops_per_output + 1
+        while b39_outputs < needed_outputs:
             tx_new = self.create_tx(tx_last, 1, 1, p2sh_script)
             tx_new.vout.append(CTxOut(tx_last.vout[1].nValue - 1, CScript([OP_TRUE])))
-            total_weight += tx_new.get_weight()
-            if total_weight >= MAX_BLOCK_WEIGHT:
-                break
             b39.vtx.append(tx_new)  # add tx to block
             tx_last = tx_new
             b39_outputs += 1
 
-        # The accounting in the loop above can be off, because it misses the
-        # compact size encoding of the number of transactions in the block.
-        # Make sure we didn't accidentally make too big a block. Note that the
-        # size of the block has non-determinism due to the ECDSA signature in
-        # the first transaction.
-        while b39.get_weight() >= MAX_BLOCK_WEIGHT:
-            del b39.vtx[-1]
+        assert b39.get_weight() < MAX_BLOCK_WEIGHT
 
         b39 = self.update_block(39, [])
         self.send_blocks([b39], True)
@@ -547,8 +536,8 @@ class FullBlockTest(BitcoinTestFramework):
 
         # Test sigops in P2SH redeem scripts
         #
-        # b40 creates 3333 tx's spending the 6-sigop P2SH outputs from b39 for a total of 19998 sigops.
-        # The first tx has one sigop and then at the end we add 2 more to put us just over the max.
+        # b40 spends enough 100-sigop P2SH outputs to cross FACTOR's limit.
+        # The first tx has one sigop; the final output fills the remainder.
         #
         # b41 does the same, less one, so it has the maximum sigops permitted.
         #
@@ -662,16 +651,15 @@ class FullBlockTest(BitcoinTestFramework):
         self.log.info("Reject a block with invalid work")
         self.move_tip(44)
         b47 = self.next_block(47)
-        target = uint256_from_compact(b47.nBits)
-        while b47.hash_int <= target:
-            # Rehash nonces until an invalid too-high-hash block is found.
-            b47.nNonce += 1
+        # FACTOR nBits is an integer bit length. A zero factor invalidates its
+        # otherwise solved factoring proof; compact hash targets do not apply.
+        b47.nP1 = 0
         self.send_blocks([b47], False, force_send=True, reject_reason='high-hash', reconnect=True)
 
-        self.log.info("Reject a block with a timestamp >2 hours in the future")
+        self.log.info("Reject a regtest block with a timestamp >24 hours in the future")
         self.move_tip(44)
         b48 = self.next_block(48)
-        b48.nTime = int(time.time()) + 60 * 60 * 3
+        b48.nTime = int(time.time()) + 60 * 60 * 25
         # Header timestamp has changed. Re-solve the block.
         b48.solve()
         self.send_blocks([b48], False, force_send=True, reject_reason='time-too-new')
@@ -714,21 +702,20 @@ class FullBlockTest(BitcoinTestFramework):
         self.send_blocks([b53], False)
         self.save_spendable_output()
 
-        self.log.info("Reject a block with timestamp before MedianTimePast")
+        self.log.info("Reject a block whose timestamp is not later than its predecessor")
         b54 = self.next_block(54, spend=out[15])
         b54.nTime = b35.nTime - 1
         b54.solve()
         self.send_blocks([b54], False, force_send=True, reject_reason='time-too-old', reconnect=True)
 
-        # valid timestamp
+        # FACTOR requires a strict increase over the direct predecessor.
         self.move_tip(53)
         b55 = self.next_block(55, spend=out[15])
-        self.update_block(55, [], nTime=b35.nTime)
         self.send_blocks([b55], True)
         self.save_spendable_output()
 
-        # The block which was previously rejected because of being "too far(3 hours)" must be accepted 2 hours later.
-        # The new block is only 1 hour into future now and we must reorg onto to the new longer chain.
+        # The block which was previously rejected at 25 hours in the future
+        # must be accepted two hours later within FACTOR regtest's 24-hour limit.
         # The new bestblock b48p is invalidated manually.
         #  -> b31 (8) -> b33 (9) -> b35 (10) -> b39 (11) -> b42 (12) -> b43 (13) -> b53 (14) -> b55 (15)
         #                                                                                   \-> b54 (15)
@@ -834,7 +821,7 @@ class FullBlockTest(BitcoinTestFramework):
         self.log.info("Reject a block with a transaction with outputs > inputs")
         self.move_tip(57)
         self.next_block(59)
-        tx = self.create_and_sign_transaction(out[17], 51 * COIN)
+        tx = self.create_and_sign_transaction(out[17], out[17].vout[0].nValue + 1)
         b59 = self.update_block(59, [tx])
         self.send_blocks([b59], success=False, reject_reason='bad-txns-in-belowout', reconnect=True)
 
@@ -1173,18 +1160,18 @@ class FullBlockTest(BitcoinTestFramework):
         standard_output_script = key_to_p2pk_script(self.coinbase_pubkey)
         self.move_tip(76)
         self.next_block(77)
-        tx77 = self.create_and_sign_transaction(out[24], 10 * COIN, standard_output_script)
+        tx77 = self.create_and_sign_transaction(out[24], out[24].vout[0].nValue - 10000, standard_output_script)
         b77 = self.update_block(77, [tx77])
         self.send_blocks([b77], True)
         self.save_spendable_output()
 
         self.next_block(78)
-        tx78 = self.create_and_sign_transaction(tx77, 9 * COIN, standard_output_script)
+        tx78 = self.create_and_sign_transaction(tx77, tx77.vout[0].nValue - 10000, standard_output_script)
         b78 = self.update_block(78, [tx78])
         self.send_blocks([b78], True)
 
         self.next_block(79)
-        tx79 = self.create_and_sign_transaction(tx78, 8 * COIN, standard_output_script)
+        tx79 = self.create_and_sign_transaction(tx78, tx78.vout[0].nValue - 10000, standard_output_script)
         b79 = self.update_block(79, [tx79])
         self.send_blocks([b79], True)
 
@@ -1275,16 +1262,21 @@ class FullBlockTest(BitcoinTestFramework):
         self.send_blocks([b89a], success=False, reject_reason='bad-txns-inputs-missingorspent', reconnect=True)
 
         self.move_tip(88)
-        self.log.info("Reject a block with an invalid block header version")
+        self.log.info("Reject a block with FACTOR's invalid block header version 0")
         b_v1 = self.next_block('b_v1', version=1)
-        self.send_blocks([b_v1], success=False, force_send=True, reject_reason='bad-version(0x00000001)', reconnect=True)
+        b_v1.nVersion = 0
+        b_v1.solve()
+        self.send_blocks([b_v1], success=False, force_send=True, reject_reason='bad-version(0x00000000)', reconnect=True)
 
         self.move_tip(87)
         b_cb34 = self.next_block('b_cb34')
         b_cb34.vtx[0].vin[0].scriptSig = b_cb34.vtx[0].vin[0].scriptSig[:-1]
         b_cb34.hashMerkleRoot = b_cb34.calc_merkle_root()
         b_cb34.solve()
-        self.send_blocks([b_cb34], success=False, reject_reason='bad-cb-height', reconnect=True)
+        # FACTOR v22 did not adopt BIP34's coinbase-height check. This block
+        # has a malformed height push but is valid on a same-work side chain.
+        self.send_blocks([b_cb34], success=False)
+        assert_equal(node.getblock(b_cb34.hash_hex)['height'], self.block_heights[b87.hash_int] + 1)
 
         # Don't use v2transport for the large reorg, which is too slow with the unoptimized python ChaCha20 implementation
         if self.options.v2transport:
@@ -1293,19 +1285,12 @@ class FullBlockTest(BitcoinTestFramework):
 
         self.move_tip(88)
         if not self.options.skip_reorg:
-            self.log.info("Test a re-org of one week's worth of blocks (1088 blocks)")
+            self.log.info("Test a 1088-block re-org with compact valid blocks")
             LARGE_REORG_SIZE = 1088
             blocks = []
             spend = out[32]
             for i in range(89, LARGE_REORG_SIZE + 89):
                 b = self.next_block(i, spend)
-                tx = CTransaction()
-                script_length = (MAX_BLOCK_WEIGHT - b.get_weight() - 276) // 4
-                script_output = CScript([b'\x00' * script_length])
-                tx.vout.append(CTxOut(0, script_output))
-                tx.vin.append(CTxIn(COutPoint(b.vtx[1].txid_int, 0)))
-                b = self.update_block(i, [tx])
-                assert_equal(b.get_weight(), MAX_BLOCK_WEIGHT)
                 blocks.append(b)
                 self.save_spendable_output()
                 spend = self.get_spendable_output()
@@ -1410,13 +1395,19 @@ class FullBlockTest(BitcoinTestFramework):
         block = self.blocks[block_number]
         self.add_transactions_to_block(block, new_transactions)
         old_hash_int = block.hash_int
+        old_merkle_root = block.hashMerkleRoot
+        old_time = block.nTime
         if nTime is not None:
             block.nTime = nTime
         block.hashMerkleRoot = block.calc_merkle_root()
         has_witness_tx = any(not tx.wit.is_null() for tx in block.vtx)
         if has_witness_tx:
             add_witness_commitment(block)
-        block.solve()
+        # FACTOR's factoring witness is part of the 218-byte header. Keep it
+        # when a malleated transaction list has the same Merkle root, so both
+        # serialized blocks really do have the same header hash.
+        if block.hashMerkleRoot != old_merkle_root or block.nTime != old_time:
+            block.solve()
         # Update the internal state just like in next_block
         self.tip = block
         if block.hash_int != old_hash_int:

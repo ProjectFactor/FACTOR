@@ -5,6 +5,7 @@
 #ifndef BITCOIN_TEST_UTIL_SETUP_COMMON_H
 #define BITCOIN_TEST_UTIL_SETUP_COMMON_H
 
+#include <arith_uint256.h>
 #include <common/args.h> // IWYU pragma: export
 #include <consensus/amount.h>
 #include <kernel/caches.h>
@@ -50,6 +51,7 @@ struct TestOpts {
     bool setup_net{true};
     bool setup_validation_interface{true};
     bool min_validation_cache{false}; // Equivalent of -maxsigcachebytes=0
+    std::optional<arith_uint256> minimum_chain_work{};
 };
 
 /** Basic testing setup.
@@ -122,12 +124,6 @@ struct TestingSetup : public ChainTestingSetup {
 struct RegTestingSetup : public TestingSetup {
     RegTestingSetup()
         : TestingSetup{ChainType::REGTEST} {}
-};
-
-/** Identical to TestingSetup, but chain set to testnet4 */
-struct Testnet4Setup : public TestingSetup {
-    Testnet4Setup()
-        : TestingSetup{ChainType::TESTNET4} {}
 };
 
 class CBlock;
@@ -228,7 +224,7 @@ struct TestChain100Setup : public TestingSetup {
      */
     std::vector<CTransactionRef> PopulateMempool(FastRandomContext& det_rand, size_t num_transactions, bool submit);
 
-    FakeNodeClock m_clock{std::chrono::seconds{1598887952}}; // 2020-08-31, arbitrary
+    FakeNodeClock m_clock{std::chrono::seconds{1650443545 + 3600}}; // One hour after FACTOR regtest genesis.
     std::vector<CTransactionRef> m_coinbase_txns; // For convenience, coinbase transactions
     CKey coinbaseKey; // private/public key needed to spend coinbase transactions
 };

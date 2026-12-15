@@ -15,15 +15,16 @@ from test_framework.messages import msg_block
 from test_framework.p2p import P2PInterface
 from test_framework.test_framework import BitcoinTestFramework
 
-VB_PERIOD = 144           # versionbits period length for regtest
-VB_THRESHOLD = 108        # versionbits activation threshold for regtest
+# FACTOR's regtest warning checker uses its 672-block difficulty interval.
+VB_PERIOD = 672
+VB_THRESHOLD = 504        # 75% of the FACTOR test-chain warning period
 VB_TOP_BITS = 0x20000000
 
 # Choose a bit unassigned to any deployment, or start the
 # node with the deployment matching this bit disabled.
 VB_UNKNOWN_BIT = 3
 VB_UNKNOWN_VERSION = VB_TOP_BITS | (1 << VB_UNKNOWN_BIT)
-VB_IGNORED_BIT = 5
+VB_IGNORED_BIT = 28       # FACTOR's known testdummy deployment
 VB_IGNORED_VERSION = VB_TOP_BITS | (1 << VB_IGNORED_BIT)
 
 WARN_UNKNOWN_RULES_ACTIVE = f"Unknown new rules activated (versionbit {VB_UNKNOWN_BIT})"
