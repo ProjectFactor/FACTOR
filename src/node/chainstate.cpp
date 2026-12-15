@@ -99,6 +99,10 @@ static ChainstateLoadResult CompleteChainstateInitialization(
                 /*cache_size_bytes=*/chainman.m_total_coinsdb_cache * init_cache_fraction,
                 /*in_memory=*/options.coins_db_in_memory,
                 /*should_wipe=*/options.wipe_chainstate_db);
+            chainstate->InitAnnounceDB(
+                /*cache_size_bytes=*/std::min<size_t>(chainman.m_total_coinsdb_cache / 4, 16_MiB),
+                /*in_memory=*/options.coins_db_in_memory,
+                /*should_wipe=*/options.wipe_chainstate_db);
         } catch (dbwrapper_error& err) {
             LogError("%s\n", err.what());
             return {ChainstateLoadStatus::FAILURE, _("Error opening coins database")};
@@ -131,6 +135,9 @@ static ChainstateLoadResult CompleteChainstateInitialization(
                 return {ChainstateLoadStatus::FAILURE, _("Error initializing block database")};
             }
             assert(chainstate->m_chain.Tip() != nullptr);
+        }
+        if (!chainstate->ReconcileAnnouncements()) {
+            return {ChainstateLoadStatus::FAILURE, _("Unable to reconcile the Deadpool announcement database with the chainstate. Restore complete block data and restart, or rebuild with -reindex.")};
         }
     }
 

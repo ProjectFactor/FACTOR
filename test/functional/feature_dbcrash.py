@@ -52,6 +52,7 @@ class ChainstateWriteCrashTest(BitcoinTestFramework):
         self.base_args = [
             "-maxmempool=0",
             "-dbbatchsize=200000",
+            "-loglevel=info",
         ]
 
         # Set different crash ratios and cache sizes.  Note that not all of
@@ -60,9 +61,9 @@ class ChainstateWriteCrashTest(BitcoinTestFramework):
         self.node1_args = ["-dbcrashratio=16", "-dbcache=8"] + self.base_args
         self.node2_args = ["-dbcrashratio=24", "-dbcache=16"] + self.base_args
 
-        # Node3 is a normal node with default args, except will mine full blocks
-        # and txs with "dust" outputs
-        self.node3_args = ["-blockmaxweight=4000000", "-dustrelayfee=0"]
+        # FACTOR's block reward is much smaller than Bitcoin's. Low fees keep
+        # the small UTXOs spendable throughout the 40 crash/recovery rounds.
+        self.node3_args = ["-blockmaxweight=4000000", "-dustrelayfee=0", "-minrelaytxfee=0", "-blockmintxfee=0", "-loglevel=info"]
         self.extra_args = [self.node0_args, self.node1_args, self.node2_args, self.node3_args]
 
     def setup_network(self):
@@ -175,13 +176,13 @@ class ChainstateWriteCrashTest(BitcoinTestFramework):
             assert_equal(nodei_utxo_hash, node3_utxo_hash)
 
     def generate_small_transactions(self, node, count, utxo_list):
-        FEE = 1000
+        FEE = 3
         num_transactions = 0
         random.shuffle(utxo_list)
         while len(utxo_list) >= 2 and num_transactions < count:
             utxos_to_spend = [utxo_list.pop() for _ in range(2)]
-            input_amount = int(sum([utxo['value'] for utxo in utxos_to_spend]) * COIN)
-            if input_amount < FEE:
+            input_amount = sum(int(utxo['value'] * COIN) for utxo in utxos_to_spend)
+            if input_amount < FEE + 3:
                 # Sanity check -- if we chose inputs that are too small, skip
                 continue
 

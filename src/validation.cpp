@@ -18,6 +18,7 @@
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
 #include <cuckoocache.h>
+#include <deadpool/deadpool.h>
 #include <flatfile.h>
 #include <hash.h>
 #include <kernel/chainparams.h>
@@ -95,6 +96,10 @@ using node::CBlockIndexHeightOnlyComparator;
 using node::CBlockIndexWorkComparator;
 using node::SnapshotMetadata;
 
+// Keep the last marker inside this node's 288-block pruning retention.
+static constexpr int ANNOUNCE_DB_CHECKPOINT_INTERVAL{64};
+static_assert(ANNOUNCE_DB_CHECKPOINT_INTERVAL < MIN_BLOCKS_TO_KEEP);
+
 /** Time window to wait between writing blocks/block index and chainstate to disk.
  *  Randomize writing time inside the window to prevent a situation where the
  *  network over time settles into a few cohorts of synchronized writers.
@@ -117,6 +122,30 @@ const std::vector<std::string> CHECKLEVEL_DOC {
  *  noticeably interfere with the pruning mechanism.
  * */
 static constexpr int PRUNE_LOCK_BUFFER{10};
+
+/** A Deadpool entry claim needs a matching announcement in the v22 maturity window. */
+static bool DeadpoolClaimIsAnnounced(const CTransaction& tx, const CCoinsView& coins_view,
+                                    const CAnnounceDB* announce_db, const Consensus::Params& params,
+                                    int32_t target_height, TxValidationState& state)
+{
+    AssertLockHeld(cs_main);
+    const int64_t min_height = std::max<int64_t>(1, int64_t{target_height} - params.DeadpoolAnnounceMaxAge());
+    const int64_t max_height = int64_t{target_height} - params.nDeadpoolAnnounceMaturity;
+    for (const CTxIn& txin : tx.vin) {
+        const auto coin{coins_view.GetCoin(txin.prevout)};
+        if (!coin) {
+            return state.Invalid(TxValidationResult::TX_MISSING_INPUTS, "bad-txns-inputs-missingorspent");
+        }
+        if (!IsDeadpoolEntry(coin->out)) continue;
+        const uint256 deadpool_id = GetEntryNHash(coin->out);
+        const uint256 claim_hash = GetClaimHashFromScriptSig(txin);
+        if (max_height < min_height || !announce_db ||
+            !announce_db->ClaimExists(deadpool_id, claim_hash, min_height, max_height)) {
+            return state.Invalid(TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE, "deadpool-claim-no-announce");
+        }
+    }
+    return true;
+}
 
 // Return whether the completed full flush should compact chainstate
 static bool ShouldCompactChainstate(bool in_ibd)
@@ -919,6 +948,11 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         }
     }
 
+    // v22 applies these policy checks even before Deadpool activation.
+    for (const CTxOut& txout : tx.vout) {
+        if (!CheckTxOutDeadpoolIntegers(txout, state)) return false;
+    }
+
     // Set entry_sequence to 0 when bypass_limits is used; this allows txs from a block
     // reorg to be marked earlier than any child txs that were already in the mempool.
     const uint64_t entry_sequence = bypass_limits ? 0 : m_pool.GetSequence();
@@ -1137,7 +1171,11 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     const CTransaction& tx = *ws.m_ptx;
     TxValidationState& state = ws.m_state;
 
-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    script_verify_flags scriptVerifyFlags{STANDARD_SCRIPT_VERIFY_FLAGS};
+    const auto& chainman = m_active_chainstate.m_chainman;
+    const bool deadpool_active = DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), chainman,
+                                                       Consensus::DEPLOYMENT_DEADPOOL);
+    if (deadpool_active) scriptVerifyFlags |= SCRIPT_VERIFY_DEADPOOL;
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -1148,6 +1186,12 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
                     state.GetRejectReason(), state.GetDebugMessage());
         }
         return false; // state filled in by CheckInputScripts
+    }
+
+    if (deadpool_active &&
+        !DeadpoolClaimIsAnnounced(tx, m_view, m_active_chainstate.AnnounceDB(), chainman.GetConsensus(),
+                                  m_active_chainstate.m_chain.Height() + 1, state)) {
+        return false;
     }
 
     return true;
@@ -1941,6 +1985,122 @@ void Chainstate::InitCoinsDB(
     m_coinsdb_cache_size_bytes = cache_size_bytes;
 }
 
+void Chainstate::InitAnnounceDB(size_t cache_size_bytes, bool in_memory, bool should_wipe)
+{
+    m_announce_db = std::make_unique<CAnnounceDB>(m_chainman.m_options.datadir, cache_size_bytes, in_memory, should_wipe);
+}
+
+bool Chainstate::ReconcileAnnouncements()
+{
+    AssertLockHeld(::cs_main);
+    if (!m_announce_db) return false;
+
+    const CBlockIndex* const tip{m_chain.Tip()};
+    const uint256 tip_hash{tip ? tip->GetBlockHash() : uint256::ZERO};
+    uint32_t version{};
+    uint256 marker;
+    bool has_version;
+    bool has_marker;
+    try {
+        has_version = m_announce_db->ReadVersion(version);
+        has_marker = m_announce_db->ReadTip(marker);
+    } catch (const dbwrapper_error& e) {
+        LogError("Cannot read Deadpool announcement database state: %s\n", e.what());
+        return false;
+    }
+
+    if (has_version && version > CAnnounceDB::CURRENT_VERSION) {
+        LogError("Unsupported Deadpool announcement database version %u\n", version);
+        return false;
+    }
+
+    const auto have_data = [](const CBlockIndex* index) {
+        return index && (index->nStatus & BLOCK_HAVE_DATA);
+    };
+    const auto read_announcements = [&](const CBlockIndex& index, std::vector<CLocdAnnouncement>& announcements) {
+        CBlock block;
+        if (!m_blockman.ReadBlock(block, index)) {
+            LogError("Cannot read block %s while reconciling Deadpool announcements\n", index.GetBlockHash().ToString());
+            return false;
+        }
+        for (size_t i = 1; i < block.vtx.size(); ++i) {
+            ExtractAnnouncements(*block.vtx[i], index.nHeight, announcements);
+        }
+        std::erase_if(announcements, [&](const CLocdAnnouncement& item) {
+            return item.announcement.out.nValue < m_chainman.GetConsensus().nDeadpoolAnnounceMinBurn;
+        });
+        return true;
+    };
+    const auto apply = [&](const CBlockIndex& index, bool connect) {
+        std::vector<CLocdAnnouncement> announcements;
+        if (!read_announcements(index, announcements)) return false;
+        const uint256 hash{connect ? index.GetBlockHash() : index.pprev->GetBlockHash()};
+        return m_announce_db->CommitBlock(hash, announcements, connect,
+            /*checkpoint=*/!connect || index.nHeight % ANNOUNCE_DB_CHECKPOINT_INTERVAL == 0);
+    };
+    const auto rebuild = [&]() {
+        // Reject pruned/incomplete block data before destroying legacy rows.
+        for (int height = 1; tip && height <= tip->nHeight; ++height) {
+            if (!have_data(m_chain[height])) {
+                LogError("Cannot rebuild Deadpool announcements: block data missing at height %d\n", height);
+                return false;
+            }
+        }
+        LogInfo("Rebuilding Deadpool announcement database through height %d", tip ? tip->nHeight : -1);
+        if (!m_announce_db->ResetForRebuild()) return false;
+        for (int height = 1; tip && height <= tip->nHeight; ++height) {
+            if (height % 10'000 == 0) LogInfo("Rebuilding Deadpool announcements at height %d", height);
+            if (!apply(*m_chain[height], /*connect=*/true)) return false;
+        }
+        return m_announce_db->SetTip(tip_hash);
+    };
+
+    // v22 had no schema marker, and some old databases lost active entries
+    // during VerifyDB. An interrupted clear is also treated as untrusted.
+    if (!has_version || version != CAnnounceDB::CURRENT_VERSION || !has_marker) {
+        return rebuild();
+    }
+    if (marker == tip_hash) return true;
+    if (!tip) return rebuild();
+
+    const CBlockIndex* marked_index{marker.IsNull() ? nullptr : m_blockman.LookupBlockIndex(marker)};
+    if (!marker.IsNull() && !marked_index) return rebuild();
+    const CBlockIndex* fork{marked_index ? m_chain.FindFork(*marked_index) : nullptr};
+    if (marked_index && !fork) return rebuild();
+
+    // A pruned old branch cannot be rolled back; a complete active branch can
+    // still reconstruct the index. Otherwise startup fails closed.
+    for (const CBlockIndex* index = marked_index; index && index != fork; index = index->pprev) {
+        if (!have_data(index)) return rebuild();
+    }
+    const int fork_height{fork ? fork->nHeight : 0};
+    int replay_height{fork_height + 1};
+    if (marked_index && fork == marked_index) {
+        // Every nonempty announcement change atomically advances the versioned
+        // DB marker before the UTXO tip. A missing pruned prefix after an
+        // active-ancestor marker can therefore contain only no-op blocks.
+        // This also recovers v2 databases written with the old 1024-block
+        // checkpoint interval. Never skip a gap after available block data.
+        while (replay_height <= tip->nHeight && !have_data(m_chain[replay_height])) ++replay_height;
+        if (replay_height > tip->nHeight) return rebuild();
+        if (replay_height > fork_height + 1) {
+            LogInfo("Skipping pruned no-op Deadpool announcement blocks through height %d", replay_height - 1);
+        }
+    }
+    for (int height = replay_height; height <= tip->nHeight; ++height) {
+        if (!have_data(m_chain[height])) return rebuild();
+    }
+
+    LogInfo("Reconciling Deadpool announcements from %s to %s", marker.ToString(), tip_hash.ToString());
+    for (const CBlockIndex* index = marked_index; index && index != fork; index = index->pprev) {
+        if (index->nHeight > 0 && !apply(*index, /*connect=*/false)) return false;
+    }
+    for (int height = replay_height; height <= tip->nHeight; ++height) {
+        if (!apply(*m_chain[height], /*connect=*/true)) return false;
+    }
+    return m_announce_db->SetTip(tip_hash);
+}
+
 void Chainstate::InitCoinsCache(size_t cache_size_bytes)
 {
     AssertLockHeld(::cs_main);
@@ -2189,10 +2349,12 @@ int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out)
 
 /** Undo the effects of this block (with given index) on the UTXO set represented by coins.
  *  When FAILED is returned, view is left in an indeterminate state. */
-DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view)
+DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view,
+                                             bool update_announcement_db)
 {
     AssertLockHeld(::cs_main);
     bool fClean = true;
+    std::vector<CLocdAnnouncement> undo_announcements;
 
     CBlockUndo blockUndo;
     if (!m_blockman.ReadBlockUndo(blockUndo, *pindex)) {
@@ -2251,6 +2413,20 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
                 fClean = fClean && res != DISCONNECT_UNCLEAN;
             }
             // At this point, all of txundo.vprevout should have been moved out.
+            ExtractAnnouncements(tx, 0, undo_announcements);
+        }
+    }
+
+    // VerifyDB disconnects into a temporary UTXO cache and must leave the
+    // persistent announcement index alone.
+    if (update_announcement_db) {
+        std::erase_if(undo_announcements, [&](const CLocdAnnouncement& item) {
+            return item.announcement.out.nValue < m_chainman.GetConsensus().nDeadpoolAnnounceMinBurn;
+        });
+        if (!m_announce_db || !m_announce_db->CommitBlock(pindex->pprev->GetBlockHash(), undo_announcements,
+                /*connect=*/false, /*checkpoint=*/true)) {
+            LogError("DisconnectBlock(): failed to remove Deadpool announcements at height %d\n", pindex->nHeight);
+            return DISCONNECT_FAILED;
         }
     }
 
@@ -2268,14 +2444,18 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     // retroactively applied to testnet)
     // However, only one historical block violated the P2SH rules (on both
     // mainnet and testnet).
-    // Similarly, only one historical block violated the TAPROOT rules on
-    // mainnet.
-    // For simplicity, always leave P2SH+WITNESS+TAPROOT on except for the two
-    // violating blocks.
-    script_verify_flags flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT};
+    // FACTOR preserves its v22 deployment boundaries, including regtest
+    // activation-height overrides. P2SH is the baseline script rule.
+    script_verify_flags flags{SCRIPT_VERIFY_P2SH};
     const auto it{consensusparams.script_flag_exceptions.find(*Assert(block_index.phashBlock))};
     if (it != consensusparams.script_flag_exceptions.end()) {
         flags = it->second;
+    }
+
+    // FACTOR v22 enforces witness rules with P2SH whenever the SegWit
+    // deployment is defined, even before its configured activation height.
+    if ((flags & SCRIPT_VERIFY_P2SH) && DeploymentEnabled(consensusparams, Consensus::DEPLOYMENT_SEGWIT)) {
+        flags |= SCRIPT_VERIFY_WITNESS;
     }
 
     // Enforce the DERSIG (BIP66) rule
@@ -2293,9 +2473,17 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
         flags |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY;
     }
 
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_TAPROOT)) {
+        flags |= SCRIPT_VERIFY_TAPROOT;
+    }
+
     // Enforce BIP147 NULLDUMMY (activated simultaneously with segwit)
     if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
         flags |= SCRIPT_VERIFY_NULLDUMMY;
+    }
+
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_DEADPOOL)) {
+        flags |= SCRIPT_VERIFY_DEADPOOL;
     }
 
     return flags;
@@ -2306,7 +2494,7 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
  *  can fail if those validity checks fail (among other reasons). */
 bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, CBlockIndex* pindex,
-                               CCoinsViewCache& view, bool fJustCheck)
+                               CCoinsViewCache& view, bool fJustCheck, bool update_announcement_db)
 {
     AssertLockHeld(cs_main);
     assert(pindex);
@@ -2493,6 +2681,9 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     if (DeploymentActiveAt(*pindex, m_chainman, Consensus::DEPLOYMENT_CSV)) {
         nLockTimeFlags |= LOCKTIME_VERIFY_SEQUENCE;
     }
+    // v22 starts the announcement requirement one block before the Deadpool
+    // script and output rules. Preserve that historical boundary exactly.
+    const bool deadpool_active{DeploymentActiveAfter(pindex, m_chainman, Consensus::DEPLOYMENT_DEADPOOL)};
 
     // Get the script flags for this block
     script_verify_flags flags{GetBlockScriptFlags(*pindex, m_chainman)};
@@ -2529,6 +2720,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     if (auto& queue = m_chainman.GetCheckQueue(); queue.HasThreads() && fScriptChecks) control.emplace(queue);
 
     std::vector<int> prevheights;
+    std::vector<CLocdAnnouncement> new_announcements;
     CAmount nFees = 0;
     int nInputs = 0;
     int64_t nSigOpsCost = 0;
@@ -2605,6 +2797,18 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             }
         }
 
+        if (!tx.IsCoinBase()) {
+            TxValidationState tx_state;
+            if (deadpool_active &&
+                !DeadpoolClaimIsAnnounced(tx, view, m_announce_db.get(), params.GetConsensus(), pindex->nHeight, tx_state)) {
+                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
+                              tx_state.GetRejectReason(), tx_state.GetDebugMessage());
+                break;
+            }
+            // Announcements are indexed on either side of deployment, as in v22.
+            ExtractAnnouncements(tx, pindex->nHeight, new_announcements);
+        }
+
         CTxUndo undoDummy;
         if (i > 0) {
             blockundo.vtxundo.emplace_back();
@@ -2648,6 +2852,15 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     if (!m_blockman.WriteBlockUndo(blockundo, state, *pindex)) {
         return false;
+    }
+
+    std::erase_if(new_announcements, [&](const CLocdAnnouncement& item) {
+        return item.announcement.out.nValue < params.GetConsensus().nDeadpoolAnnounceMinBurn;
+    });
+    if (update_announcement_db &&
+        (!m_announce_db || !m_announce_db->CommitBlock(pindex->GetBlockHash(), new_announcements,
+            /*connect=*/true, /*checkpoint=*/pindex->nHeight % ANNOUNCE_DB_CHECKPOINT_INTERVAL == 0))) {
+        return state.Error("ConnectBlock(): failed to persist Deadpool announcements");
     }
 
     const auto time_5{SteadyClock::now()};
@@ -4110,6 +4323,20 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     if (block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams, chainman.m_versionbitscache))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
 
+    // Preserve v22's policy: once a configured checkpoint is in the block
+    // index, reject forks whose next height is below that checkpoint.
+    if (chainman.m_options.checkpoints_enabled) {
+        const auto& checkpoints = chainman.GetParams().Checkpoints();
+        for (auto it = checkpoints.rbegin(); it != checkpoints.rend(); ++it) {
+            const CBlockIndex* checkpoint = chainman.m_blockman.LookupBlockIndex(it->second);
+            if (!checkpoint) continue;
+            if (nHeight < checkpoint->nHeight) {
+                return state.Invalid(BlockValidationResult::BLOCK_CHECKPOINT, "bad-fork-prior-to-checkpoint");
+            }
+            break;
+        }
+    }
+
     // FACTOR v22 requires strict timestamp increase over the predecessor.
     if (block.GetBlockTime() <= pindexPrev->GetBlockTime())
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "time-too-old", "block's timestamp is too early");
@@ -4129,8 +4356,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     // FACTOR v22 permits a 24-hour future window on regtest. Mainnet and
     // testnet retain the normal two-hour bound. v32 uses its node clock here;
     // the old peer-adjusted time source needs separate network review.
-    const auto max_future_time = chainman.GetParams().GetChainType() == ChainType::REGTEST
-        ? std::chrono::hours{24} : std::chrono::seconds{MAX_FUTURE_BLOCK_TIME};
+    const auto max_future_time = std::chrono::seconds{chainman.GetParams().HeadersSync().max_future_block_time};
     if (block.Time() > NodeClock::now() + max_future_time) {
         return state.Invalid(BlockValidationResult::BLOCK_TIME_FUTURE, "time-too-new", "block timestamp too far in the future");
     }
@@ -4197,6 +4423,28 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     // failed).
     if (GetBlockWeight(block) > MAX_BLOCK_WEIGHT) {
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-blk-weight", strprintf("%s : weight limit failed", __func__));
+    }
+
+    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_DEADPOOL)) {
+        UniqueDeadpoolIds found_announcements;
+        for (const CTransactionRef& tx : block.vtx) {
+            TxValidationState tx_state;
+            for (const CTxOut& txout : tx->vout) {
+                if (!CheckTxOutDeadpoolIntegers(txout, tx_state)) {
+                    return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, tx_state.GetRejectReason(),
+                                         strprintf("Deadpool Integer check failed (tx hash %s)", tx->GetHash().ToString()));
+                }
+            }
+            std::vector<CLocdAnnouncement> announcements;
+            if (ExtractAnnouncements(*tx, 0, announcements)) {
+                for (const CLocdAnnouncement& announcement : announcements) {
+                    if (!found_announcements.emplace(announcement.announcement.NHash()).second) {
+                        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "dp-mult-ann",
+                                             "more than one announcement for a single deadpool entry");
+                    }
+                }
+            }
+        }
     }
 
     return true;
@@ -4711,7 +4959,8 @@ VerifyDBResult CVerifyDB::VerifyDB(
         if (nCheckLevel >= 3) {
             if (curr_coins_usage <= chainstate.m_coinstip_cache_size_bytes) {
                 assert(coins.GetBestBlock() == pindex->GetBlockHash());
-                DisconnectResult res = chainstate.DisconnectBlock(block, pindex, coins);
+                DisconnectResult res = chainstate.DisconnectBlock(block, pindex, coins,
+                                                                   /*update_announcement_db=*/false);
                 if (res == DISCONNECT_FAILED) {
                     LogError("Verification error: irrecoverable inconsistency in block data at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
                     return VerifyDBResult::CORRUPTED_BLOCK_DB;
@@ -4755,7 +5004,8 @@ VerifyDBResult CVerifyDB::VerifyDB(
                 LogError("Verification error: ReadBlock failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
                 return VerifyDBResult::CORRUPTED_BLOCK_DB;
             }
-            if (!chainstate.ConnectBlock(block, state, pindex, coins)) {
+            if (!chainstate.ConnectBlock(block, state, pindex, coins,
+                                         /*fJustCheck=*/false, /*update_announcement_db=*/false)) {
                 LogError("Verification error: found unconnectable block at %d, hash=%s (%s)", pindex->nHeight, pindex->GetBlockHash().ToString(), state.ToString());
                 return VerifyDBResult::CORRUPTED_BLOCK_DB;
             }
@@ -4851,7 +5101,10 @@ bool Chainstate::ReplayBlocks()
                 if (pindexOld->nHeight % 10'000 == 0) {
                     LogInfo("Rolling back %s (%i)", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
                 }
-                DisconnectResult res = DisconnectBlock(block, pindexOld, cache);
+                // ReplayBlocks repairs a temporary UTXO view. Reconcile the
+                // announcement database once the persisted chain tip is loaded.
+                DisconnectResult res = DisconnectBlock(block, pindexOld, cache,
+                                                       /*update_announcement_db=*/false);
                 if (res == DISCONNECT_FAILED) {
                     LogError("RollbackBlock(): DisconnectBlock failed at %d, hash=%s\n", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
                     return false;

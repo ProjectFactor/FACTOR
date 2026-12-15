@@ -13,6 +13,7 @@
 #include <coins.h>
 #include <consensus/amount.h>
 #include <cuckoocache.h>
+#include <deadpool/announcedb.h>
 #include <deploymentstatus.h>
 #include <kernel/chain.h>
 #include <kernel/chainparams.h>
@@ -563,6 +564,9 @@ protected:
     //! Manages the UTXO set, which is a reflection of the contents of `m_chain`.
     std::unique_ptr<CoinsViews> m_coins_views;
 
+    //! Persistent Deadpool announcement state at the active chain tip.
+    std::unique_ptr<CAnnounceDB> m_announce_db;
+
     //! Cached result of LookupBlockIndex(*m_from_snapshot_blockhash)
     mutable const CBlockIndex* m_cached_snapshot_base GUARDED_BY(::cs_main){nullptr};
 
@@ -612,6 +616,12 @@ public:
         size_t cache_size_bytes,
         bool in_memory,
         bool should_wipe);
+
+    void InitAnnounceDB(size_t cache_size_bytes, bool in_memory, bool should_wipe);
+    const CAnnounceDB* AnnounceDB() const { return m_announce_db.get(); }
+
+    /** Bring the announcement index to the persisted UTXO tip after replay. */
+    bool ReconcileAnnouncements() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
     //! Initialize the in-memory coins cache (to be done after the health of the on-disk database
     //! is verified).
@@ -784,10 +794,12 @@ public:
         LOCKS_EXCLUDED(::cs_main);
 
     // Block (dis)connection on a given view:
-    DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view)
+    DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view,
+                                     bool update_announcement_db = true)
         EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
     bool ConnectBlock(const CBlock& block, BlockValidationState& state, CBlockIndex* pindex,
-                      CCoinsViewCache& view, bool fJustCheck = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+                      CCoinsViewCache& view, bool fJustCheck = false,
+                      bool update_announcement_db = true) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     // Apply the effects of a block disconnection on the UTXO set.
     bool DisconnectTip(BlockValidationState& state, DisconnectedBlockTransactions* disconnectpool) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_mempool->cs);
