@@ -114,6 +114,9 @@ struct Params {
     std::array<BIP9Deployment,MAX_VERSION_BITS_DEPLOYMENTS> vDeployments;
     /** Proof of work parameters */
     uint256 powLimit;
+    /** Factoring proof parameters. Network values arrive with network identity. */
+    uint16_t MillerRabinRounds{50};
+    uint32_t hashRounds{1};
     bool fPowAllowMinDifficultyBlocks;
     /**
       * Enforce BIP94 timewarp attack mitigation. On testnet4 this also enforces
