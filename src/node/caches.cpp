@@ -59,6 +59,8 @@ CacheSizes CalculateCacheSizes(const ArgsManager& args, size_t n_indexes)
     uint64_t total_cache{CalculateDbCacheBytes(args)};
 
     // Allocate proportional to usage pattern benefit:
+    // - Deadpool discovery index (1/16, capped at 64 MiB): serves native
+    //   entry, announcement, and claim RPCs and is always enabled in FACTOR.
     // - txindex (10%): serves getrawtransaction RPCs with mostly unique,
     //   non-repetitive lookups across the entire blockchain.
     // - blockfilterindex (5%): serves BIP 157 light clients that repeatedly
@@ -70,6 +72,8 @@ CacheSizes CalculateCacheSizes(const ArgsManager& args, size_t n_indexes)
     // - coinstatsindex: intentionally not included here, since usage pattern
     //   does not seem to suggest it would be necessary to cache.
     IndexCacheSizes index_sizes;
+    index_sizes.deadpool_index = std::min(total_cache / 16, uint64_t{64_MiB});
+    total_cache -= index_sizes.deadpool_index;
     index_sizes.tx_index = std::min(total_cache * 10 / 100, args.GetBoolArg("-txindex", DEFAULT_TXINDEX) ? MAX_TX_INDEX_CACHE : 0);
     index_sizes.txospender_index = std::min(total_cache * 5 / 100, args.GetBoolArg("-txospenderindex", DEFAULT_TXOSPENDERINDEX) ? MAX_TXOSPENDER_INDEX_CACHE : 0);
     if (n_indexes > 0) {

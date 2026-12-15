@@ -2,16 +2,14 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include <test/data/blockfilters.json.h>
 #include <test/util/common.h>
 
 #include <blockfilter.h>
-#include <core_io.h>
+#include <chainparams.h>
 #include <primitives/block.h>
 #include <serialize.h>
 #include <streams.h>
 #include <undo.h>
-#include <univalue.h>
 #include <util/strencodings.h>
 
 #include <boost/test/unit_test.hpp>
@@ -127,53 +125,26 @@ BOOST_AUTO_TEST_CASE(blockfilter_basic_test)
     BOOST_CHECK(default_ctor_block_filter_1.GetEncodedFilter() == default_ctor_block_filter_2.GetEncodedFilter());
 }
 
-BOOST_AUTO_TEST_CASE(blockfilters_json_test)
+BOOST_AUTO_TEST_CASE(factor_genesis_filter_test)
 {
-    UniValue json;
-    if (!json.read(json_tests::blockfilters) || !json.isArray()) {
-        BOOST_ERROR("Parse error.");
-        return;
-    }
-
-    const UniValue& tests = json.get_array();
-    for (unsigned int i = 0; i < tests.size(); i++) {
-        const UniValue& test = tests[i];
-        std::string strTest = test.write();
-
-        if (test.size() == 1) {
-            continue;
-        } else if (test.size() < 7) {
-            BOOST_ERROR("Bad test: " << strTest);
-            continue;
-        }
-
-        unsigned int pos = 0;
-        /*int block_height =*/ test[pos++].getInt<int>();
-        BOOST_CHECK(uint256::FromHex(test[pos++].get_str()));
-
-        CBlock block;
-        BOOST_REQUIRE(DecodeHexBlk(block, test[pos++].get_str()));
-
-        CBlockUndo block_undo;
-        block_undo.vtxundo.emplace_back();
-        CTxUndo& tx_undo = block_undo.vtxundo.back();
-        const UniValue& prev_scripts = test[pos++].get_array();
-        for (unsigned int ii = 0; ii < prev_scripts.size(); ii++) {
-            std::vector<unsigned char> raw_script = ParseHex(prev_scripts[ii].get_str());
-            CTxOut txout(0, CScript(raw_script.begin(), raw_script.end()));
-            tx_undo.vprevout.emplace_back(txout, 0, false);
-        }
-
-        uint256 prev_filter_header_basic{*Assert(uint256::FromHex(test[pos++].get_str()))};
-        std::vector<unsigned char> filter_basic = ParseHex(test[pos++].get_str());
-        uint256 filter_header_basic{*Assert(uint256::FromHex(test[pos++].get_str()))};
-
-        BlockFilter computed_filter_basic(BlockFilterType::BASIC, block, block_undo);
-        BOOST_CHECK(computed_filter_basic.GetFilter().GetEncoded() == filter_basic);
-
-        uint256 computed_header_basic = computed_filter_basic.ComputeHeader(prev_filter_header_basic);
-        BOOST_CHECK(computed_header_basic == filter_header_basic);
-    }
+    // These bytes were calculated independently from the mainnet genesis
+    // record with the Python BIP158 SipHash implementation. The Bitcoin JSON
+    // vectors contain 80-byte Bitcoin blocks and cannot validate FACTOR's
+    // 218-byte header-derived filter key.
+    SelectParams(ChainType::MAIN);
+    const CBlock& genesis = Params().GenesisBlock();
+    BOOST_REQUIRE_EQUAL(genesis.GetHash().GetHex(),
+                        "79cb40f8075b0e3dc2bc468c5ce2a7acbe0afd36c6c3d3a134ea692edac7de49");
+    BlockFilter filter{BlockFilterType::BASIC, genesis, CBlockUndo{}};
+    BOOST_CHECK_EQUAL(HexStr(filter.GetEncodedFilter()), "0150e330");
+    BOOST_CHECK_EQUAL(filter.GetHash().GetHex(),
+                      "9a8716ffe3543c4232129dbe17790aad8bdfff71ba9854fe6a06745c6f8272c7");
+    BOOST_CHECK_EQUAL(filter.ComputeHeader(uint256::ZERO).GetHex(),
+                      "27689f59318943452a3fde4e7f23a60addc8dbaa6e7dc59a23c4f806be7c99b3");
+    BOOST_REQUIRE_EQUAL(genesis.vtx.size(), 1U);
+    BOOST_REQUIRE_EQUAL(genesis.vtx[0]->vout.size(), 1U);
+    const CScript& script = genesis.vtx[0]->vout[0].scriptPubKey;
+    BOOST_CHECK(filter.GetFilter().Match(GCSFilter::Element(script.begin(), script.end())));
 }
 
 BOOST_AUTO_TEST_CASE(blockfilter_type_names)

@@ -11,6 +11,7 @@
 #include <test/util/txmempool.h>
 
 #include <test/util/common.h>
+#include <test/util/mining.h>
 #include <test/util/setup_common.h>
 
 #include <boost/test/unit_test.hpp>
@@ -36,7 +37,7 @@ static CBlock BuildBlockTestCase(FastRandomContext& ctx) {
     block.vtx[0] = MakeTransactionRef(tx);
     block.nVersion = 42;
     block.hashPrevBlock = ctx.rand256();
-    block.nBits = 0x207fffff;
+    block.nBits = Params().GenesisBlock().nBits;
 
     tx.vin[0].prevout.hash = Txid::FromUint256(ctx.rand256());
     tx.vin[0].prevout.n = 0;
@@ -52,7 +53,7 @@ static CBlock BuildBlockTestCase(FastRandomContext& ctx) {
     bool mutated;
     block.hashMerkleRoot = BlockMerkleRoot(block, &mutated);
     assert(!mutated);
-    while (!CheckProofOfWork(block.GetHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
+    SolveBlock(block, Params().GetConsensus());
     return block;
 }
 
@@ -285,12 +286,12 @@ BOOST_AUTO_TEST_CASE(EmptyBlockRoundTripTest)
     block.vtx[0] = MakeTransactionRef(std::move(coinbase));
     block.nVersion = 42;
     block.hashPrevBlock = rand_ctx.rand256();
-    block.nBits = 0x207fffff;
+    block.nBits = Params().GenesisBlock().nBits;
 
     bool mutated;
     block.hashMerkleRoot = BlockMerkleRoot(block, &mutated);
     assert(!mutated);
-    while (!CheckProofOfWork(block.GetHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
+    SolveBlock(block, Params().GetConsensus());
 
     // Test simple header round-trip with only coinbase
     {
@@ -331,7 +332,7 @@ BOOST_AUTO_TEST_CASE(ReceiveWithExtraTransactions) {
     mtx.vin[0].prevout.hash = Txid::FromUint256(rand_ctx.rand256());
     block.vtx.push_back(MakeTransactionRef(std::move(mtx)));
     block.hashMerkleRoot = BlockMerkleRoot(block);
-    while (!CheckProofOfWork(block.GetHash(), block.nBits, Params().GetConsensus())) ++block.nNonce;
+    SolveBlock(block, Params().GetConsensus());
 
     std::vector<std::pair<Wtxid, CTransactionRef>> extra_txn;
     extra_txn.resize(10);

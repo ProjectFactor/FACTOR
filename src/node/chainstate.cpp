@@ -9,6 +9,7 @@
 #include <coins.h>
 #include <consensus/params.h>
 #include <kernel/caches.h>
+#include <kernel/chainparams.h>
 #include <node/blockstorage.h>
 #include <sync.h>
 #include <tinyformat.h>
@@ -82,6 +83,13 @@ static ChainstateLoadResult CompleteChainstateInitialization(
 
     // At this point we're either in reindex or we've loaded a useful
     // block tree into BlockIndex()!
+
+    // Announcement state is one database for the active chain. A snapshot
+    // chainstate cannot share it with the background chainstate.
+    if (chainman.m_chainstates.size() != 1) {
+        return {ChainstateLoadStatus::FAILURE_INCOMPATIBLE_DB,
+                _("FACTOR cannot initialize multiple chainstates until Deadpool announcement state supports AssumeUTXO.")};
+    }
 
     for (const auto& chainstate : chainman.m_chainstates) {
         LogInfo("Initializing chainstate %s", chainstate->ToString());
@@ -248,7 +256,7 @@ ChainstateLoadResult VerifyLoadedChainstate(ChainstateManager& chainman, const C
     for (auto& chainstate : chainman.m_chainstates) {
         if (!is_coinsview_empty(*chainstate)) {
             const CBlockIndex* tip = chainstate->m_chain.Tip();
-            if (tip && tip->nTime > GetTime() + MAX_FUTURE_BLOCK_TIME) {
+            if (tip && tip->nTime > GetTime() + chainman.GetParams().HeadersSync().max_future_block_time) {
                 return {ChainstateLoadStatus::FAILURE, _("The block database contains a block which appears to be from the future. "
                                                          "This may be due to your computer's date and time being set incorrectly. "
                                                          "Only rebuild the block database if you are sure that your computer's date and time are correct")};

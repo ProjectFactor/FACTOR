@@ -20,6 +20,7 @@ inline constexpr uint64_t DBCACHE_WARNING_RESERVED_RAM{2_GiB};
 namespace node {
 uint64_t GetDefaultDBCache();
 struct IndexCacheSizes {
+    uint64_t deadpool_index{0};
     uint64_t tx_index{0};
     uint64_t filter_index{0};
     uint64_t txospender_index{0};

@@ -35,6 +35,8 @@ struct ChainstateManagerOpts {
     const CChainParams& chainparams;
     fs::path datadir;
     std::optional<int32_t> check_block_index{};
+    //! Preserve FACTOR's historical checkpoint fork policy unless disabled for debugging.
+    bool checkpoints_enabled{true};
     //! If set, it will override the minimum work we will assume exists on some valid chain.
     std::optional<arith_uint256> minimum_chain_work{};
     //! If set, it will override the block hash whose ancestors we will assume to have valid scripts without checking them.

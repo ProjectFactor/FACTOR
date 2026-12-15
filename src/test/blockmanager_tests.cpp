@@ -52,10 +52,9 @@ BOOST_AUTO_TEST_CASE(blockmanager_find_block_pos)
     blockman.UpdateBlockInfo(params->GenesisBlock(), 0, pos);
     // now simulate what happens after reindex for the first new block processed
     // the actual block contents don't matter, just that it's a block.
-    // verify that the write position is at offset 0x12d.
-    // this is a check to make sure that https://github.com/bitcoin/bitcoin/issues/21379 does not recur
-    // 8 bytes (for serialization header) + 285 (for serialized genesis block) = 293
-    // add another 8 bytes for the second block's serialization header and we get 293 + 8 = 301
+    // Verify that the next write position accounts for FACTOR's serialized
+    // genesis size plus both storage headers. This also guards the regression
+    // described in https://github.com/bitcoin/bitcoin/issues/21379.
     FlatFilePos actual{blockman.WriteBlock(params->GenesisBlock(), 1)};
     BOOST_CHECK_EQUAL(actual.nPos, STORAGE_HEADER_BYTES + ::GetSerializeSize(TX_WITH_WITNESS(params->GenesisBlock())) + STORAGE_HEADER_BYTES);
 }
@@ -254,8 +253,8 @@ BOOST_AUTO_TEST_CASE(blockmanager_flush_block_file)
     CBlock block3;
     block3.nVersion = 3;
 
-    // They are 80 bytes header + 1 byte 0x00 for vtx length
-    constexpr int TEST_BLOCK_SIZE{81};
+    // FACTOR's 218-byte header plus the empty transaction vector.
+    const auto TEST_BLOCK_SIZE{::GetSerializeSize(TX_WITH_WITNESS(block1))};
 
     // Blockstore is empty
     LOCK(::cs_main);

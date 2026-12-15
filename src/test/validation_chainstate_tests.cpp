@@ -119,6 +119,17 @@ BOOST_FIXTURE_TEST_CASE(chainstate_update_tip, TestChain100Setup)
     // After adding some blocks to the tip, best block should have changed.
     BOOST_CHECK(get_notify_tip() != curr_tip);
 
+    // FACTOR has no assumeutxo checkpoint. Loading a locally generated
+    // snapshot must fail, while the ordinary chainstate keeps advancing.
+    if (!Params().AssumeutxoForHeight(110)) {
+        BOOST_CHECK(!CreateAndActivateUTXOSnapshot(this));
+        BOOST_CHECK(!WITH_LOCK(::cs_main, return chainman.CurrentChainstate().m_from_snapshot_blockhash));
+        curr_tip = get_notify_tip();
+        mineBlocks(1);
+        BOOST_CHECK(get_notify_tip() != curr_tip);
+        return;
+    }
+
     // Grab block 1 from disk; we'll add it to the background chain later.
     std::shared_ptr<CBlock> pblockone = std::make_shared<CBlock>();
     {

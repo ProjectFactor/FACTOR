@@ -102,10 +102,11 @@ void InvalidateBlock(ChainstateManager& chainman, const uint256& block_hash)
 BOOST_AUTO_TEST_CASE(txindex_position_encoding)
 {
     constexpr struct { txindex::BlockTxPosition position; std::string_view encoded; } test_vectors[]{
-        {{0, 0}, "00000000"},
-        {{1, 2}, "01000002"},
-        {{10'000'000, 123}, "83e1ac0000007b"},
-        {{456, 3'999'999}, "82483d08ff"},
+        {{0, 0}, "0000000000"},
+        {{1, 2}, "0100000002"},
+        {{10'000'000, 123}, "83e1ac000000007b"},
+        {{456, 3'999'999}, "8248003d08ff"},
+        {{7, 79'999'999}, "0704c4b3ff"},
     };
 
     for (const auto& [position, encoded] : test_vectors) {
@@ -119,8 +120,11 @@ BOOST_AUTO_TEST_CASE(txindex_position_encoding)
     // Pin the full key encodings, including the type prefixes.
     BOOST_CHECK_EQUAL(HexStr(DataStream{} << txindex::BlockSeqKey{1}), "7301");
     BOOST_CHECK_EQUAL(HexStr(DataStream{} << txindex::DBKey{0x0102030405, {1, 2}}),
-                      "78010203040501000002");
+                      "7801020304050100000002");
 
+    static_assert(MAX_BLOCK_SERIALIZED_SIZE == 80'000'000);
+    static_assert(MAX_BLOCK_WEIGHT == 80'000'000);
+    static_assert(MAX_BLOCK_SIGOPS_COST == 1'200'000);
     BOOST_CHECK_EQUAL(txindex::BLOCK_HEADER_SIZE, GetSerializeSize(CBlockHeader{}));
 }
 
@@ -287,13 +291,14 @@ BOOST_FIXTURE_TEST_CASE(txindex_reorg_keeps_stale_entries, TestChain100Setup)
     const CScript coinbase_script{CScript() << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG};
 
     // Mine a unique (non-coinbase) transaction into a new block at height 101.
+    // FACTOR's current subsidy is below one coin, so spend half the input.
     CMutableTransaction unique_mtx{CreateValidMempoolTransaction(
         /*input_transaction=*/m_coinbase_txns[0],
         /*input_vout=*/0,
         /*input_height=*/1,
         /*input_signing_key=*/coinbaseKey,
         /*output_destination=*/CScript() << OP_TRUE,
-        /*output_amount=*/CAmount{1 * COIN},
+        /*output_amount=*/m_coinbase_txns[0]->vout[0].nValue / 2,
         /*submit=*/false)};
     const Txid unique_txid{MakeTransactionRef(unique_mtx)->GetHash()};
     const uint256 stale_block_hash{CreateAndProcessBlock({unique_mtx}, coinbase_script).GetHash()};

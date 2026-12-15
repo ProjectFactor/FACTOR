@@ -70,6 +70,13 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager, TestChain100Setup)
 
     // Create a snapshot-based chainstate.
     //
+    if (!Params().AssumeutxoForHeight(110)) {
+        BOOST_CHECK(!CreateAndActivateUTXOSnapshot(this));
+        BOOST_CHECK_EQUAL(&manager.ActiveChainstate(), &c1);
+        mineBlocks(1);
+        BOOST_CHECK_EQUAL(WITH_LOCK(manager.GetMutex(), return manager.ActiveHeight()), 111);
+        return;
+    }
     const uint256 snapshot_blockhash = active_tip->GetBlockHash();
     Chainstate& c2{WITH_LOCK(::cs_main, return manager.AddChainstate(std::make_unique<Chainstate>(nullptr, manager.m_blockman, manager, snapshot_blockhash)))};
     c2.InitCoinsDB(
@@ -232,6 +239,15 @@ struct SnapshotTestSetup : TestChain100Setup {
                               },
                           }
     {
+    }
+
+    bool RejectUnsupportedSnapshot()
+    {
+        if (Params().AssumeutxoForHeight(110)) return false;
+        mineBlocks(10);
+        BOOST_CHECK(!CreateAndActivateUTXOSnapshot(this));
+        BOOST_CHECK(!WITH_LOCK(::cs_main, return m_node.chainman->CurrentChainstate().m_from_snapshot_blockhash));
+        return true;
     }
 
     std::tuple<Chainstate*, Chainstate*> SetupSnapshot()
@@ -463,6 +479,7 @@ struct SnapshotTestSetup : TestChain100Setup {
 //! Test basic snapshot activation.
 BOOST_FIXTURE_TEST_CASE(chainstatemanager_activate_snapshot, SnapshotTestSetup)
 {
+    if (RejectUnsupportedSnapshot()) return;
     this->SetupSnapshot();
 }
 
@@ -720,6 +737,7 @@ BOOST_FIXTURE_TEST_CASE(invalidate_block_and_reconsider_fork, TestChain100Setup)
 //! restart, and that new blocks can be connected to both chainstates.
 BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_init, SnapshotTestSetup)
 {
+    if (RejectUnsupportedSnapshot()) return;
     ChainstateManager& chainman = *Assert(m_node.chainman);
     Chainstate& bg_chainstate = chainman.ActiveChainstate();
 
@@ -794,6 +812,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_init, SnapshotTestSetup)
 
 BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_completion, SnapshotTestSetup)
 {
+    if (RejectUnsupportedSnapshot()) return;
     this->SetupSnapshot();
 
     ChainstateManager& chainman = *Assert(m_node.chainman);
@@ -874,6 +893,7 @@ BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_completion, SnapshotTestSetup
 
 BOOST_FIXTURE_TEST_CASE(chainstatemanager_snapshot_completion_hash_mismatch, SnapshotTestSetup)
 {
+    if (RejectUnsupportedSnapshot()) return;
     auto chainstates = this->SetupSnapshot();
     Chainstate& validation_chainstate = *std::get<0>(chainstates);
     Chainstate& unvalidated_cs = *std::get<1>(chainstates);
