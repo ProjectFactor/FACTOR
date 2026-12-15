@@ -69,11 +69,11 @@ extern "C" {
  *
  * @section purpose Purpose
  *
- * This header currently exposes an API for interacting with parts of Bitcoin
- * Core's consensus code. Users can validate blocks, iterate the block index,
+ * This header currently exposes an API for interacting with parts of FACTOR's
+ * consensus code. Users can validate blocks, iterate the block index,
  * read block and undo data from disk, and validate scripts. The header is
  * unversioned and not stable yet. Users should expect breaking changes. It is
- * also not yet included in releases of Bitcoin Core.
+ * is experimental and is not enabled in default FACTOR builds.
  *
  * @section context Context
  *
@@ -429,6 +429,7 @@ typedef uint32_t btck_TxValidationResult;
 #define btck_TxValidationResult_NO_MEMPOOL          ((btck_TxValidationResult)(10)) //!< this node does not have a mempool so can't validate the transaction
 #define btck_TxValidationResult_RECONSIDERABLE      ((btck_TxValidationResult)(11)) //!< fails some policy, but might be acceptable if submitted in a (different) package
 #define btck_TxValidationResult_UNKNOWN             ((btck_TxValidationResult)(12)) //!< transaction was not validated because package failed
+#define btck_TxValidationResult_DEADPOOL_NO_ANNOUNCE ((btck_TxValidationResult)(13)) //!< no mature matching Deadpool announcement exists
 
 /**
  * Holds the validation interface callbacks. The user data pointer may be used
@@ -960,7 +961,8 @@ BITCOINKERNEL_API void btck_logging_connection_destroy(btck_LoggingConnection* l
  * passed in chain type.
  *
  * @param[in] chain_type Controls the chain parameters type created.
- * @return               An allocated chain parameters opaque struct.
+ * @return               An allocated chain parameters opaque struct, or null
+ *                       on error or for unsupported Testnet4/Signet networks.
  */
 BITCOINKERNEL_API btck_ChainParameters* BITCOINKERNEL_WARN_UNUSED_RESULT btck_chain_parameters_create(
     btck_ChainType chain_type);
@@ -972,7 +974,7 @@ BITCOINKERNEL_API btck_ChainParameters* BITCOINKERNEL_WARN_UNUSED_RESULT btck_ch
  * @param[in] challenge     The signet challenge value. Blocks must satisfy it in
  *                          order to be valid.
  * @param[in] challenge_len The length of the signet challenge.
- * @return                  An allocated chain parameters opaque struct.
+ * @return                  Null. FACTOR Signet is not implemented.
  */
 BITCOINKERNEL_API btck_ChainParameters* BITCOINKERNEL_WARN_UNUSED_RESULT btck_chain_parameters_create_signet(
     const void* challenge, size_t challenge_len);
@@ -1974,11 +1976,15 @@ BITCOINKERNEL_API void btck_block_hash_destroy(btck_BlockHash* block_hash);
  */
 ///@{
 
+/** FACTOR's serialized block header and factor sizes, in bytes. */
+#define BTCK_BLOCK_HEADER_SIZE 218
+#define BTCK_BLOCK_FACTOR_SIZE 128
+
 /**
  * @brief Create a btck_BlockHeader from serialized data.
  *
- * @param[in] raw_block_header      Non-null, serialized header data (80 bytes)
- * @param[in] raw_block_header_len  Length of serialized header (must be 80)
+ * @param[in] raw_block_header      Non-null, serialized FACTOR header data (218 bytes)
+ * @param[in] raw_block_header_len  Length of serialized header (must be 218)
  * @return                          btck_BlockHeader, or null on error.
  */
 BITCOINKERNEL_API btck_BlockHeader* BITCOINKERNEL_WARN_UNUSED_RESULT btck_block_header_create(
@@ -2022,12 +2028,12 @@ BITCOINKERNEL_API uint32_t btck_block_header_get_timestamp(
     const btck_BlockHeader* header) BITCOINKERNEL_ARG_NONNULL(1);
 
 /**
- * @brief Get the nBits difficulty target from btck_BlockHeader.
+ * @brief Get the nBits challenge bit length from btck_BlockHeader.
  *
  * @param[in] header    Non-null btck_BlockHeader
- * @return              Difficulty target (compact format)
+ * @return              Integer challenge bit length (not Bitcoin compact format)
  */
-BITCOINKERNEL_API uint32_t btck_block_header_get_bits(
+BITCOINKERNEL_API uint16_t btck_block_header_get_bits(
     const btck_BlockHeader* header) BITCOINKERNEL_ARG_NONNULL(1);
 
 /**
@@ -2045,19 +2051,27 @@ BITCOINKERNEL_API int32_t btck_block_header_get_version(
  * @param[in] header    Non-null btck_BlockHeader
  * @return              Nonce
  */
-BITCOINKERNEL_API uint32_t btck_block_header_get_nonce(
+BITCOINKERNEL_API uint64_t btck_block_header_get_nonce(
     const btck_BlockHeader* header) BITCOINKERNEL_ARG_NONNULL(1);
+
+/** Get FACTOR's signed challenge offset. */
+BITCOINKERNEL_API int64_t btck_block_header_get_offset(
+    const btck_BlockHeader* header) BITCOINKERNEL_ARG_NONNULL(1);
+
+/** Copy the 128-byte factor in its serialized header byte order. */
+BITCOINKERNEL_API void btck_block_header_get_factor(
+    const btck_BlockHeader* header, unsigned char output[BTCK_BLOCK_FACTOR_SIZE]) BITCOINKERNEL_ARG_NONNULL(1, 2);
 
 /**
  * @brief Serializes the btck_BlockHeader to bytes.
  * This is consensus serialization that is also used for the P2P network.
  *
  * @param[in] header    Non-null.
- * @param[out] output   The serialized block header (80 bytes).
+ * @param[out] output   The serialized FACTOR block header (218 bytes).
  * @return              0 on success.
  */
 BITCOINKERNEL_API int BITCOINKERNEL_WARN_UNUSED_RESULT btck_block_header_to_bytes(
-    const btck_BlockHeader* header, unsigned char output[80]) BITCOINKERNEL_ARG_NONNULL(1, 2);
+    const btck_BlockHeader* header, unsigned char output[BTCK_BLOCK_HEADER_SIZE]) BITCOINKERNEL_ARG_NONNULL(1, 2);
 
 /**
  * Destroy the btck_BlockHeader.

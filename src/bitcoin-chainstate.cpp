@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 //
-// The bitcoin-chainstate executable serves to surface the dependencies required
-// by a program wishing to use Bitcoin Core's consensus engine as it is right
+// The factorn-chainstate executable serves to surface the dependencies required
+// by a program wishing to use FACTOR's consensus engine as it is right
 // now.
 //
 // DEVELOPER NOTE: Since this is a "demo-only", experimental, etc. executable,
@@ -15,9 +15,11 @@
 
 #include <cassert>
 #include <charconv>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +28,7 @@ using namespace btck;
 
 std::vector<std::byte> hex_string_to_byte_vec(std::string_view hex)
 {
+    if (hex.length() % 2 != 0) throw std::invalid_argument("Odd hex length");
     std::vector<std::byte> bytes;
     bytes.reserve(hex.length() / 2);
 
@@ -141,6 +144,29 @@ public:
     }
 };
 
+static std::optional<std::filesystem::path> IsolatedDataDir(const char* path_text)
+{
+    const char* root_text{std::getenv("FACTOR_VALIDATION_ROOT")};
+    if (!root_text || !*root_text) return std::nullopt;
+
+    std::error_code error;
+    const std::filesystem::path root{std::filesystem::weakly_canonical(root_text, error)};
+    if (error || !std::filesystem::is_directory(root, error) || error) return std::nullopt;
+
+    const std::filesystem::path absolute{std::filesystem::absolute(path_text, error)};
+    if (error) return std::nullopt;
+    const std::filesystem::path selected{std::filesystem::weakly_canonical(absolute, error)};
+    if (error) return std::nullopt;
+
+    auto selected_part{selected.begin()};
+    for (const auto& root_part : root) {
+        if (selected_part == selected.end() || *selected_part != root_part) return std::nullopt;
+        ++selected_part;
+    }
+    if (selected_part == selected.end()) return std::nullopt;
+    return selected;
+}
+
 int main(int argc, char* argv[])
 {
     // SETUP: Argument parsing and handling
@@ -151,12 +177,22 @@ int main(int argc, char* argv[])
             << "Display DATADIR information, and process hex-encoded blocks on standard input." << std::endl
             << "Uses mainnet parameters by default, regtest with -regtest flag" << std::endl
             << std::endl
-            << "IMPORTANT: THIS EXECUTABLE IS EXPERIMENTAL, FOR TESTING ONLY, AND EXPECTED TO" << std::endl
-            << "           BREAK IN FUTURE VERSIONS. DO NOT USE ON YOUR ACTUAL DATADIR." << std::endl;
+            << "IMPORTANT: THIS EXECUTABLE IS EXPERIMENTAL AND MAY ONLY USE AN ISOLATED" << std::endl
+            << "           DATADIR INSIDE FACTOR_VALIDATION_ROOT." << std::endl;
         return 1;
     }
-    std::filesystem::path abs_datadir{std::filesystem::absolute(argv[argc-1])};
-    std::filesystem::create_directories(abs_datadir);
+    const auto selected_dir{IsolatedDataDir(argv[argc - 1])};
+    if (!selected_dir) {
+        std::cerr << "factorn-chainstate requires FACTOR_VALIDATION_ROOT and a DATADIR inside that root." << std::endl;
+        return 1;
+    }
+    const std::filesystem::path abs_datadir{*selected_dir};
+    std::error_code directory_error;
+    std::filesystem::create_directories(abs_datadir, directory_error);
+    if (directory_error) {
+        std::cerr << "Could not create isolated DATADIR: " << directory_error.message() << std::endl;
+        return 1;
+    }
 
     btck_LoggingOptions logging_options = {
         .log_timestamps = true,
@@ -198,7 +234,13 @@ int main(int argc, char* argv[])
             continue;
         }
 
-        auto raw_block{hex_string_to_byte_vec(line)};
+        std::vector<std::byte> raw_block;
+        try {
+            raw_block = hex_string_to_byte_vec(line);
+        } catch (const std::invalid_argument&) {
+            std::cerr << "Block hex decode failed, try again:" << std::endl;
+            continue;
+        }
         std::unique_ptr<Block> block;
         try {
             block = std::make_unique<Block>(raw_block);

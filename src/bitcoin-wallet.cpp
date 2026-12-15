@@ -21,9 +21,13 @@
 #include <util/translation.h>
 #include <wallet/wallettool.h>
 
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 using util::Join;
@@ -58,17 +62,17 @@ static std::optional<int> WalletAppInit(ArgsManager& args, int argc, char* argv[
     }
     const bool missing_args{argc < 2};
     if (missing_args || HelpRequested(args) || args.GetBoolArg("-version", false)) {
-        std::string strUsage = strprintf("%s bitcoin-wallet utility version", CLIENT_NAME) + " " + FormatFullVersion() + "\n";
+        std::string strUsage = strprintf("%s factorn-wallet utility version", CLIENT_NAME) + " " + FormatFullVersion() + "\n";
 
         if (args.GetBoolArg("-version", false)) {
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "bitcoin-wallet is an offline tool for creating and interacting with " CLIENT_NAME " wallet files.\n\n"
-                "By default bitcoin-wallet will act on wallets in the default mainnet wallet directory in the datadir.\n\n"
+                "factorn-wallet is an offline tool for creating and interacting with " CLIENT_NAME " wallet files.\n\n"
+                "By default factorn-wallet acts on wallets in the mainnet wallet directory under the data directory.\n\n"
                 "To change the target wallet, use the -datadir, -wallet and (test)chain selection arguments.\n"
                 "\n"
-                "Usage: bitcoin-wallet [options] <command>\n"
+                "Usage: factorn-wallet [options] <command>\n"
                 "\n";
             strUsage += "\n" + args.GetHelpMessage();
         }
@@ -95,6 +99,75 @@ static std::optional<int> WalletAppInit(ArgsManager& args, int argc, char* argv[
 
 MAIN_FUNCTION
 {
+#if defined(FACTOR_WALLET_VALIDATION)
+    const char* root_text{std::getenv("FACTOR_VALIDATION_ROOT")};
+    std::optional<std::filesystem::path> datadir;
+    std::optional<std::filesystem::path> dumpfile;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg{argv[i]};
+        const std::string_view normalized{arg.starts_with("--") ? arg.substr(1) : arg};
+        if (normalized.starts_with("-datadir=")) {
+            if (datadir) {
+                tfm::format(std::cerr, "factorn-wallet-validation: duplicate -datadir options are not allowed.\n");
+                return EXIT_FAILURE;
+            }
+            datadir = std::filesystem::path{normalized.substr(9)};
+        }
+        if (normalized.starts_with("-dumpfile=")) dumpfile = std::filesystem::path{normalized.substr(10)};
+        if (normalized.starts_with("-wallet=")) {
+            const std::filesystem::path name{normalized.substr(8)};
+            if (name.is_absolute()) {
+                tfm::format(std::cerr, "factorn-wallet-validation: absolute wallet names are not allowed.\n");
+                return EXIT_FAILURE;
+            }
+            for (const auto& part : name) {
+                if (part == "..") {
+                    tfm::format(std::cerr, "factorn-wallet-validation: parent components in wallet names are not allowed.\n");
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+    }
+    std::error_code path_error;
+    if (!root_text || !*root_text || !datadir || !datadir->is_absolute() || (dumpfile && !dumpfile->is_absolute())) {
+        tfm::format(std::cerr, "factorn-wallet-validation requires FACTOR_VALIDATION_ROOT and absolute paths inside it.\n");
+        return EXIT_FAILURE;
+    }
+    const std::filesystem::path root{std::filesystem::weakly_canonical(root_text, path_error)};
+    if (path_error || !std::filesystem::is_directory(root)) {
+        tfm::format(std::cerr, "factorn-wallet-validation: invalid isolated data root.\n");
+        return EXIT_FAILURE;
+    }
+    const auto inside_root = [&](const std::filesystem::path& candidate) {
+        const std::filesystem::path resolved{std::filesystem::weakly_canonical(candidate, path_error)};
+        if (path_error) return false;
+        auto part{resolved.begin()};
+        for (const auto& root_part : root) {
+            if (part == resolved.end() || *part != root_part) return false;
+            ++part;
+        }
+        return part != resolved.end();
+    };
+    if (!inside_root(*datadir) || (dumpfile && !inside_root(*dumpfile))) {
+        tfm::format(std::cerr, "factorn-wallet-validation: selected path is outside FACTOR_VALIDATION_ROOT.\n");
+        return EXIT_FAILURE;
+    }
+#else
+    // Refuse wallet operations until data compatibility gates are complete.
+    constexpr bool FACTOR_WALLET_PORT_COMPLETE{false};
+    if (!FACTOR_WALLET_PORT_COMPLETE) {
+        const std::string_view command{argc == 2 ? argv[1] : ""};
+        if (command == "-version" || command == "--version" ||
+            command == "-help" || command == "--help" ||
+            command == "-h" || command == "-?") {
+            tfm::format(std::cout, "FACTOR v32.1 wallet prototype (%s). Wallet operations are disabled.\n", FormatFullVersion());
+            return EXIT_SUCCESS;
+        }
+        tfm::format(std::cerr, "factorn-wallet: FACTOR v32.1 wallet port is incomplete; wallet operations are disabled.\n");
+        return EXIT_FAILURE;
+    }
+#endif
+
     ArgsManager& args = gArgs;
 
     int exit_status;
@@ -118,7 +191,7 @@ MAIN_FUNCTION
 
     const auto command = args.GetCommand();
     if (!command) {
-        tfm::format(std::cerr, "No method provided. Run `bitcoin-wallet -help` for valid methods.\n");
+        tfm::format(std::cerr, "No method provided. Run `factorn-wallet -help` for valid methods.\n");
         return EXIT_FAILURE;
     }
     if (command->args.size() != 0) {

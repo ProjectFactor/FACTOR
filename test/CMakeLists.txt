@@ -16,6 +16,7 @@ function(create_test_config)
   endmacro()
 
   set_configure_variable(ENABLE_WALLET ENABLE_WALLET)
+  set_configure_variable(BUILD_BITCOIN_BIN BUILD_BITCOIN_BIN)
   set_configure_variable(BUILD_BENCH BUILD_BENCH)
   set_configure_variable(BUILD_CLI BUILD_BITCOIN_CLI)
   set_configure_variable(BUILD_TX BUILD_BITCOIN_TX)
@@ -100,3 +101,13 @@ function(create_test_directory_links)
 endfunction()
 
 create_test_directory_links()
+
+if(BUILD_TESTS)
+  add_executable(factorn-test-leveldb-corrupt-coin
+    functional/test_framework/leveldb_corrupt_coin.cpp
+  )
+  target_link_libraries(factorn-test-leveldb-corrupt-coin PRIVATE leveldb)
+  set_target_properties(factorn-test-leveldb-corrupt-coin PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin
+  )
+endif()

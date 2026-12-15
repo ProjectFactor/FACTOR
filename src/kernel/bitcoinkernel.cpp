@@ -840,34 +840,30 @@ void btck_logging_connection_destroy(btck_LoggingConnection* connection)
 
 btck_ChainParameters* btck_chain_parameters_create(const btck_ChainType chain_type)
 {
-    switch (chain_type) {
-    case btck_ChainType_MAINNET: {
-        return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::Main().release()));
+    // FACTOR has no Testnet4 or Signet consensus parameters. Never let their
+    // constructors throw across this exported C ABI boundary.
+    try {
+        switch (chain_type) {
+        case btck_ChainType_MAINNET:
+            return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::Main().release()));
+        case btck_ChainType_TESTNET:
+            return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::TestNet().release()));
+        case btck_ChainType_REGTEST:
+            return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::RegTest().release()));
+        case btck_ChainType_TESTNET_4:
+        case btck_ChainType_SIGNET:
+            return nullptr;
+        }
+    } catch (...) {
+        return nullptr;
     }
-    case btck_ChainType_TESTNET: {
-        return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::TestNet().release()));
-    }
-    case btck_ChainType_TESTNET_4: {
-        return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::TestNet4().release()));
-    }
-    case btck_ChainType_SIGNET: {
-        return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::SigNet().release()));
-    }
-    case btck_ChainType_REGTEST: {
-        return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::RegTest().release()));
-    }
-    }
-    assert(false);
+    return nullptr;
 }
 
-btck_ChainParameters* btck_chain_parameters_create_signet(const void* challenge, size_t challenge_len)
+btck_ChainParameters* btck_chain_parameters_create_signet([[maybe_unused]] const void* challenge,
+                                                           [[maybe_unused]] size_t challenge_len)
 {
-    assert(challenge != nullptr || challenge_len == 0);
-    const uint8_t* p = static_cast<const uint8_t*>(challenge);
-    CChainParams::SigNetOptions options{
-        .challenge = std::vector<uint8_t>{p, p + challenge_len},
-    };
-    return btck_ChainParameters::ref(const_cast<CChainParams*>(CChainParams::SigNet(options).release()));
+    return nullptr;
 }
 
 btck_ChainParameters* btck_chain_parameters_copy(const btck_ChainParameters* chain_parameters)
@@ -1004,6 +1000,8 @@ btck_BlockValidationResult btck_block_validation_state_get_block_validation_resu
         return btck_BlockValidationResult_TIME_FUTURE;
     case BlockValidationResult::BLOCK_HEADER_LOW_WORK:
         return btck_BlockValidationResult_HEADER_LOW_WORK;
+    case BlockValidationResult::BLOCK_CHECKPOINT:
+        return btck_BlockValidationResult_INVALID_HEADER;
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -1441,7 +1439,7 @@ int btck_chain_contains(const btck_Chain* chain, const btck_BlockTreeEntry* entr
 
 btck_BlockHeader* btck_block_header_create(const void* raw_block_header, size_t raw_block_header_len)
 {
-    assert(raw_block_header != nullptr && raw_block_header_len == 80);
+    if (raw_block_header == nullptr || raw_block_header_len != BTCK_BLOCK_HEADER_SIZE) return nullptr;
     auto header{std::make_unique<CBlockHeader>()};
     SpanReader stream{std::span{reinterpret_cast<const std::byte*>(raw_block_header), raw_block_header_len}};
 
@@ -1475,7 +1473,7 @@ uint32_t btck_block_header_get_timestamp(const btck_BlockHeader* header)
     return btck_BlockHeader::get(header).nTime;
 }
 
-uint32_t btck_block_header_get_bits(const btck_BlockHeader* header)
+uint16_t btck_block_header_get_bits(const btck_BlockHeader* header)
 {
     return btck_BlockHeader::get(header).nBits;
 }
@@ -1485,15 +1483,25 @@ int32_t btck_block_header_get_version(const btck_BlockHeader* header)
     return btck_BlockHeader::get(header).nVersion;
 }
 
-uint32_t btck_block_header_get_nonce(const btck_BlockHeader* header)
+uint64_t btck_block_header_get_nonce(const btck_BlockHeader* header)
 {
     return btck_BlockHeader::get(header).nNonce;
 }
 
-int btck_block_header_to_bytes(const btck_BlockHeader* header, unsigned char output[80])
+int64_t btck_block_header_get_offset(const btck_BlockHeader* header)
+{
+    return btck_BlockHeader::get(header).wOffset;
+}
+
+void btck_block_header_get_factor(const btck_BlockHeader* header, unsigned char output[BTCK_BLOCK_FACTOR_SIZE])
+{
+    std::memcpy(output, btck_BlockHeader::get(header).nP1.u8_begin(), BTCK_BLOCK_FACTOR_SIZE);
+}
+
+int btck_block_header_to_bytes(const btck_BlockHeader* header, unsigned char output[BTCK_BLOCK_HEADER_SIZE])
 {
     try {
-        SpanWriter{std::as_writable_bytes(std::span{output, 80})} << btck_BlockHeader::get(header);
+        SpanWriter{std::as_writable_bytes(std::span{output, BTCK_BLOCK_HEADER_SIZE})} << btck_BlockHeader::get(header);
         return 0;
     } catch (...) {
         return -1;
@@ -1534,6 +1542,7 @@ btck_TxValidationResult btck_tx_validation_state_get_tx_validation_result(const 
     case TxValidationResult::TX_NO_MEMPOOL:          return btck_TxValidationResult_NO_MEMPOOL;
     case TxValidationResult::TX_RECONSIDERABLE:      return btck_TxValidationResult_RECONSIDERABLE;
     case TxValidationResult::TX_UNKNOWN:             return btck_TxValidationResult_UNKNOWN;
+    case TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE: return btck_TxValidationResult_DEADPOOL_NO_ANNOUNCE;
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }

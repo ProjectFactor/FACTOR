@@ -15,7 +15,8 @@
 #include <optional>
 
 namespace common {
-std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn settings_abort_fn)
+std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn settings_abort_fn,
+                                      ConfigPathCheckFn config_path_check_fn)
 {
     try {
         if (!CheckDataDirOption(args)) {
@@ -41,6 +42,14 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
 
         // Check for chain settings (Params() calls are only valid after this clause)
         SelectParams(args.GetChainType());
+
+        // Validation executables may inspect configuration files before
+        // initialization, but must reject external data paths before writes.
+        if (config_path_check_fn) {
+            if (const auto error{config_path_check_fn(args)}) {
+                return ConfigError{ConfigStatus::FAILED, Untranslated(*error)};
+            }
+        }
 
         // Create datadir if it does not exist.
         const auto base_path{args.GetDataDirBase()};

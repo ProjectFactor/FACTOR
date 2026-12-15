@@ -25,6 +25,8 @@ add_library(bitcoinkernel
   ../consensus/merkle.cpp
   ../consensus/tx_check.cpp
   ../consensus/tx_verify.cpp
+  ../deadpool/announcedb.cpp
+  ../deadpool/deadpool.cpp
   ../dbwrapper.cpp
   ../deploymentinfo.cpp
   ../deploymentstatus.cpp
@@ -102,6 +104,7 @@ target_link_libraries(bitcoinkernel
   PRIVATE
     core_interface
     kernel_warn_interface
+    FACTOR::PlatformDeps
     secp256k1_objs
     $<$<PLATFORM_ID:Windows>:bcrypt>
     $<TARGET_NAME_IF_EXISTS:USDT::headers>

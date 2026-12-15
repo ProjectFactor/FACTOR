@@ -31,9 +31,11 @@ struct ConfigError {
 //! settings.json file exists and can't be parsed, or to ignore the error and
 //! overwrite the file.
 using SettingsAbortFn = std::function<bool(const bilingual_str& message, const std::vector<std::string>& details)>;
+using ConfigPathCheckFn = std::function<std::optional<std::string>(ArgsManager& args)>;
 
 /* Read config files, and create datadir and settings.json if they don't exist. */
-std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn settings_abort_fn = nullptr);
+std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn settings_abort_fn = nullptr,
+                                      ConfigPathCheckFn config_path_check_fn = nullptr);
 } // namespace common
 
 #endif // BITCOIN_COMMON_INIT_H

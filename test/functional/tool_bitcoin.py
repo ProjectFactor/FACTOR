@@ -22,6 +22,8 @@ class ToolBitcoinTest(BitcoinTestFramework):
         self.num_nodes = 1
 
     def skip_test_if_missing_module(self):
+        if not self.config.getboolean("components", "BUILD_BITCOIN_BIN"):
+            raise SkipTest("bitcoin wrapper has not been built")
         # Skip test on windows because currently when `bitcoin node -version` is
         # run on windows, python doesn't capture output from the child
         # `bitcoind` and `bitcoin-node` process started with _wexecvp, and

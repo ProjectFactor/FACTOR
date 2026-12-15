@@ -23,6 +23,7 @@
 #include <noui.h>
 #include <util/check.h>
 #include <util/exception.h>
+#include <util/fs.h>
 #include <util/signalinterrupt.h>
 #include <util/strencodings.h>
 #include <util/syserror.h>
@@ -31,8 +32,13 @@
 #include <util/translation.h>
 
 #include <any>
+#include <array>
+#include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <optional>
+#include <string_view>
+#include <vector>
 
 using node::NodeContext;
 
@@ -121,14 +127,64 @@ static bool ParseArgs(NodeContext& node, int argc, char* argv[])
         return InitError(Untranslated(strprintf("Error parsing command line arguments: %s", error)));
     }
 
+#if defined(FACTOR_VALIDATION_RUNTIME)
+    const auto check_isolated_paths = [](ArgsManager& parsed_args) -> std::optional<std::string> {
+        const char* root_text{std::getenv("FACTOR_VALIDATION_ROOT")};
+        if (!root_text || !*root_text) return "factornd-validation: invalid isolated data root.";
+        std::error_code path_error;
+        const std::filesystem::path root{std::filesystem::weakly_canonical(root_text, path_error)};
+        if (path_error || !std::filesystem::is_directory(root)) return "factornd-validation: invalid isolated data root.";
+        const auto inside_root = [&](const std::filesystem::path& candidate) {
+            if (candidate.empty()) return false;
+            const std::filesystem::path resolved{std::filesystem::weakly_canonical(candidate, path_error)};
+            if (path_error) return false;
+            auto part{resolved.begin()};
+            for (const auto& root_part : root) {
+                if (part == resolved.end() || *part != root_part) return false;
+                ++part;
+            }
+            return part != resolved.end();
+        };
+        const fs::path data_dir{parsed_args.GetDataDirBase()};
+        if (!inside_root(data_dir.std_path()) || !inside_root(parsed_args.GetDataDirNet().std_path())) {
+            return "factornd-validation: configured data directory is outside FACTOR_VALIDATION_ROOT.";
+        }
+        constexpr std::array<std::string_view, 7> path_options{
+            "-blocksdir", "-walletdir", "-debuglogfile", "-pid",
+            "-rpccookiefile", "-settings", "-conf"};
+        for (const auto option : path_options) {
+            const std::string key{option};
+            if (!parsed_args.IsArgSet(key)) continue;
+            const fs::path value{parsed_args.GetPathArg(key)};
+            if (value.empty()) continue;
+            if (value.is_absolute()) {
+                if (!inside_root(value.std_path())) return "factornd-validation: configured path is outside FACTOR_VALIDATION_ROOT.";
+            } else {
+                for (const auto& part : value) {
+                    if (part == "..") return "factornd-validation: configured path escapes FACTOR_VALIDATION_ROOT.";
+                }
+            }
+        }
+        for (const auto& name : parsed_args.GetArgs("-wallet")) {
+            const fs::path wallet{fs::PathFromString(name)};
+            if (wallet.is_absolute()) return "factornd-validation: absolute wallet paths are not allowed.";
+            for (const auto& part : wallet) {
+                if (part == "..") return "factornd-validation: parent components in wallet paths are not allowed.";
+            }
+        }
+        return std::nullopt;
+    };
+    if (auto error = common::InitConfig(args, nullptr, check_isolated_paths)) {
+#else
     if (auto error = common::InitConfig(args)) {
+#endif
         return InitError(error->message, error->details);
     }
 
     // Error out when loose non-argument tokens are encountered on command line
     for (int i = 1; i < argc; i++) {
         if (!IsSwitchChar(argv[i][0])) {
-            return InitError(Untranslated(strprintf("Command line contains unexpected token '%s', see bitcoind -h for a list of options.", argv[i])));
+            return InitError(Untranslated(strprintf("Command line contains unexpected token '%s', see factornd -h for a list of options.", argv[i])));
         }
     }
     return true;
@@ -149,12 +205,9 @@ static bool ProcessInitCommands(interfaces::Init& init, ArgsManager& args)
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "The " CLIENT_NAME " daemon (bitcoind) is a headless program that connects to the Bitcoin network to validate and relay transactions and blocks, as well as relaying addresses.\n\n"
-                "It provides the backbone of the Bitcoin network and its RPC, REST and ZMQ services can provide various transaction, block and address-related services.\n\n"
-                "There is an optional wallet component which provides transaction services.\n\n"
-                "It can be used in a headless environment or as part of a server setup.\n"
+                "This FACTOR v32.1 compatibility prototype has daemon startup disabled until its consensus, storage, and Deadpool rules are ported.\n"
                 "\n"
-                "Usage: bitcoind [options]\n"
+                "Usage: factornd [options]\n"
                 "\n";
             strUsage += args.GetHelpMessage();
         }
@@ -182,7 +235,7 @@ static bool AppInit(NodeContext& node)
     std::any context{&node};
     try
     {
-        // -server defaults to true for bitcoind but not for the GUI so do this here
+        // -server defaults to true for the daemon but not for the GUI so do this here
         args.SoftSetBoolArg("-server", true);
         // Set this early so that parameter interactions go to console
         InitLogging(args);
@@ -262,6 +315,107 @@ static bool AppInit(NodeContext& node)
 /// \anchor main
 MAIN_FUNCTION
 {
+#if defined(FACTOR_VALIDATION_RUNTIME)
+    // This uninstalled test binary may only touch an explicit isolated tree.
+    // Check raw arguments before InitConfig can create files or directories.
+    const char* root_text{std::getenv("FACTOR_VALIDATION_ROOT")};
+    std::optional<std::filesystem::path> datadir;
+    std::vector<std::filesystem::path> path_overrides;
+    constexpr std::array<std::string_view, 7> path_options{
+        "-blocksdir=", "-walletdir=", "-debuglogfile=", "-pid=",
+        "-rpccookiefile=", "-settings=", "-conf="};
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg{argv[i]};
+        if (arg.starts_with("-datadir=") || arg.starts_with("--datadir=")) {
+            if (datadir) {
+                tfm::format(std::cerr, "factornd-validation: duplicate -datadir options are not allowed.\n");
+                return EXIT_FAILURE;
+            }
+            datadir = std::filesystem::path{arg.substr(arg[1] == '-' ? 10 : 9)};
+        }
+        const std::string_view normalized{arg.starts_with("--") ? arg.substr(1) : arg};
+        for (const auto option : path_options) {
+            if (normalized.starts_with(option)) {
+                path_overrides.emplace_back(normalized.substr(option.size()));
+            }
+        }
+        if (normalized.starts_with("-wallet=")) {
+            const std::filesystem::path wallet{normalized.substr(8)};
+            if (wallet.is_absolute()) {
+                tfm::format(std::cerr, "factornd-validation: absolute -wallet paths are not allowed.\n");
+                return EXIT_FAILURE;
+            }
+            for (const auto& part : wallet) {
+                if (part == "..") {
+                    tfm::format(std::cerr, "factornd-validation: parent components in -wallet are not allowed.\n");
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+    }
+    std::error_code path_error;
+    const char* allow_config_datadir{std::getenv("FACTOR_VALIDATION_ALLOW_CONFIG_DATADIR")};
+    const bool config_datadir_allowed{allow_config_datadir && std::string_view{allow_config_datadir} == "1"};
+    if (!root_text || !*root_text || (!datadir && !config_datadir_allowed) || (datadir && !datadir->is_absolute())) {
+        tfm::format(std::cerr, "factornd-validation requires FACTOR_VALIDATION_ROOT and an absolute -datadir beneath it.\n");
+        return EXIT_FAILURE;
+    }
+    const std::filesystem::path root{std::filesystem::weakly_canonical(root_text, path_error)};
+    if (path_error || !std::filesystem::is_directory(root)) {
+        tfm::format(std::cerr, "factornd-validation: invalid isolated data root.\n");
+        return EXIT_FAILURE;
+    }
+    const std::filesystem::path selected{datadir ? std::filesystem::weakly_canonical(*datadir, path_error) : root};
+    if (datadir) {
+        auto selected_part{selected.begin()};
+        for (const auto& root_part : root) {
+            if (selected_part == selected.end() || *selected_part != root_part) {
+                tfm::format(std::cerr, "factornd-validation: -datadir is outside FACTOR_VALIDATION_ROOT.\n");
+                return EXIT_FAILURE;
+            }
+            ++selected_part;
+        }
+        if (path_error || selected_part == selected.end()) {
+            tfm::format(std::cerr, "factornd-validation: -datadir must be a child of FACTOR_VALIDATION_ROOT.\n");
+            return EXIT_FAILURE;
+        }
+    }
+    for (const auto& path : path_overrides) {
+        const std::filesystem::path resolved{std::filesystem::weakly_canonical(path.is_absolute() ? path : selected / path, path_error)};
+        if (path_error) {
+            tfm::format(std::cerr, "factornd-validation: invalid path override.\n");
+            return EXIT_FAILURE;
+        }
+        auto resolved_part{resolved.begin()};
+        for (const auto& root_part : root) {
+            if (resolved_part == resolved.end() || *resolved_part != root_part) {
+                tfm::format(std::cerr, "factornd-validation: path override is outside FACTOR_VALIDATION_ROOT.\n");
+                return EXIT_FAILURE;
+            }
+            ++resolved_part;
+        }
+        if (resolved_part == resolved.end()) {
+            tfm::format(std::cerr, "factornd-validation: path override must be inside FACTOR_VALIDATION_ROOT.\n");
+            return EXIT_FAILURE;
+        }
+    }
+#else
+    // This gate must precede ParseArgs(): InitConfig() can create directories
+    // and write settings in the selected data directory during argument setup.
+    constexpr bool FACTOR_RUNTIME_PORT_COMPLETE{false};
+    if (!FACTOR_RUNTIME_PORT_COMPLETE) {
+        const std::string_view command{argc == 2 ? argv[1] : ""};
+        if (command == "-version" || command == "--version" ||
+            command == "-help" || command == "--help" ||
+            command == "-h" || command == "-?") {
+            tfm::format(std::cout, "FACTOR v32.1 compatibility prototype (%s). Daemon startup is disabled.\n", FormatFullVersion());
+            return EXIT_SUCCESS;
+        }
+        tfm::format(std::cerr, "factornd: FACTOR v32.1 runtime is incomplete; daemon startup is disabled.\n");
+        return EXIT_FAILURE;
+    }
+#endif
+
     NodeContext node;
     int exit_status;
     std::unique_ptr<interfaces::Init> init = interfaces::MakeNodeInit(node, argc, argv, exit_status);

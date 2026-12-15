@@ -84,6 +84,7 @@ target_link_libraries(bitcoin_consensus
     core_interface
     bitcoin_crypto
     secp256k1
+    FACTOR::PlatformDeps
 )
 
 if(WITH_ZMQ)
@@ -152,6 +153,7 @@ target_link_libraries(bitcoin_common
     bitcoin_util
     univalue
     secp256k1
+    FACTOR::PlatformDeps
     $<TARGET_NAME_IF_EXISTS:USDT::headers>
     $<$<PLATFORM_ID:Windows>:ws2_32>
 )
@@ -162,25 +164,25 @@ if(ENABLE_WALLET)
   add_subdirectory(wallet)
 
   if(BUILD_WALLET_TOOL)
-    add_executable(bitcoin-wallet
+    add_executable(factorn-wallet
       bitcoin-wallet.cpp
       bitcoin-wallet-res.rc
       init/bitcoin-wallet.cpp
       wallet/wallettool.cpp
     )
-    add_windows_application_manifest(bitcoin-wallet)
-    target_link_libraries(bitcoin-wallet
+    add_windows_application_manifest(factorn-wallet)
+    target_link_libraries(factorn-wallet
       core_interface
       bitcoin_wallet
       bitcoin_common
       bitcoin_util
     )
-    install_binary_component(bitcoin-wallet HAS_MANPAGE)
+    install_binary_component(factorn-wallet HAS_MANPAGE)
   endif()
 endif()
 
 
-# P2P and RPC server functionality used by `bitcoind` and `bitcoin-qt` executables.
+# P2P and RPC server functionality used by the daemon and GUI executables.
 add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   addrdb.cpp
   addrman.cpp
@@ -285,6 +287,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
 target_link_libraries(bitcoin_node
   PRIVATE
     core_interface
+    FACTOR::PlatformDeps
     bitcoin_common
     bitcoin_util
     $<TARGET_NAME_IF_EXISTS:bitcoin_zmq>
@@ -313,20 +316,20 @@ if(BUILD_BITCOIN_BIN)
   install_binary_component(bitcoin HAS_MANPAGE)
 endif()
 
-# Bitcoin Core bitcoind.
+# Headless daemon (FACTOR target name; consensus port remains separate).
 if(BUILD_DAEMON)
-  add_executable(bitcoind
+  add_executable(factornd
     bitcoind.cpp
     bitcoind-res.rc
     init/bitcoind.cpp
   )
-  add_windows_application_manifest(bitcoind)
-  target_link_libraries(bitcoind
+  add_windows_application_manifest(factornd)
+  target_link_libraries(factornd
     core_interface
     bitcoin_node
     $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
   )
-  install_binary_component(bitcoind HAS_MANPAGE)
+  install_binary_component(factornd HAS_MANPAGE)
 endif()
 if(ENABLE_IPC AND BUILD_DAEMON)
   add_executable(bitcoin-node
@@ -356,52 +359,52 @@ target_link_libraries(bitcoin_cli
 
 # Bitcoin Core RPC client
 if(BUILD_CLI)
-  add_executable(bitcoin-cli
+  add_executable(factorn-cli
     bitcoin-cli.cpp
     bitcoin-cli-res.rc
     init/basic.cpp
   )
-  add_windows_application_manifest(bitcoin-cli)
-  target_link_libraries(bitcoin-cli
+  add_windows_application_manifest(factorn-cli)
+  target_link_libraries(factorn-cli
     core_interface
     bitcoin_cli
     bitcoin_common
     bitcoin_ipc
     bitcoin_util
   )
-  install_binary_component(bitcoin-cli HAS_MANPAGE)
+  install_binary_component(factorn-cli HAS_MANPAGE)
 endif()
 
 
 if(BUILD_TX)
-  add_executable(bitcoin-tx
+  add_executable(factorn-tx
     bitcoin-tx.cpp
     bitcoin-tx-res.rc
   )
-  add_windows_application_manifest(bitcoin-tx)
-  target_link_libraries(bitcoin-tx
+  add_windows_application_manifest(factorn-tx)
+  target_link_libraries(factorn-tx
     core_interface
     bitcoin_common
     bitcoin_util
     univalue
   )
-  install_binary_component(bitcoin-tx HAS_MANPAGE)
+  install_binary_component(factorn-tx HAS_MANPAGE)
 endif()
 
 
 if(BUILD_UTIL)
-  add_executable(bitcoin-util
+  add_executable(factorn-util
     bitcoin-util.cpp
     bitcoin-util-res.rc
   )
-  add_windows_application_manifest(bitcoin-util)
-  target_link_libraries(bitcoin-util
+  add_windows_application_manifest(factorn-util)
+  target_link_libraries(factorn-util
     core_interface
     bitcoin_common
     bitcoin_util
     univalue
   )
-  install_binary_component(bitcoin-util HAS_MANPAGE)
+  install_binary_component(factorn-util HAS_MANPAGE)
 endif()
 
 

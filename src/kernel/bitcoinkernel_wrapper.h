@@ -93,7 +93,8 @@ enum class TxValidationResult : btck_TxValidationResult {
     MEMPOOL_POLICY      = btck_TxValidationResult_MEMPOOL_POLICY,
     NO_MEMPOOL          = btck_TxValidationResult_NO_MEMPOOL,
     RECONSIDERABLE      = btck_TxValidationResult_RECONSIDERABLE,
-    UNKNOWN             = btck_TxValidationResult_UNKNOWN
+    UNKNOWN             = btck_TxValidationResult_UNKNOWN,
+    DEADPOOL_NO_ANNOUNCE = btck_TxValidationResult_DEADPOOL_NO_ANNOUNCE
 };
 
 enum class ScriptVerifyStatus : btck_ScriptVerifyStatus {
@@ -825,7 +826,7 @@ public:
         return btck_block_header_get_timestamp(impl());
     }
 
-    uint32_t Bits() const
+    uint16_t Bits() const
     {
         return btck_block_header_get_bits(impl());
     }
@@ -835,14 +836,26 @@ public:
         return btck_block_header_get_version(impl());
     }
 
-    uint32_t Nonce() const
+    uint64_t Nonce() const
     {
         return btck_block_header_get_nonce(impl());
     }
 
-    std::array<std::byte, 80> ToBytes() const
+    int64_t Offset() const
     {
-        std::array<std::byte, 80> header;
+        return btck_block_header_get_offset(impl());
+    }
+
+    std::array<std::byte, BTCK_BLOCK_FACTOR_SIZE> Factor() const
+    {
+        std::array<std::byte, BTCK_BLOCK_FACTOR_SIZE> factor;
+        btck_block_header_get_factor(impl(), reinterpret_cast<unsigned char*>(factor.data()));
+        return factor;
+    }
+
+    std::array<std::byte, BTCK_BLOCK_HEADER_SIZE> ToBytes() const
+    {
+        std::array<std::byte, BTCK_BLOCK_HEADER_SIZE> header;
         int res{btck_block_header_to_bytes(impl(), reinterpret_cast<unsigned char*>(header.data()))};
         if (res != 0) {
             throw std::runtime_error("Failed to serialize block header");

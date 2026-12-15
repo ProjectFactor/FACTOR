@@ -335,16 +335,15 @@ def get_binary_paths(config):
     paths = types.SimpleNamespace()
     binaries = {
         "bitcoin": "BITCOIN_BIN",
-        "bitcoind": "BITCOIND",
+        "factornd": "BITCOIND",
         "bench_bitcoin": "BITCOIN_BENCH",
-        "bitcoin-cli": "BITCOINCLI",
-        "bitcoin-util": "BITCOINUTIL",
-        "bitcoin-tx": "BITCOINTX",
+        "factorn-cli": "BITCOINCLI",
+        "factorn-util": "BITCOINUTIL",
+        "factorn-tx": "BITCOINTX",
         "bitcoin-chainstate": "BITCOINCHAINSTATE",
-        "bitcoin-wallet": "BITCOINWALLET",
+        "factorn-wallet": "BITCOINWALLET",
     }
-    # Set paths to bitcoin core binaries allowing overrides with environment
-    # variables.
+    # Keep upstream environment variables as overrides for FACTOR binary paths.
     for binary, env_variable_name in binaries.items():
         default_filename = os.path.join(
             config["environment"]["BUILDDIR"],
