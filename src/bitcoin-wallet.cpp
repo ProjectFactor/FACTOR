@@ -154,16 +154,16 @@ MAIN_FUNCTION
     }
 #else
     // Refuse wallet operations until data compatibility gates are complete.
-    constexpr bool FACTOR_WALLET_PORT_COMPLETE{false};
-    if (!FACTOR_WALLET_PORT_COMPLETE) {
+    constexpr bool FACTOR_RELEASE_APPROVED{false};
+    if (!FACTOR_RELEASE_APPROVED) {
         const std::string_view command{argc == 2 ? argv[1] : ""};
         if (command == "-version" || command == "--version" ||
             command == "-help" || command == "--help" ||
             command == "-h" || command == "-?") {
-            tfm::format(std::cout, "FACTOR v32.1 wallet prototype (%s). Wallet operations are disabled.\n", FormatFullVersion());
+            tfm::format(std::cout, "FACTOR v32.1 pre-release validation build (%s). Wallet operations are disabled.\n", FormatFullVersion());
             return EXIT_SUCCESS;
         }
-        tfm::format(std::cerr, "factorn-wallet: FACTOR v32.1 wallet port is incomplete; wallet operations are disabled.\n");
+        tfm::format(std::cerr, "factorn-wallet: FACTOR v32.1 release validation is incomplete; wallet operations are disabled.\n");
         return EXIT_FAILURE;
     }
 #endif

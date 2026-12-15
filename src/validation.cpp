@@ -4360,8 +4360,8 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     }
 
     // FACTOR v22 permits a 24-hour future window on regtest. Mainnet and
-    // testnet retain the normal two-hour bound. v32 uses its node clock here;
-    // the old peer-adjusted time source needs separate network review.
+    // testnet retain the normal two-hour bound. v22's GetAdjustedTime()
+    // returns local time without a peer offset, matching v32's node clock.
     const auto max_future_time = std::chrono::seconds{chainman.GetParams().HeadersSync().max_future_block_time};
     if (block.Time() > NodeClock::now() + max_future_time) {
         return state.Invalid(BlockValidationResult::BLOCK_TIME_FUTURE, "time-too-new", "block timestamp too far in the future");
