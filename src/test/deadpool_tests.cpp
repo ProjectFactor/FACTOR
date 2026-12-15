@@ -297,7 +297,7 @@ BOOST_AUTO_TEST_CASE(deadpool_script_division_and_claim)
 
 BOOST_AUTO_TEST_SUITE_END()
 
-BOOST_FIXTURE_TEST_SUITE(deadpool_chainstate_tests, TestChain100Setup)
+BOOST_FIXTURE_TEST_SUITE(deadpool_tests_chainstate, TestChain100Setup)
 
 BOOST_AUTO_TEST_CASE(announcement_pruned_active_prefix_recovery)
 {

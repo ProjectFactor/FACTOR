@@ -21,9 +21,10 @@
 #include <validation.h>
 
 #include <cstddef>
-#include <cstdio>
 #include <memory>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -114,8 +115,7 @@ void BenchmarkConnectBlock(benchmark::Bench& bench, std::vector<CKey>& keys, std
         CCoinsViewCache viewNew{&chainstate.CoinsTip()};
 
         const bool connected = chainstate.ConnectBlock(test_block, test_block_state, pindex, viewNew);
-        if (!connected) std::fprintf(stderr, "ConnectBlock benchmark fixture: %s\n", test_block_state.ToString().c_str());
-        assert(connected);
+        if (!connected) throw std::runtime_error{"ConnectBlock benchmark fixture: " + test_block_state.ToString()};
     });
 }
 

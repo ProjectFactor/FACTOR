@@ -1,5 +1,5 @@
-#ifndef FACTORN_SCRIPT_BIGNUM_H
-#define FACTORN_SCRIPT_BIGNUM_H
+#ifndef FACTOR_SCRIPT_BIGNUM_H
+#define FACTOR_SCRIPT_BIGNUM_H
 
 #include <assert.h>
 #include <stdint.h>
@@ -142,4 +142,4 @@ private:
 };
 
 
-#endif // FACTORN_SCRIPT_BIGNUM_H
+#endif // FACTOR_SCRIPT_BIGNUM_H

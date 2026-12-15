@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef FACTORN_ANNOUNCEDB_H
-#define FACTORN_ANNOUNCEDB_H
+#ifndef FACTOR_DEADPOOL_ANNOUNCEDB_H
+#define FACTOR_DEADPOOL_ANNOUNCEDB_H
 
 #include <deadpool/deadpool.h>
 #include <deadpool/index_common.h>
@@ -60,4 +60,4 @@ public:
     bool SetTip(const uint256& hash);
 };
 
-#endif // FACTORN_ANNOUNCEDB_H
+#endif // FACTOR_DEADPOOL_ANNOUNCEDB_H

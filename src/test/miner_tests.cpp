@@ -1082,7 +1082,7 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
 BOOST_AUTO_TEST_SUITE_END()
 
 // Exercise proof submission failures independently of the block assembly tests.
-BOOST_FIXTURE_TEST_SUITE(factor_mining_submission_tests, RegTestingSetup)
+BOOST_FIXTURE_TEST_SUITE(miner_tests_factor, RegTestingSetup)
 
 BOOST_AUTO_TEST_CASE(submit_factor_solution)
 {

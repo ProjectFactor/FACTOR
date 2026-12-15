@@ -8,14 +8,13 @@
 Check include guards.
 """
 
-import re
 import sys
 from subprocess import check_output
 
 from lint_ignore_dirs import SHARED_EXCLUDED_SUBTREES
 
 
-HEADER_ID_PREFIX = 'BITCOIN_'
+HEADER_ID_PREFIXES = ('BITCOIN_', 'FACTOR_')
 HEADER_ID_SUFFIX = '_H'
 
 EXCLUDE_FILES_WITH_PREFIX = ['contrib/devtools/bitcoin-tidy',
@@ -39,26 +38,25 @@ def _get_header_file_lst() -> list[str]:
     return header_file_lst
 
 
-def _get_header_id(header_file: str) -> str:
-    """ Helper function to get the header id from a header file
+def _get_header_ids(header_file: str) -> list[str]:
+    """Helper function to get accepted header ids from a header file
         string.
 
-        eg: 'src/wallet/walletdb.h' -> 'BITCOIN_WALLET_WALLETDB_H'
+        eg: 'src/wallet/walletdb.h' ->
+            ['BITCOIN_WALLET_WALLETDB_H', 'FACTOR_WALLET_WALLETDB_H']
 
     Args:
         header_file: Filepath to header file.
 
     Returns:
-        The header id.
+        The upstream and FACTOR header ids.
     """
     header_id_base = header_file.split('/')[1:]
     header_id_base = '_'.join(header_id_base)
     header_id_base = header_id_base.replace('.h', '').replace('-', '_')
     header_id_base = header_id_base.upper()
 
-    header_id = f'{HEADER_ID_PREFIX}{header_id_base}{HEADER_ID_SUFFIX}'
-
-    return header_id
+    return [f'{prefix}{header_id_base}{HEADER_ID_SUFFIX}' for prefix in HEADER_ID_PREFIXES]
 
 
 def main():
@@ -66,27 +64,19 @@ def main():
 
     header_file_lst = _get_header_file_lst()
     for header_file in header_file_lst:
-        header_id = _get_header_id(header_file)
-
-        regex_pattern = f'^#(ifndef|define|endif //) {header_id}'
+        header_ids = _get_header_ids(header_file)
 
         with open(header_file, 'r') as f:
-            header_file_contents = f.readlines()
+            header_file_contents = {line.rstrip() for line in f}
 
-        count = 0
-        for header_file_contents_string in header_file_contents:
-            include_guard_lst = re.findall(
-                regex_pattern, header_file_contents_string)
-
-            count += len(include_guard_lst)
-
-        if count != 3:
-            print(f'{header_file} seems to be missing the expected '
-                  'include guard to prevent the double inclusion problem:')
-            print(f'  #ifndef {header_id}')
-            print(f'  #define {header_id}')
-            print('  ...')
-            print(f'  #endif // {header_id}\n')
+        for header_id in header_ids:
+            guard_lines = {f'#ifndef {header_id}', f'#define {header_id}', f'#endif // {header_id}'}
+            if guard_lines.issubset(header_file_contents):
+                break
+        else:
+            print(f'{header_file} is missing a complete path-derived BITCOIN_ or FACTOR_ include guard:')
+            for header_id in header_ids:
+                print(f'  #ifndef {header_id} / #define {header_id} / #endif // {header_id}')
             exit_code = 1
 
     sys.exit(exit_code)

@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef FACTORN_INDEX_DEADPOOLINDEX_H
-#define FACTORN_INDEX_DEADPOOLINDEX_H
+#ifndef FACTOR_INDEX_DEADPOOLINDEX_H
+#define FACTOR_INDEX_DEADPOOLINDEX_H
 
 #include <deadpool/index_common.h>
 #include <index/base.h>
@@ -96,4 +96,4 @@ public:
 /// The global deadpool index.
 extern std::unique_ptr<DeadpoolIndex> g_deadpoolindex;
 
-#endif // FACTORN_INDEX_DEADPOOLINDEX_H
+#endif // FACTOR_INDEX_DEADPOOLINDEX_H
