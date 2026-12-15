@@ -79,6 +79,8 @@ import os
 
 class PSBTTest(BitcoinTestFramework):
     def set_test_params(self):
+        # Mining 1,000 FACTOR proof-of-work blocks can exceed the default RPC timeout.
+        self.rpc_timeout = 240
         self.num_nodes = 3
         self.extra_args = [
             [],

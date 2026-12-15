@@ -42,6 +42,8 @@ BTREE_MAGIC = 0x053162
 
 class WalletMigrationTest(BitcoinTestFramework):
     def set_test_params(self):
+        # Mining 1,000 FACTOR proof-of-work blocks can exceed the default RPC timeout.
+        self.rpc_timeout = 240
         self.setup_clean_chain = True
         self.num_nodes = 2
         self.supports_cli = False

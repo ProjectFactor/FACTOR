@@ -40,6 +40,8 @@ MISSING_KEYS_WARNING = "Not all private keys provided. Some wallet functionality
 
 class ImportDescriptorsTest(BitcoinTestFramework):
     def set_test_params(self):
+        # FACTOR block generation and rescans can outlast the default RPC timeout.
+        self.rpc_timeout = 240
         self.num_nodes = 2
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True

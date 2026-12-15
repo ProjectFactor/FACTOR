@@ -30,6 +30,8 @@ def send_batch_request(node: TestNode, method: str, params: List[Any]) -> List[A
 
 class FeatureIndexPruneTest(BitcoinTestFramework):
     def set_test_params(self):
+        # Mining 1,000 FACTOR proof-of-work blocks can exceed the default RPC timeout.
+        self.rpc_timeout = 240
         self.num_nodes = 4
         self.extra_args = [
             ["-fastprune", "-prune=1", "-blockfilterindex=1"],
