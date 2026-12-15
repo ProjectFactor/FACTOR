@@ -19,7 +19,7 @@
 
 namespace init {
 namespace {
-const char* EXE_NAME = "bitcoin-gui";
+const char* EXE_NAME = "factorn-gui";
 
 class BitcoinGuiInit : public interfaces::Init
 {
@@ -39,9 +39,9 @@ public:
     std::unique_ptr<interfaces::Echo> makeEcho() override { return interfaces::MakeEcho(); }
     std::unique_ptr<interfaces::Rpc> makeRpc() override { return interfaces::MakeRpc(m_node); }
     interfaces::Ipc* ipc() override { return m_ipc.get(); }
-    // bitcoin-gui accepts -ipcbind option even though it does not use it
+    // factorn-gui accepts -ipcbind option even though it does not use it
     // directly. It just returns true here to accept the option because
-    // bitcoin-node accepts the option, and bitcoin-gui accepts all bitcoin-node
+    // factorn-node accepts the option, and factorn-gui accepts all factorn-node
     // options and will start the node with those options.
     bool canListenIpc() override { return true; }
     const char* exeName() override { return EXE_NAME; }

@@ -10,7 +10,8 @@
 
 #include <cassert>
 
-static constexpr auto MAX_DIGITS_BTC = 16;
+// FACTOR's maximum supply has 11 integral digits and 8 fractional digits.
+static constexpr auto MAX_DIGITS_FACT = 19;
 
 BitcoinUnits::BitcoinUnits(QObject *parent):
         QAbstractListModel(parent),
@@ -31,10 +32,10 @@ QList<BitcoinUnit> BitcoinUnits::availableUnits()
 QString BitcoinUnits::longName(Unit unit)
 {
     switch (unit) {
-    case Unit::BTC: return QString("BTC");
-    case Unit::mBTC: return QString("mBTC");
-    case Unit::uBTC: return QString::fromUtf8("µBTC (bits)");
-    case Unit::SAT: return QString("Satoshi (sat)");
+    case Unit::BTC: return QString("FACT");
+    case Unit::mBTC: return QString("mFACT");
+    case Unit::uBTC: return QString::fromUtf8("µFACT");
+    case Unit::SAT: return QString("base unit");
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -44,8 +45,8 @@ QString BitcoinUnits::shortName(Unit unit)
     switch (unit) {
     case Unit::BTC: return longName(unit);
     case Unit::mBTC: return longName(unit);
-    case Unit::uBTC: return QString("bits");
-    case Unit::SAT: return QString("sat");
+    case Unit::uBTC: return QString::fromUtf8("µFACT");
+    case Unit::SAT: return QString("base unit");
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -53,10 +54,10 @@ QString BitcoinUnits::shortName(Unit unit)
 QString BitcoinUnits::description(Unit unit)
 {
     switch (unit) {
-    case Unit::BTC: return QString("Bitcoins");
-    case Unit::mBTC: return QString("Milli-Bitcoins (1 / 1" THIN_SP_UTF8 "000)");
-    case Unit::uBTC: return QString("Micro-Bitcoins (bits) (1 / 1" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
-    case Unit::SAT: return QString("Satoshi (sat) (1 / 100" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
+    case Unit::BTC: return QString("FACTOR coins");
+    case Unit::mBTC: return QString("Milli-FACT (1 / 1" THIN_SP_UTF8 "000)");
+    case Unit::uBTC: return QString("Micro-FACT (1 / 1" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
+    case Unit::SAT: return QString("FACTOR base unit (1 / 100" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -94,7 +95,7 @@ QString BitcoinUnits::format(Unit unit, const CAmount& nIn, bool fPlus, Separato
     qint64 quotient = n_abs / coin;
     QString quotient_str = QString::number(quotient);
     if (justify) {
-        quotient_str = quotient_str.rightJustified(MAX_DIGITS_BTC - num_decimals, ' ');
+        quotient_str = quotient_str.rightJustified(MAX_DIGITS_FACT - num_decimals, ' ');
     }
 
     // Use SI-style thin space separators as these are locale independent and can't be
@@ -180,10 +181,9 @@ bool BitcoinUnits::parse(Unit unit, const QString& value, CAmount* val_out)
     bool ok = false;
     QString str = whole + decimals.leftJustified(num_decimals, '0');
 
-    if(str.size() > 18)
-    {
-        return false; // Longer numbers will exceed 63 bits
-    }
+    // The maximum FACTOR amount is 4'611'686'018'400'000'000 base units,
+    // which requires 19 digits. toLongLong checks signed 64-bit overflow.
+    if (str.size() > 19) return false;
     CAmount retvalue(str.toLongLong(&ok));
     if(val_out)
     {

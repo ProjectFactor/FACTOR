@@ -54,7 +54,10 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOUIC_SEARCH_PATHS forms)
 
 set(CMAKE_AUTORCC OFF)
-configure_file(bitcoin_locale.qrc bitcoin_locale.qrc USE_SOURCE_PERMISSIONS COPYONLY)
+# Inherited Bitcoin translations may describe the wrong coin or network.
+# Keep their sources for future review, but load no locale catalogs yet.
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bitcoin_locale.qrc
+  CONTENT "<!DOCTYPE RCC><RCC version=\"1.0\"><qresource prefix=\"/translations\"/></RCC>\n")
 qt6_add_resources(BITCOIN_QRC bitcoin.qrc)
 qt6_add_resources(BITCOIN_LOCALE_QRC ${CMAKE_CURRENT_BINARY_DIR}/bitcoin_locale.qrc)
 # See: https://bugreports.qt.io/browse/QTBUG-141858.
@@ -253,38 +256,52 @@ if(qt_lib_type STREQUAL "STATIC_LIBRARY")
   )
 endif()
 
-add_subdirectory(locale)
-
-add_executable(bitcoin-qt WIN32
+add_executable(factorn-qt WIN32
   main.cpp
   res/bitcoin-qt-res.rc
   ../init/bitcoin-qt.cpp
 )
 
-add_windows_application_manifest(bitcoin-qt)
+add_windows_application_manifest(factorn-qt)
 
-target_link_libraries(bitcoin-qt
+target_link_libraries(factorn-qt
   core_interface
   bitcoinqt
   bitcoin_node
 )
 
-import_plugins(bitcoin-qt)
-install_binary_component(bitcoin-qt HAS_MANPAGE)
+import_plugins(factorn-qt)
+install_binary_component(factorn-qt HAS_MANPAGE)
+
+if(BUILD_GUI_TESTS)
+  # Explicitly built, never installed. The entry point confines GUI settings
+  # and data paths to FACTOR_VALIDATION_ROOT for functional testing.
+  add_executable(factorn-qt-validation EXCLUDE_FROM_ALL
+    main.cpp
+    ../init/bitcoin-qt.cpp
+  )
+  target_compile_definitions(factorn-qt-validation PRIVATE FACTOR_VALIDATION_RUNTIME=1)
+  target_link_libraries(factorn-qt-validation
+    core_interface
+    bitcoinqt
+    bitcoin_node
+  )
+  import_plugins(factorn-qt-validation)
+endif()
 
 if(ENABLE_IPC)
-  add_executable(bitcoin-gui WIN32
+  add_executable(factorn-gui WIN32
     main.cpp
     ../init/bitcoin-gui.cpp
   )
-  target_link_libraries(bitcoin-gui
+  target_link_libraries(factorn-gui
     core_interface
     bitcoinqt
     bitcoin_node
     bitcoin_ipc
   )
-  import_plugins(bitcoin-gui)
-  install_binary_component(bitcoin-gui INTERNAL)
+  import_plugins(factorn-gui)
+  install_binary_component(factorn-gui INTERNAL)
 endif()
 
 if(BUILD_GUI_TESTS)
