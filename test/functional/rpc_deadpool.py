@@ -107,6 +107,10 @@ class DeadpoolTest(BitcoinTestFramework):
         funded_ann = self.nodes[0].fundrawtransaction(ann_template, {'fee_rate': 10})
         signed_ann = self.nodes[0].signrawtransactionwithwallet(funded_ann['hex'])
         ann_txid = self.nodes[0].sendrawtransaction(signed_ann['hex'], 0, maxburnamount="0.01")
+        mempool_entry = self.nodes[0].getmempoolentry(ann_txid)
+        assert_equal(mempool_entry['burns'], 1_000_000)
+        assert_equal(mempool_entry['ancestorburns'], 1_000_000)
+        assert_equal(mempool_entry['descendantburns'], 1_000_000)
         self.generate(self.nodes[0], 1)
 
         self.log.info("Check the recording of our announcement")

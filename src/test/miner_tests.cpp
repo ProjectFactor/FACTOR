@@ -62,6 +62,8 @@ struct MinerTestingSetup : public RegTestingSetup {
     void TestPackageSelection(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
     void TestBasicMining(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst, int baseheight) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
     void TestPrioritisedMining(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+    void TestBurnPriority(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+    void TestDuplicateAnnouncements(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
     void TestSigOpsAdjustedWeightChunkLimit(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
     bool TestSequenceLocks(const CTransaction& tx, CTxMemPool& tx_mempool) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
     {
@@ -786,6 +788,151 @@ void MinerTestingSetup::TestPrioritisedMining(const CScript& scriptPubKey, const
     }
 }
 
+void MinerTestingSetup::TestBurnPriority(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst)
+{
+    CTxMemPool& pool{MakeMempool()};
+    auto mining{MakeMining()};
+    const CAmount burn{Params().GetConsensus().nDeadpoolAnnounceMinBurn};
+    BOOST_REQUIRE(burn > 0);
+    const auto spend = [&](const COutPoint& prevout, CAmount input, CAmount fee, CAmount announce_burn, unsigned char marker) {
+        CMutableTransaction tx;
+        tx.vin.resize(1);
+        tx.vin[0].prevout = prevout;
+        tx.vin[0].scriptSig = CScript() << OP_1;
+        if (announce_burn > 0) {
+            std::vector<unsigned char> n(21, 0);
+            n.front() = marker;
+            n.back() = 1; // Canonical 161-bit Deadpool integer.
+            const std::vector<unsigned char> claim_hash(32, marker);
+            tx.vout.emplace_back(announce_burn, CScript() << OP_ANNOUNCE << claim_hash << n);
+        }
+        tx.vout.emplace_back(input - fee - announce_burn, CScript() << OP_TRUE);
+        return tx;
+    };
+    TestMemPoolEntryHelper entry;
+    const CAmount value{txFirst[0]->vout[0].nValue};
+
+    const auto independent = spend({txFirst[0]->GetHash(), 0}, value, 10'000, burn, 1);
+    const Txid independent_id{independent.GetHash()};
+    TryAddToMempool(pool, entry.Fee(10'000).Burn(burn).SpendsCoinbase(true).FromTx(independent));
+
+    const auto high_fee = spend({txFirst[1]->GetHash(), 0}, value, 50'000, 0, 0);
+    const Txid high_fee_id{high_fee.GetHash()};
+    TryAddToMempool(pool, entry.Fee(50'000).Burn(0).SpendsCoinbase(true).FromTx(high_fee));
+
+    const auto parent = spend({txFirst[2]->GetHash(), 0}, value, 10'000, 0, 0);
+    const Txid parent_id{parent.GetHash()};
+    TryAddToMempool(pool, entry.Fee(10'000).Burn(0).SpendsCoinbase(true).FromTx(parent));
+    const auto child = spend({parent_id, 0}, parent.vout[0].nValue, 10'000, 2 * burn, 2);
+    const Txid child_id{child.GetHash()};
+    TryAddToMempool(pool, entry.Fee(10'000).Burn(2 * burn).SpendsCoinbase(false).FromTx(child));
+
+    // A larger burn never bypasses the ordinary mining fee floor.
+    const auto below_floor = spend({txFirst[3]->GetHash(), 0}, value, 0, 3 * burn, 3);
+    const Txid below_floor_id{below_floor.GetHash()};
+    TryAddToMempool(pool, entry.Fee(0).Burn(3 * burn).SpendsCoinbase(true).FromTx(below_floor));
+
+    auto nonfinal = spend({txFirst[4]->GetHash(), 0}, value, 10'000, 4 * burn, 4);
+    nonfinal.vin[0].nSequence = CTxIn::MAX_SEQUENCE_NONFINAL;
+    nonfinal.nLockTime = m_node.chainman->ActiveChain().Tip()->nHeight + 1;
+    const Txid nonfinal_id{nonfinal.GetHash()};
+    TryAddToMempool(pool, entry.Fee(10'000).Burn(4 * burn).SpendsCoinbase(true).FromTx(nonfinal));
+
+    const auto over_sigops = spend({txFirst[5]->GetHash(), 0}, value, 10'000, 5 * burn, 5);
+    const Txid over_sigops_id{over_sigops.GetHash()};
+    TryAddToMempool(pool, entry.Fee(10'000).Burn(5 * burn).SigOpsCost(MAX_BLOCK_SIGOPS_COST).SpendsCoinbase(true).FromTx(over_sigops));
+
+    {
+        LOCK(pool.cs);
+        BOOST_REQUIRE(pool.GetEntry(nonfinal_id));
+        BOOST_REQUIRE(pool.GetEntry(over_sigops_id));
+        BOOST_CHECK_EQUAL(pool.CalculateAncestorBurn(*pool.GetEntry(child_id)), 2 * burn);
+        BOOST_CHECK_EQUAL(pool.CalculateDescendantBurn(*pool.GetEntry(parent_id)), 2 * burn);
+        BOOST_CHECK_EQUAL(pool.CalculateAncestorBurn(*pool.GetEntry(independent_id)), burn);
+    }
+
+    const BlockCreateOptions options{.coinbase_output_script = scriptPubKey};
+    const auto block_template{mining->createNewBlock(options, /*cooldown=*/false)};
+    BOOST_REQUIRE(block_template);
+    const CBlock block{block_template->getBlock()};
+    BOOST_REQUIRE_EQUAL(block.vtx.size(), 5U);
+    BOOST_CHECK(block.vtx[1]->GetHash() == parent_id);
+    BOOST_CHECK(block.vtx[2]->GetHash() == child_id);
+    BOOST_CHECK(block.vtx[3]->GetHash() == independent_id);
+    BOOST_CHECK(block.vtx[4]->GetHash() == high_fee_id);
+    for (const auto& tx : block.vtx) BOOST_CHECK(tx->GetHash() != below_floor_id);
+    for (const auto& tx : block.vtx) BOOST_CHECK(tx->GetHash() != nonfinal_id);
+    for (const auto& tx : block.vtx) BOOST_CHECK(tx->GetHash() != over_sigops_id);
+
+    // The higher-burn package fits, while the independent transaction does not.
+    const BlockCreateOptions small_options{
+        .block_max_weight = DEFAULT_BLOCK_RESERVED_WEIGHT +
+                            GetTransactionWeight(CTransaction(parent)) +
+                            GetTransactionWeight(CTransaction(child)) + 1,
+        .coinbase_output_script = scriptPubKey,
+    };
+    const CBlock small_block{mining->createNewBlock(small_options, /*cooldown=*/false)->getBlock()};
+    BOOST_REQUIRE_EQUAL(small_block.vtx.size(), 3U);
+    BOOST_CHECK(small_block.vtx[1]->GetHash() == parent_id);
+    BOOST_CHECK(small_block.vtx[2]->GetHash() == child_id);
+}
+
+void MinerTestingSetup::TestDuplicateAnnouncements(const CScript& scriptPubKey, const std::vector<CTransactionRef>& txFirst)
+{
+    const CAmount min_burn{Params().GetConsensus().nDeadpoolAnnounceMinBurn};
+    BOOST_REQUIRE(min_burn > 1);
+    const CAmount value{txFirst[0]->vout[0].nValue};
+    const auto spend = [&](const CTransactionRef& coinbase, CAmount fee, CAmount output_burn,
+                           int output_count, unsigned char marker) {
+        CMutableTransaction tx;
+        tx.vin.resize(1);
+        tx.vin[0].prevout = {coinbase->GetHash(), 0};
+        tx.vin[0].scriptSig = CScript() << OP_1;
+        std::vector<unsigned char> n(21, 0);
+        n.front() = marker;
+        n.back() = 1;
+        const std::vector<unsigned char> claim_hash(32, marker);
+        for (int i = 0; i < output_count; ++i) {
+            tx.vout.emplace_back(output_burn, CScript() << OP_ANNOUNCE << claim_hash << n);
+        }
+        tx.vout.emplace_back(value - fee - output_count * output_burn, CScript() << OP_TRUE);
+        return tx;
+    };
+
+    // Below-minimum announcements have zero priority burn, but duplicate IDs
+    // still make a block invalid after Deadpool activation.
+    CTxMemPool& pool{MakeMempool()};
+    auto mining{MakeMining()};
+    TestMemPoolEntryHelper entry;
+    const auto first = spend(txFirst[0], 50'000, min_burn - 1, 1, 7);
+    const auto second = spend(txFirst[1], 50'000, min_burn - 1, 1, 7);
+    const auto repeated = spend(txFirst[2], 200'000, min_burn - 1, 2, 7);
+    TryAddToMempool(pool, entry.Fee(50'000).Burn(0).SpendsCoinbase(true).FromTx(first));
+    TryAddToMempool(pool, entry.Fee(50'000).Burn(0).SpendsCoinbase(true).FromTx(second));
+    TryAddToMempool(pool, entry.Fee(200'000).Burn(0).SpendsCoinbase(true).FromTx(repeated));
+    {
+        LOCK(pool.cs);
+        BOOST_REQUIRE(pool.GetEntry(first.GetHash()));
+        BOOST_REQUIRE(pool.GetEntry(second.GetHash()));
+        BOOST_REQUIRE(pool.GetEntry(repeated.GetHash()));
+    }
+    const BlockCreateOptions options{.coinbase_output_script = scriptPubKey};
+    const CBlock no_burn_block{mining->createNewBlock(options, /*cooldown=*/false)->getBlock()};
+    BOOST_REQUIRE_EQUAL(no_burn_block.vtx.size(), 2U);
+    BOOST_CHECK(no_burn_block.vtx[1]->GetHash() == first.GetHash() ||
+                no_burn_block.vtx[1]->GetHash() == second.GetHash());
+
+    // The burn-priority selector must also reject a repeated ID in one tx.
+    CTxMemPool& burn_pool{MakeMempool()};
+    const auto repeated_burn = spend(txFirst[0], 200'000, min_burn, 2, 8);
+    const auto valid_burn = spend(txFirst[1], 50'000, min_burn, 1, 9);
+    TryAddToMempool(burn_pool, entry.Fee(200'000).Burn(2 * min_burn).SpendsCoinbase(true).FromTx(repeated_burn));
+    TryAddToMempool(burn_pool, entry.Fee(50'000).Burn(min_burn).SpendsCoinbase(true).FromTx(valid_burn));
+    const CBlock burn_block{mining->createNewBlock(options, /*cooldown=*/false)->getBlock()};
+    BOOST_REQUIRE_EQUAL(burn_block.vtx.size(), 2U);
+    BOOST_CHECK(burn_block.vtx[1]->GetHash() == valid_burn.GetHash());
+}
+
 // NOTE: These tests rely on CreateNewBlock doing its own self-validation!
 BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
 {
@@ -865,7 +1012,7 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
         txCoinbase.vout[0].scriptPubKey = CScript();
         block.vtx[0] = MakeTransactionRef(txCoinbase);
         if (txFirst.empty()) baseheight = current_height;
-        if (txFirst.size() < 4) txFirst.push_back(block.vtx[0]);
+        if (txFirst.size() < 6) txFirst.push_back(block.vtx[0]);
         block.hashMerkleRoot = BlockMerkleRoot(block);
         SolveBlock(block, Assert(m_node.chainman)->GetConsensus());
         BOOST_REQUIRE(CheckProofOfWork(block, Assert(m_node.chainman)->GetConsensus()));
@@ -924,6 +1071,10 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
     m_node.chainman->ActiveChain().Tip()->nHeight--;
 
     TestPrioritisedMining(scriptPubKey, txFirst);
+
+    TestBurnPriority(scriptPubKey, txFirst);
+
+    TestDuplicateAnnouncements(scriptPubKey, txFirst);
 
     TestSigOpsAdjustedWeightChunkLimit(scriptPubKey, txFirst);
 }

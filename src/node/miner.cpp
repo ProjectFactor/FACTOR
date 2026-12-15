@@ -14,6 +14,7 @@
 #include <consensus/params.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
+#include <deadpool/deadpool.h>
 #include <interfaces/types.h>
 #include <node/blockstorage.h>
 #include <node/kernel_notifications.h>
@@ -47,9 +48,12 @@
 #include <cstddef>
 #include <functional>
 #include <numeric>
+#include <queue>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace node {
@@ -148,9 +152,15 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
 
     if (m_mempool) {
         LOCK(m_mempool->cs);
-        m_mempool->StartBlockBuilding();
-        addChunks();
-        m_mempool->StopBlockBuilding();
+        const bool has_burn{std::any_of(m_mempool->mapTx.begin(), m_mempool->mapTx.end(),
+                                        [](const CTxMemPoolEntry& entry) { return entry.GetBurnAmount() > 0; })};
+        if (has_burn) {
+            addBurnPriorityTxs();
+        } else {
+            m_mempool->StartBlockBuilding();
+            addChunks();
+            m_mempool->StopBlockBuilding();
+        }
     }
 
     const auto time_1{SteadyClock::now()};
@@ -285,6 +295,43 @@ void BlockAssembler::AddToBlock(const CTxMemPoolEntry& entry)
     }
 }
 
+using AnnouncementCache = std::unordered_map<const CTxMemPoolEntry*, std::vector<uint256>>;
+
+static std::vector<uint256> AnnouncementIds(const CTransaction& tx)
+{
+    std::vector<uint256> ids;
+    for (const CTxOut& txout : tx.vout) {
+        if (IsDeadpoolAnnouncement(txout)) ids.push_back(CAnnounce(txout, 0).NHash());
+    }
+    return ids;
+}
+
+static bool CollectPackageAnnouncements(const std::vector<CTxMemPoolEntryRef>& package,
+                                        const UniqueDeadpoolIds& included,
+                                        UniqueDeadpoolIds& package_ids,
+                                        const AnnouncementCache* cache = nullptr)
+{
+    for (const auto& tx_ref : package) {
+        const CTxMemPoolEntry& entry{tx_ref.get()};
+        std::vector<uint256> on_demand;
+        const std::vector<uint256>* ids;
+        if (cache) {
+            const auto it{cache->find(&entry)};
+            if (it == cache->end()) continue;
+            ids = &it->second;
+        } else {
+            on_demand = AnnouncementIds(entry.GetTx());
+            ids = &on_demand;
+        }
+        for (const uint256& id : *ids) {
+            // Check every output. ExtractDeadpoolAnnounceIds() returns a set
+            // and would hide repeated IDs within one transaction.
+            if (included.contains(id) || !package_ids.insert(id).second) return false;
+        }
+    }
+    return true;
+}
+
 void BlockAssembler::addChunks()
 {
     // Limit the number of attempts to add transactions to the block when it is
@@ -293,6 +340,7 @@ void BlockAssembler::addChunks()
     const int64_t MAX_CONSECUTIVE_FAILURES = 1000;
     constexpr int32_t BLOCK_FULL_ENOUGH_WEIGHT_DELTA = 4000;
     int64_t nConsecutiveFailed = 0;
+    UniqueDeadpoolIds included_announcements;
 
     std::vector<CTxMemPoolEntry::CTxMemPoolEntryRef> selected_transactions;
     selected_transactions.reserve(MAX_CLUSTER_COUNT_LIMIT);
@@ -317,7 +365,10 @@ void BlockAssembler::addChunks()
         }
 
         // Check to see if this chunk will fit.
-        if (!TestChunkBlockLimits(chunk_weight, chunk_sig_ops) || !TestChunkTransactions(selected_transactions)) {
+        UniqueDeadpoolIds package_announcements;
+        if (!TestChunkBlockLimits(chunk_weight, chunk_sig_ops) ||
+            !TestChunkTransactions(selected_transactions) ||
+            !CollectPackageAnnouncements(selected_transactions, included_announcements, package_announcements)) {
             // This chunk won't fit, so we skip it and will try the next best one.
             m_mempool->SkipBuilderChunk();
             ++nConsecutiveFailed;
@@ -337,12 +388,168 @@ void BlockAssembler::addChunks()
             for (const auto& tx : selected_transactions) {
                 AddToBlock(tx);
             }
+            included_announcements.insert(package_announcements.begin(), package_announcements.end());
             pblocktemplate->m_package_feerates.emplace_back(chunk_feerate_vsize);
         }
 
         selected_transactions.clear();
         chunk_feerate = m_mempool->GetBlockBuilderChunk(selected_transactions);
         chunk_feerate_vsize = ToFeePerVSize(chunk_feerate);
+    }
+}
+
+void BlockAssembler::addBurnPriorityTxs()
+{
+    // FACTOR v22 sorts packages by the qualifying announcement burns in the
+    // transaction and its unconfirmed ancestors, then by ancestor fee score.
+    // v32's TxGraph block builder only sorts by fee. Keep that fast path when
+    // no qualifying burn exists and calculate burn-aware scores for this case.
+    // v22's modified-entry ancestor burn field was never initialized or
+    // adjusted after ancestor inclusion. Track it explicitly here so package
+    // ordering stays deterministic as ancestors enter the block.
+    // TxGraph caps each connected cluster at MAX_CLUSTER_COUNT_LIMIT (64),
+    // bounding ancestor/package scans and score updates for each transaction.
+    struct Candidate {
+        const CTxMemPoolEntry* entry;
+        std::vector<const CTxMemPoolEntry*> ancestors;
+        CAmount burn;
+        CAmount fee;
+        int32_t size;
+        uint32_t revision{0};
+        bool included{false};
+        bool failed{false};
+    };
+    struct Score {
+        size_t index;
+        uint32_t revision;
+        CAmount burn;
+        double fee;
+        double size;
+        Txid txid;
+    };
+    struct LowerScore {
+        bool operator()(const Score& a, const Score& b) const
+        {
+            if (a.burn != b.burn) return a.burn < b.burn;
+            const double left{a.fee * b.size};
+            const double right{a.size * b.fee};
+            if (left != right) return left < right;
+            return b.txid < a.txid;
+        }
+    };
+
+    std::vector<Candidate> candidates;
+    candidates.reserve(m_mempool->mapTx.size());
+    std::unordered_map<const CTxMemPoolEntry*, size_t> positions;
+    positions.reserve(m_mempool->mapTx.size());
+    AnnouncementCache announcement_ids;
+    for (const CTxMemPoolEntry& entry : m_mempool->mapTx) {
+        Candidate candidate{&entry, {}, entry.GetBurnAmount(), entry.GetModifiedFee(), entry.GetTxSize()};
+        for (auto ancestor : m_mempool->CalculateMemPoolAncestors(entry)) {
+            candidate.ancestors.push_back(&*ancestor);
+            candidate.burn += ancestor->GetBurnAmount();
+            candidate.fee += ancestor->GetModifiedFee();
+            candidate.size += ancestor->GetTxSize();
+        }
+        positions.emplace(&entry, candidates.size());
+        candidates.push_back(std::move(candidate));
+        auto ids{AnnouncementIds(entry.GetTx())};
+        if (!ids.empty()) announcement_ids.emplace(&entry, std::move(ids));
+    }
+
+    const auto score_for = [&](size_t index) {
+        const Candidate& candidate{candidates[index]};
+        const double own_fee{static_cast<double>(candidate.entry->GetModifiedFee())};
+        const double own_size{static_cast<double>(candidate.entry->GetTxSize())};
+        const bool use_ancestor_rate{own_fee * candidate.size > static_cast<double>(candidate.fee) * own_size};
+        return Score{index, candidate.revision, candidate.burn,
+                     use_ancestor_rate ? static_cast<double>(candidate.fee) : own_fee,
+                     use_ancestor_rate ? static_cast<double>(candidate.size) : own_size,
+                     candidate.entry->GetTx().GetHash()};
+    };
+
+    std::priority_queue<Score, std::vector<Score>, LowerScore> scores;
+    for (size_t index = 0; index < candidates.size(); ++index) {
+        scores.push(score_for(index));
+    }
+
+    UniqueDeadpoolIds included_announcements;
+    int64_t consecutive_failures{0};
+    constexpr int32_t BLOCK_FULL_ENOUGH_WEIGHT_DELTA{4000};
+    constexpr int64_t MAX_CONSECUTIVE_FAILURES{1000};
+    while (!scores.empty()) {
+        const Score score{scores.top()};
+        scores.pop();
+        Candidate& candidate{candidates[score.index]};
+        if (candidate.revision != score.revision || candidate.included || candidate.failed) continue;
+
+        std::vector<CTxMemPoolEntryRef> package;
+        package.reserve(candidate.ancestors.size() + 1);
+        for (const CTxMemPoolEntry* ancestor : candidate.ancestors) {
+            if (!candidates[positions.at(ancestor)].included) package.emplace_back(*ancestor);
+        }
+        package.emplace_back(*candidate.entry);
+        std::sort(package.begin(), package.end(), [&](const auto& a, const auto& b) {
+            const size_t a_count{candidates[positions.at(&a.get())].ancestors.size()};
+            const size_t b_count{candidates[positions.at(&b.get())].ancestors.size()};
+            if (a_count != b_count) return a_count < b_count;
+            return a.get().GetTx().GetHash() < b.get().GetTx().GetHash();
+        });
+
+        int32_t package_size{0};
+        int64_t package_weight{0};
+        int64_t package_sigops{0};
+        CAmount package_fee{0};
+        UniqueDeadpoolIds package_announcements;
+        for (const auto& tx_ref : package) {
+            const CTxMemPoolEntry& entry{tx_ref.get()};
+            package_size += entry.GetTxSize();
+            package_weight += entry.GetTxWeight();
+            package_sigops += entry.GetSigOpCost();
+            package_fee += entry.GetModifiedFee();
+        }
+
+        if (package_fee < m_options.block_min_fee_rate->GetFee(package_size) ||
+            !TestChunkBlockLimits(package_weight, package_sigops) ||
+            !TestChunkTransactions(package) ||
+            !CollectPackageAnnouncements(package, included_announcements, package_announcements, &announcement_ids)) {
+            candidate.failed = true;
+            ++consecutive_failures;
+            Assert(m_options.block_max_weight);
+            if (consecutive_failures > MAX_CONSECUTIVE_FAILURES &&
+                nBlockWeight + BLOCK_FULL_ENOUGH_WEIGHT_DELTA > *m_options.block_max_weight) return;
+            continue;
+        }
+
+        consecutive_failures = 0;
+        std::unordered_set<size_t> affected;
+        for (const auto& tx_ref : package) {
+            const CTxMemPoolEntry& entry{tx_ref.get()};
+            AddToBlock(entry);
+            candidates[positions.at(&entry)].included = true;
+            CTxMemPool::setEntries descendants;
+            m_mempool->CalculateDescendants(entry, descendants);
+            for (auto descendant : descendants) {
+                const size_t index{positions.at(&*descendant)};
+                Candidate& dependent{candidates[index]};
+                if (dependent.included) continue;
+                dependent.burn -= entry.GetBurnAmount();
+                dependent.fee -= entry.GetModifiedFee();
+                dependent.size -= entry.GetTxSize();
+                // A package that failed the fee or block limits may fit after
+                // another package has included one of its ancestors.
+                dependent.failed = false;
+                affected.insert(index);
+            }
+        }
+        included_announcements.insert(package_announcements.begin(), package_announcements.end());
+        pblocktemplate->m_package_feerates.emplace_back(package_fee, package_size);
+        for (const size_t index : affected) {
+            Candidate& descendant{candidates[index]};
+            if (descendant.included || descendant.failed) continue;
+            ++descendant.revision;
+            scores.push(score_for(index));
+        }
     }
 }
 

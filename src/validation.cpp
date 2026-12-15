@@ -948,9 +948,15 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         }
     }
 
-    // v22 applies these policy checks even before Deadpool activation.
+    // v22 applies these policy checks and counts qualifying announcement
+    // burns even before Deadpool activation: OP_ANNOUNCE is unspendable.
+    CAmount burn_amount{0};
     for (const CTxOut& txout : tx.vout) {
         if (!CheckTxOutDeadpoolIntegers(txout, state)) return false;
+        if (IsDeadpoolAnnouncement(txout) &&
+            txout.nValue >= m_active_chainstate.m_chainman.GetConsensus().nDeadpoolAnnounceMinBurn) {
+            burn_amount += txout.nValue;
+        }
     }
 
     // Set entry_sequence to 0 when bypass_limits is used; this allows txs from a block
@@ -959,7 +965,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (!m_subpackage.m_changeset) {
         m_subpackage.m_changeset = m_pool.GetChangeSet();
     }
-    ws.m_tx_handle = m_subpackage.m_changeset->StageAddition(ptx, ws.m_base_fees, nAcceptTime, m_active_chainstate.m_chain.Height(), entry_sequence, fSpendsCoinbase, nSigOpsCost, lock_points.value());
+    ws.m_tx_handle = m_subpackage.m_changeset->StageAddition(ptx, ws.m_base_fees, nAcceptTime, m_active_chainstate.m_chain.Height(), entry_sequence, fSpendsCoinbase, nSigOpsCost, lock_points.value(), burn_amount);
 
     // ws.m_modified_fees includes any fee deltas from PrioritiseTransaction
     ws.m_modified_fees = ws.m_tx_handle->GetModifiedFee();

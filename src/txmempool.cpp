@@ -988,6 +988,26 @@ std::tuple<size_t, size_t, CAmount> CTxMemPool::CalculateDescendantData(const CT
     return {descendant_count, descendant_size, descendant_fees};
 }
 
+CAmount CTxMemPool::CalculateAncestorBurn(const CTxMemPoolEntry& entry) const
+{
+    AssertLockHeld(cs);
+    CAmount burn{0};
+    for (const auto* tx : m_txgraph->GetAncestors(entry, TxGraph::Level::MAIN)) {
+        burn += static_cast<const CTxMemPoolEntry&>(*tx).GetBurnAmount();
+    }
+    return burn;
+}
+
+CAmount CTxMemPool::CalculateDescendantBurn(const CTxMemPoolEntry& entry) const
+{
+    AssertLockHeld(cs);
+    CAmount burn{0};
+    for (const auto* tx : m_txgraph->GetDescendants(entry, TxGraph::Level::MAIN)) {
+        burn += static_cast<const CTxMemPoolEntry&>(*tx).GetBurnAmount();
+    }
+    return burn;
+}
+
 void CTxMemPool::GetTransactionAncestry(const Txid& txid, size_t& ancestors, size_t& cluster_count, size_t* const ancestorsize, CAmount* const ancestorfees) const {
     LOCK(cs);
     auto it = mapTx.find(txid);
@@ -1050,7 +1070,7 @@ util::Result<std::pair<std::vector<FeeFrac>, std::vector<FeeFrac>>> CTxMemPool::
     return m_pool->m_txgraph->GetMainStagingDiagrams();
 }
 
-CTxMemPool::ChangeSet::TxHandle CTxMemPool::ChangeSet::StageAddition(const CTransactionRef& tx, const CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp)
+CTxMemPool::ChangeSet::TxHandle CTxMemPool::ChangeSet::StageAddition(const CTransactionRef& tx, const CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp, CAmount burn_amount)
 {
     LOCK(m_pool->cs);
     Assume(m_to_add.find(tx->GetHash()) == m_to_add.end());
@@ -1063,7 +1083,7 @@ CTxMemPool::ChangeSet::TxHandle CTxMemPool::ChangeSet::StageAddition(const CTran
     m_pool->ApplyDelta(tx->GetHash(), delta);
 
     FeePerWeight feerate(fee, GetSigOpsAdjustedWeight(GetTransactionWeight(*tx), sigops_cost, ::nBytesPerSigOp));
-    auto newit = m_to_add.emplace(tx, fee, time, entry_height, entry_sequence, spends_coinbase, sigops_cost, lp).first;
+    auto newit = m_to_add.emplace(tx, fee, time, entry_height, entry_sequence, spends_coinbase, sigops_cost, lp, burn_amount).first;
     m_pool->m_txgraph->AddTransaction(const_cast<CTxMemPoolEntry&>(*newit), feerate);
     if (delta) {
         newit->UpdateModifiedFee(delta);

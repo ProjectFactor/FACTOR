@@ -106,6 +106,8 @@ private:
       * @pre BlockAssembler::m_mempool must not be nullptr
     */
     void addChunks() EXCLUSIVE_LOCKS_REQUIRED(m_mempool->cs);
+    /** Preserve FACTOR's announcement-burn priority when qualifying burns are pending. */
+    void addBurnPriorityTxs() EXCLUSIVE_LOCKS_REQUIRED(m_mempool->cs);
 
     // helper functions for addChunks()
     /** Test if a new chunk would "fit" in the block */
