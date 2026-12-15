@@ -10,7 +10,6 @@ import time
 from test_framework.blocktools import NORMAL_GBT_REQUEST_PARAMS
 from test_framework.messages import (
     COIN,
-    MAX_BLOCK_WEIGHT,
 )
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -26,8 +25,12 @@ from test_framework.wallet import MiniWallet
 class PrioritiseTransactionTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
+        # Constrain block assembly so the three fee buckets compete for space
+        # without constructing a 60 MB mempool for FACTOR's 80 MB consensus cap.
+        self.block_max_weight = 8_000_000
         self.extra_args = [[
             "-printpriority=1",
+            f"-blockmaxweight={self.block_max_weight}",
         ]] * self.num_nodes
         self.supports_cli = False
 
@@ -257,7 +260,7 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
                 utxos[start_range:end_range])
 
         # Make sure that the size of each group of transactions exceeds
-        # MAX_BLOCK_WEIGHT // 4 -- otherwise the test needs to be revised to
+        # the configured block weight // 4 -- otherwise the test needs to be revised to
         # create more transactions.
         mempool = self.nodes[0].getrawmempool(True)
         sizes = [0, 0, 0]
@@ -265,7 +268,7 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
             for j in txids[i]:
                 assert j in mempool
                 sizes[i] += mempool[j]['vsize']
-            assert sizes[i] > MAX_BLOCK_WEIGHT // 4  # Fail => raise utxo_count
+            assert sizes[i] > self.block_max_weight // 4  # Fail => raise utxo_count
 
         assert_equal(self.nodes[0].getprioritisedtransactions(), {})
         # add a fee delta to something in the cheapest bucket and make sure it gets mined

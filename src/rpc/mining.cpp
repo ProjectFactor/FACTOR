@@ -62,10 +62,13 @@
 #include <validationinterface.h>
 #include <versionbits.h>
 
+#include <gmp.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <memory>
@@ -165,21 +168,100 @@ static RPCMethod getnetworkhashps()
     };
 }
 
+// Regtest RPC generation only. FACTOR's production difficulty requires an
+// external factoring miner; this small Pollard rho solver handles nBits <= 64.
+static bool FactorCandidate(mpz_t smaller_factor, const mpz_t n)
+{
+    if (mpz_probab_prime_p(n, 25) != 0) return false;
+
+    mpz_t x, y, divisor, difference, cofactor;
+    mpz_inits(x, y, divisor, difference, cofactor, nullptr);
+    mpz_set_ui(x, 2);
+    mpz_set_ui(y, 2);
+    mpz_set_ui(divisor, 1);
+
+    const auto step = [&n](mpz_t z) {
+        mpz_mul(z, z, z);
+        mpz_add_ui(z, z, 1);
+        mpz_mod(z, z, n);
+    };
+    while (mpz_cmp_ui(divisor, 1) == 0) {
+        step(x);
+        step(y);
+        step(y);
+        mpz_sub(difference, x, y);
+        mpz_gcd(divisor, difference, n);
+    }
+
+    bool found = mpz_cmp(divisor, n) != 0;
+    if (found) {
+        mpz_divexact(cofactor, n, divisor);
+        found = mpz_probab_prime_p(divisor, 30) != 0 && mpz_probab_prime_p(cofactor, 30) != 0;
+        if (found) {
+            if (mpz_cmp(divisor, cofactor) > 0) mpz_swap(divisor, cofactor);
+            mpz_set(smaller_factor, divisor);
+        }
+    }
+    mpz_clears(x, y, divisor, difference, cofactor, nullptr);
+    return found;
+}
+
 static bool GenerateBlock(ChainstateManager& chainman, CBlock&& block, uint64_t& max_tries, std::shared_ptr<const CBlock>& block_out, bool process_new_block)
 {
     block_out.reset();
     block.hashMerkleRoot = BlockMerkleRoot(block);
 
-    while (max_tries > 0 && block.nNonce < std::numeric_limits<uint32_t>::max() && !CheckProofOfWork(block.GetHash(), block.nBits, chainman.GetConsensus()) && !chainman.m_interrupt) {
-        ++block.nNonce;
+    if (block.nBits == 0 || block.nBits > 64) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "FACTOR RPC generation supports factoring difficulty up to 64 bits");
+    }
+    const Consensus::Params& consensus = chainman.GetConsensus();
+    const int expected_factor_bits = (block.nBits + 1) / 2;
+    const uint64_t small_primes = 3ULL * 5 * 7 * 11 * 13 * 17 * 19 * 23 * 29 * 31 * 37 * 41 * 43 * 47;
+
+    mpz_t W, candidate, factor, gcd_value, small_primes_z;
+    mpz_inits(W, candidate, factor, gcd_value, small_primes_z, nullptr);
+    // mpz_gcd_ui takes unsigned long, which is only 32 bits on Windows.
+    mpz_import(small_primes_z, 1, 1, sizeof(small_primes), 0, 0, &small_primes);
+    bool solved{false};
+    while (max_tries > 0 && !chainman.m_interrupt) {
         --max_tries;
+        block.nP1.SetNull();
+        block.wOffset = 0;
+        const uint1024 w = gHash(block, consensus);
+        mpz_import(W, 16, -1, 8, 0, 0, w.u64_begin());
+        if (mpz_sizeinbase(W, 2) == block.nBits) {
+            const uint64_t odd_adjustment = mpz_even_p(W) ? 1 : 0;
+            for (int64_t delta = 0; delta < 16LL * block.nBits && !solved; delta += 2) {
+                for (int direction : {1, -1}) {
+                    const uint64_t distance = delta + odd_adjustment;
+                    if (direction > 0) {
+                        mpz_add_ui(candidate, W, distance);
+                    } else {
+                        if (mpz_cmp_ui(W, distance) <= 0) continue;
+                        mpz_sub_ui(candidate, W, distance);
+                    }
+                    if (mpz_sizeinbase(candidate, 2) != block.nBits) continue;
+                    mpz_gcd(gcd_value, candidate, small_primes_z);
+                    if (mpz_cmp_ui(gcd_value, 1) != 0) continue;
+                    if (!FactorCandidate(factor, candidate)) continue;
+                    if (mpz_sizeinbase(factor, 2) != static_cast<size_t>(expected_factor_bits)) continue;
+
+                    block.nP1.SetNull();
+                    size_t words{0};
+                    mpz_export(block.nP1.u8_begin_write(), &words, -1, 8, 0, 0, factor);
+                    block.wOffset = direction * static_cast<int64_t>(distance);
+                    if (CheckProofOfWork(block, consensus)) {
+                        solved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (solved || block.nNonce == std::numeric_limits<uint64_t>::max()) break;
+        ++block.nNonce;
     }
-    if (max_tries == 0 || chainman.m_interrupt) {
-        return false;
-    }
-    if (block.nNonce == std::numeric_limits<uint32_t>::max()) {
-        return true;
-    }
+    mpz_clears(W, candidate, factor, gcd_value, small_primes_z, nullptr);
+    if (!solved) return false;
 
     block_out = std::make_shared<const CBlock>(std::move(block));
 
@@ -254,7 +336,7 @@ static RPCMethod generatetodescriptor()
         "Mine to a specified descriptor and return the block hashes.",
         {
             {"num_blocks", RPCArg::Type::NUM, RPCArg::Optional::NO, "How many blocks are generated."},
-            {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The descriptor to send the newly generated bitcoin to."},
+            {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The descriptor to send the newly generated FACT to."},
             {"maxtries", RPCArg::Type::NUM, RPCArg::Default{DEFAULT_MAX_TRIES}, "How many iterations to try."},
         },
         RPCResult{
@@ -298,7 +380,7 @@ static RPCMethod generatetoaddress()
         "Mine to a specified address and return the block hashes.",
          {
              {"nblocks", RPCArg::Type::NUM, RPCArg::Optional::NO, "How many blocks are generated."},
-             {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to send the newly generated bitcoin to."},
+             {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to send the newly generated FACT to."},
              {"maxtries", RPCArg::Type::NUM, RPCArg::Default{DEFAULT_MAX_TRIES}, "How many iterations to try."},
          },
          RPCResult{
@@ -309,7 +391,7 @@ static RPCMethod generatetoaddress()
          RPCExamples{
             "\nGenerate 11 blocks to myaddress\n"
             + HelpExampleCli("generatetoaddress", "11 \"myaddress\"")
-            + "If you are using the " CLIENT_NAME " wallet, you can get a new address to send the newly generated bitcoin to with:\n"
+            + "If you are using the " CLIENT_NAME " wallet, you can get a new address to send the newly generated FACT to with:\n"
             + HelpExampleCli("getnewaddress", "")
                 },
         [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
@@ -339,7 +421,7 @@ static RPCMethod generateblock()
         "Mine a set of ordered transactions to a specified address or descriptor and return the block hash.\n"
         "Transaction fees are not collected in the block reward.",
         {
-            {"output", RPCArg::Type::STR, RPCArg::Optional::NO, "The address or descriptor to send the newly generated bitcoin to."},
+            {"output", RPCArg::Type::STR, RPCArg::Optional::NO, "The address or descriptor to send the newly generated FACT to."},
             {"transactions", RPCArg::Type::ARR, RPCArg::Optional::NO, "An array of hex strings which are either txids or raw transactions.\n"
                 "Txids must reference transactions currently in the mempool.\n"
                 "All transactions must be valid and in valid order, otherwise the block will be rejected.",
@@ -456,9 +538,8 @@ static RPCMethod getmininginfo()
                         {RPCResult::Type::NUM, "blocks", "The current block"},
                         {RPCResult::Type::NUM, "currentblockweight", /*optional=*/true, "The block weight (including reserved weight for block header, txs count and coinbase tx) of the last assembled block (only present if a block was ever assembled)"},
                         {RPCResult::Type::NUM, "currentblocktx", /*optional=*/true, "The number of block transactions (excluding coinbase) of the last assembled block (only present if a block was ever assembled)"},
-                        {RPCResult::Type::STR_HEX, "bits", "The current nBits, compact representation of the block difficulty target"},
+                        {RPCResult::Type::NUM, "bits", "The current FACTOR factorization difficulty bit length"},
                         {RPCResult::Type::NUM, "difficulty", "The current difficulty"},
-                        {RPCResult::Type::STR_HEX, "target", "The current target"},
                         {RPCResult::Type::NUM, "networkhashps", "The network hashes per second"},
                         {RPCResult::Type::NUM, "pooledtx", "The size of the mempool"},
                         {RPCResult::Type::STR_AMOUNT, "blockmintxfee", "Minimum feerate of packages selected for block inclusion in " + CURRENCY_UNIT + "/kvB"},
@@ -467,9 +548,8 @@ static RPCMethod getmininginfo()
                         {RPCResult::Type::OBJ, "next", "The next block",
                         {
                             {RPCResult::Type::NUM, "height", "The next height"},
-                            {RPCResult::Type::STR_HEX, "bits", "The next target nBits"},
+                            {RPCResult::Type::NUM, "bits", "The next FACTOR factorization difficulty bit length"},
                             {RPCResult::Type::NUM, "difficulty", "The next difficulty"},
-                            {RPCResult::Type::STR_HEX, "target", "The next target"}
                         }},
                         (IsDeprecatedRPCEnabled("warnings") ?
                             RPCResult{RPCResult::Type::STR, "warnings", "any network and blockchain warnings (DEPRECATED)"} :
@@ -497,9 +577,8 @@ static RPCMethod getmininginfo()
     obj.pushKV("blocks", active_chain.Height());
     if (BlockAssembler::m_last_block_weight) obj.pushKV("currentblockweight", *BlockAssembler::m_last_block_weight);
     if (BlockAssembler::m_last_block_num_txs) obj.pushKV("currentblocktx", *BlockAssembler::m_last_block_num_txs);
-    obj.pushKV("bits", strprintf("%08x", tip.nBits));
+    obj.pushKV("bits", tip.nBits);
     obj.pushKV("difficulty", GetDifficulty(tip));
-    obj.pushKV("target", GetTarget(tip, chainman.GetConsensus().powLimit).GetHex());
     obj.pushKV("networkhashps",    getnetworkhashps().HandleRequest(request));
     obj.pushKV("pooledtx", mempool.size());
     const auto mining_options{node::FlattenMiningOptions(node.mining_args)};
@@ -508,12 +587,11 @@ static RPCMethod getmininginfo()
 
     UniValue next(UniValue::VOBJ);
     CBlockIndex next_index;
-    NextEmptyBlockIndex(tip, chainman.GetConsensus(), next_index);
+    NextEmptyBlockIndex(tip, chainman.GetConsensus(), next_index, chainman.m_versionbitscache);
 
     next.pushKV("height", next_index.nHeight);
-    next.pushKV("bits", strprintf("%08x", next_index.nBits));
+    next.pushKV("bits", next_index.nBits);
     next.pushKV("difficulty", GetDifficulty(next_index));
-    next.pushKV("target", GetTarget(next_index, chainman.GetConsensus().powLimit).GetHex());
     obj.pushKV("next", next);
 
     if (chainman.GetParams().GetChainType() == ChainType::SIGNET) {
@@ -528,7 +606,7 @@ static RPCMethod getmininginfo()
 }
 
 
-// NOTE: Unlike wallet RPC (which use BTC values), mining RPCs follow GBT (BIP 22) in using satoshi amounts
+// NOTE: Unlike wallet RPC (which use FACT values), mining RPCs follow GBT (BIP 22) in using base-unit amounts
 static RPCMethod prioritisetransaction()
 {
     return RPCMethod{"prioritisetransaction",
@@ -538,7 +616,7 @@ static RPCMethod prioritisetransaction()
                     {"dummy", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "API-Compatibility for previous API. Must be zero or null.\n"
             "                  DEPRECATED. For forward compatibility use named arguments and omit this parameter.",
                         RPCArgOptions{.placeholder = true}},
-                    {"fee_delta", RPCArg::Type::NUM, RPCArg::Optional::NO, "The fee value (in satoshis) to add (or subtract, if negative).\n"
+                    {"fee_delta", RPCArg::Type::NUM, RPCArg::Optional::NO, "The fee value (in FACT base units) to add (or subtract, if negative).\n"
             "                  Note, that this value is not a fee rate. It is a value to modify absolute fee of the TX.\n"
             "                  The fee is not actually paid, only the algorithm for selecting transactions into a block\n"
             "                  considers the transaction as it would have paid a higher (or lower) fee."},
@@ -584,9 +662,9 @@ static RPCMethod getprioritisedtransactions()
             RPCResult::Type::OBJ_DYN, "", "prioritisation keyed by txid",
             {
                 {RPCResult::Type::OBJ, "<transactionid>", "", {
-                    {RPCResult::Type::NUM, "fee_delta", "transaction fee delta in satoshis"},
+                    {RPCResult::Type::NUM, "fee_delta", "transaction fee delta in FACT base units"},
                     {RPCResult::Type::BOOL, "in_mempool", "whether this transaction is currently in mempool"},
-                    {RPCResult::Type::NUM, "modified_fee", /*optional=*/true, "modified fee in satoshis. Only returned if in_mempool=true"},
+                    {RPCResult::Type::NUM, "modified_fee", /*optional=*/true, "modified fee in FACT base units. Only returned if in_mempool=true"},
                 }}
             },
         },
@@ -703,7 +781,7 @@ static RPCMethod getblocktemplate()
                         {
                             {RPCResult::Type::NUM, "", "transactions before this one (by 1-based index in 'transactions' list) that must be present in the final block if this one is"},
                         }},
-                        {RPCResult::Type::NUM, "fee", "difference in value between transaction inputs and outputs (in satoshis); for coinbase transactions, this is a negative Number of the total collected block fees (ie, not including the block subsidy); if key is not present, fee is unknown and clients MUST NOT assume there isn't one"},
+                        {RPCResult::Type::NUM, "fee", "difference in value between transaction inputs and outputs (in FACT base units); for coinbase transactions, this is the negative total of collected block fees, excluding the block subsidy; if the key is absent, fee is unknown"},
                         {RPCResult::Type::NUM, "sigops", "total SigOps cost, as counted for purposes of block limits; if key is not present, sigop cost is unknown and clients MUST NOT assume it is zero"},
                         {RPCResult::Type::NUM, "weight", "total transaction weight, as counted for purposes of block limits"},
                     }},
@@ -712,10 +790,10 @@ static RPCMethod getblocktemplate()
                 {
                     {RPCResult::Type::STR_HEX, "key", "values must be in the coinbase (keys may be ignored)"},
                 }},
-                {RPCResult::Type::NUM, "coinbasevalue", "maximum allowable input to coinbase transaction, including the generation award and transaction fees (in satoshis)"},
+                {RPCResult::Type::NUM, "coinbasevalue", "maximum allowable input to coinbase transaction, including the generation award and transaction fees (in FACT base units)"},
                 {RPCResult::Type::STR, "longpollid", "an id to include with a request to longpoll on an update to this template"},
-                {RPCResult::Type::STR, "target", "The hash target"},
-                {RPCResult::Type::NUM_TIME, "mintime", "The minimum timestamp appropriate for the next block time, expressed in " + UNIX_EPOCH_TIME + ". Adjusted for the proposed BIP94 timewarp rule."},
+                {RPCResult::Type::NUM, "target", "The required FACTOR challenge bit length"},
+                {RPCResult::Type::NUM_TIME, "mintime", "The minimum timestamp appropriate for the next block time, expressed in " + UNIX_EPOCH_TIME + "."},
                 {RPCResult::Type::ARR, "mutable", "list of ways the block template may be changed",
                 {
                     {RPCResult::Type::STR, "value", "A way the block template may be changed, e.g. 'time', 'transactions', 'prevblock'"},
@@ -724,8 +802,8 @@ static RPCMethod getblocktemplate()
                 {RPCResult::Type::NUM, "sigoplimit", "limit of sigops in blocks"},
                 {RPCResult::Type::NUM, "sizelimit", "limit of block size"},
                 {RPCResult::Type::NUM, "weightlimit", /*optional=*/true, "limit of block weight"},
-                {RPCResult::Type::NUM_TIME, "curtime", "current timestamp in " + UNIX_EPOCH_TIME + ". Adjusted for the proposed BIP94 timewarp rule."},
-                {RPCResult::Type::STR, "bits", "compressed target of next block"},
+                {RPCResult::Type::NUM_TIME, "curtime", "current timestamp in " + UNIX_EPOCH_TIME + "."},
+                {RPCResult::Type::NUM, "bits", "The FACTOR challenge bit length for the next block"},
                 {RPCResult::Type::NUM, "height", "The height of the next block"},
                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
                 {RPCResult::Type::STR_HEX, "default_witness_commitment", /*optional=*/true, "a valid witness commitment for the unmodified block template"},
@@ -822,7 +900,7 @@ static RPCMethod getblocktemplate()
          * On mainnet the mempool changes frequently enough that in practice this RPC
          * returns after 60 seconds, or sooner if the best block changes.
          *
-         * getblocktemplate is unlikely to be called by bitcoin-cli, so
+         * getblocktemplate is unlikely to be called by factorn-cli, so
          * -rpcclienttimeout is not a concern. BIP22 recommends a long request timeout.
          *
          * The longpollid is assumed to be a tip hash if it has the right format.
@@ -916,8 +994,16 @@ static RPCMethod getblocktemplate()
     CHECK_NONFATAL(pindexPrev);
     CBlock block{block_template->getBlock()};
 
-    // Update nTime
-    UpdateTime(&block, consensusParams, pindexPrev);
+    // A testnet time update may change FACTOR nBits. The cached template's
+    // factor placeholder and coinbase reward were computed for its old nBits.
+    // Invalidate it and ask the caller to retry with a freshly assembled one.
+    const uint16_t template_nbits{block.nBits};
+    UpdateTime(&block, consensusParams, pindexPrev, chainman.m_versionbitscache);
+    if (block.nBits != template_nbits) {
+        pindexPrev = nullptr;
+        block_template.reset();
+        throw JSONRPCError(RPC_MISC_ERROR, "FACTOR difficulty changed while updating block template; retry getblocktemplate");
+    }
     block.nNonce = 0;
 
     // NOTE: If at some point we support pre-segwit miners post-segwit-activation, this needs to take segwit support into consideration
@@ -967,8 +1053,6 @@ static RPCMethod getblocktemplate()
     }
 
     UniValue aux(UniValue::VOBJ);
-
-    arith_uint256 hashTarget = arith_uint256().SetCompact(block.nBits);
 
     UniValue aMutable(UniValue::VARR);
     aMutable.push_back("time");
@@ -1031,10 +1115,10 @@ static RPCMethod getblocktemplate()
     result.pushKV("coinbaseaux", std::move(aux));
     result.pushKV("coinbasevalue", block.vtx[0]->vout[0].nValue);
     result.pushKV("longpollid", tip.GetHex() + ToString(nTransactionsUpdatedLast));
-    result.pushKV("target", hashTarget.GetHex());
+    result.pushKV("target", block.nBits);
     result.pushKV("mintime", GetMinimumTime(pindexPrev, consensusParams.DifficultyAdjustmentInterval()));
     result.pushKV("mutable", std::move(aMutable));
-    result.pushKV("noncerange", "00000000ffffffff");
+    result.pushKV("noncerange", "0000000000000000ffffffffffffffff");
     int64_t nSigOpLimit = MAX_BLOCK_SIGOPS_COST;
     int64_t nSizeLimit = MAX_BLOCK_SERIALIZED_SIZE;
     if (fPreSegWit) {
@@ -1049,7 +1133,7 @@ static RPCMethod getblocktemplate()
         result.pushKV("weightlimit", MAX_BLOCK_WEIGHT);
     }
     result.pushKV("curtime", block.GetBlockTime());
-    result.pushKV("bits", strprintf("%08x", block.nBits));
+    result.pushKV("bits", block.nBits);
     result.pushKV("height", pindexPrev->nHeight + 1);
 
     if (consensusParams.signet_blocks) {

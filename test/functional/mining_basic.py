@@ -14,15 +14,11 @@ import copy
 from decimal import Decimal
 
 from test_framework.blocktools import (
-    create_block,
     create_coinbase,
     get_witness_script,
     NORMAL_GBT_REQUEST_PARAMS,
     TIME_GENESIS_BLOCK,
     REGTEST_N_BITS,
-    REGTEST_TARGET,
-    nbits_str,
-    target_str,
 )
 from test_framework.messages import (
     BLOCK_HEADER_SIZE,
@@ -51,11 +47,7 @@ from test_framework.wallet import (
 )
 
 
-DIFFICULTY_ADJUSTMENT_INTERVAL = 144
-MAX_FUTURE_BLOCK_TIME = 2 * 3600
-MAX_TIMEWARP = 600
 VERSIONBITS_TOP_BITS = 0x20000000
-VERSIONBITS_DEPLOYMENT_TESTDUMMY_BIT = 28
 DEFAULT_BLOCK_MIN_TX_FEE = 1 # default `-blockmintxfee` setting [sat/kvB]
 
 class MiningTest(BitcoinTestFramework):
@@ -84,7 +76,9 @@ class MiningTest(BitcoinTestFramework):
         assert_equal(1337, self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['version'])
         self.restart_node(0, extra_args=[f'-mocktime={t}'])
         self.connect_nodes(0, 1)
-        assert_equal(VERSIONBITS_TOP_BITS + (1 << VERSIONBITS_DEPLOYMENT_TESTDUMMY_BIT), self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['version'])
+        # FACTOR regtest uses a 32-block BIP9 period; testdummy has already
+        # activated after the 200 blocks mined above.
+        assert_equal(VERSIONBITS_TOP_BITS, self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['version'])
         self.restart_node(0)
         self.connect_nodes(0, 1)
 
@@ -196,97 +190,17 @@ class MiningTest(BitcoinTestFramework):
             # Restart node to clear mempool for the next test
             self.restart_node(0)
 
-    def test_timewarp(self):
-        self.log.info("Test timewarp attack mitigation (BIP94)")
+    def test_factor_minimum_time(self):
+        self.log.info("Test FACTOR's strictly increasing mining template time")
         node = self.nodes[0]
-        self.restart_node(0, extra_args=['-test=bip94'])
-
-        self.log.info("Mine until the last block of the retarget period")
-        blockchain_info = self.nodes[0].getblockchaininfo()
-        n = DIFFICULTY_ADJUSTMENT_INTERVAL - blockchain_info['blocks'] % DIFFICULTY_ADJUSTMENT_INTERVAL - 2
-        t = blockchain_info['time']
-
-        for _ in range(n):
-            t += 600
-            self.nodes[0].setmocktime(t)
-            self.generate(self.wallet, 1, sync_fun=self.no_op)
-
-        self.log.info("Create block two hours in the future")
-        self.nodes[0].setmocktime(t + MAX_FUTURE_BLOCK_TIME)
-        self.generate(self.wallet, 1, sync_fun=self.no_op)
-        assert_equal(node.getblock(node.getbestblockhash())['time'], t + MAX_FUTURE_BLOCK_TIME)
-
-        self.log.info("First block template of retarget period can't use wall clock time")
-        self.nodes[0].setmocktime(t)
-        # The template will have an adjusted timestamp, which we then modify
+        prev_time = node.getblockheader(node.getbestblockhash())["time"]
+        node.setmocktime(prev_time - 600)
         tmpl = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
-        assert_greater_than_or_equal(tmpl['curtime'], t + MAX_FUTURE_BLOCK_TIME - MAX_TIMEWARP)
-        # mintime and curtime should match
-        assert_equal(tmpl['mintime'], tmpl['curtime'])
-
-        block = CBlock()
-        block.nVersion = tmpl["version"]
-        block.hashPrevBlock = int(tmpl["previousblockhash"], 16)
-        block.nTime = tmpl["curtime"]
-        block.nBits = int(tmpl["bits"], 16)
-        block.nNonce = 0
-        block.vtx = [create_coinbase(height=int(tmpl["height"]))]
-        block.hashMerkleRoot = block.calc_merkle_root()
-        block.solve()
-        assert_equal(node.getblocktemplate(template_request={
-            'data': block.serialize().hex(),
-            'mode': 'proposal',
-            **NORMAL_GBT_REQUEST_PARAMS,
-        }), None)
-
-        bad_block = copy.deepcopy(block)
-        bad_block.nTime = t
-        bad_block.solve()
-        assert_raises_rpc_error(-25, 'time-timewarp-attack', lambda: node.submitheader(hexdata=CBlockHeader(bad_block).serialize().hex()))
-
-        self.log.info("Test timewarp protection boundary")
-        bad_block.nTime = t + MAX_FUTURE_BLOCK_TIME - MAX_TIMEWARP - 1
-        bad_block.solve()
-        assert_raises_rpc_error(-25, 'time-timewarp-attack', lambda: node.submitheader(hexdata=CBlockHeader(bad_block).serialize().hex()))
-
-        bad_block.nTime = t + MAX_FUTURE_BLOCK_TIME - MAX_TIMEWARP
-        bad_block.solve()
-        node.submitheader(hexdata=CBlockHeader(bad_block).serialize().hex())
-
-    def test_murch_zawy_mintime(self):
-        self.log.info("Test that GetMinimumTime accounts for the Murch-Zawy rule (BIP54)")
-        node = self.nodes[0]
-
-        self.log.info("Mine the first block of a retarget period two hours in the future")
-        blockchain_info = node.getblockchaininfo()
-        n = DIFFICULTY_ADJUSTMENT_INTERVAL - blockchain_info['blocks'] % DIFFICULTY_ADJUSTMENT_INTERVAL - 1
-        t = blockchain_info['time']
-        for _ in range(n):
-            t += 600
-            node.setmocktime(t)
-            self.generate(self.wallet, 1, sync_fun=self.no_op)
-        node.setmocktime(t + MAX_FUTURE_BLOCK_TIME)
-        self.generate(self.wallet, 1, sync_fun=self.no_op)
-        first_block_time = node.getblock(node.getbestblockhash())['time']
-        assert_equal(first_block_time, t + MAX_FUTURE_BLOCK_TIME)
-
-        self.log.info("Mine to the end of the period with timestamps held back")
-        node.setmocktime(t)
-        self.generate(self.wallet, DIFFICULTY_ADJUSTMENT_INTERVAL - 2, sync_fun=self.no_op)
-        assert_greater_than(first_block_time, node.getblock(node.getbestblockhash())['time'])
-
-        self.log.info("The template for the last block of the period is adjusted to its first block's time")
-        tmpl = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
-        assert_equal(tmpl['mintime'], first_block_time)
-        assert_equal(tmpl['curtime'], first_block_time)
-
-        block = create_block(tmpl=tmpl)
-        block.solve()
-        node.submitheader(hexdata=CBlockHeader(block).serialize().hex())
-
-        self.log.info("The node mines a valid block at the end of the period despite its early wall clock")
-        self.generate(self.wallet, 1, sync_fun=self.no_op)
-        assert_equal(node.getblock(node.getbestblockhash())['time'], first_block_time)
+        assert_equal(tmpl["mintime"], prev_time + 1)
+        assert_equal(tmpl["curtime"], prev_time + 1)
+        block_hash = self.generate(self.wallet, 1, sync_fun=self.no_op)[-1]
+        assert_equal(node.getblockheader(block_hash)["time"], prev_time + 1)
+        node.setmocktime(0)
 
     def test_pruning(self):
         self.log.info("Test that submitblock stores previously pruned block")
@@ -316,78 +230,43 @@ class MiningTest(BitcoinTestFramework):
                 fee_rate=fee_rate,
             )
 
-    def verify_block_template(self, expected_tx_count, expected_weight):
-        """
-        Create a block template and check that it satisfies the expected transaction count and total weight.
-        """
-        response = self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
-        self.log.info(f"Testing block template: contains {expected_tx_count} transactions, and total weight <= {expected_weight}")
-        assert_equal(len(response["transactions"]), expected_tx_count)
-        total_weight = sum(transaction["weight"] for transaction in response["transactions"])
-        assert_greater_than_or_equal(expected_weight, total_weight)
-
     def test_block_max_weight(self):
-        self.log.info("Testing default and custom -blockmaxweight startup options.")
+        self.log.info("Test FACTOR block assembly weight limits with standard-sized transactions")
+        node = self.nodes[0]
+        large_count = 10
+        large_vsize = 8_000  # Under the 400,000-weight standard transaction limit.
+        normal_vsize = 500
+        assert_equal(len(node.getrawmempool()), 0)
+        utxos = [self.wallet.get_utxo(confirmed_only=True) for _ in range(large_count + 2)]
+        self.send_transactions(utxos[:large_count], Decimal("0.00003"), large_vsize)
+        self.send_transactions(utxos[large_count:], Decimal("0.00001"), normal_vsize)
+        assert_equal(len(node.getrawmempool()), large_count + 2)
 
-        LARGE_TXS_COUNT = 10
-        LARGE_VSIZE = int(((MAX_BLOCK_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT) / WITNESS_SCALE_FACTOR) / LARGE_TXS_COUNT)
-        HIGH_FEERATE = Decimal("0.0003")
+        default_txs = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)["transactions"]
+        assert_equal(len(default_txs), large_count + 2)
+        large_txs = [tx for tx in default_txs if tx["weight"] > normal_vsize * WITNESS_SCALE_FACTOR]
+        normal_txs = [tx for tx in default_txs if tx["weight"] <= normal_vsize * WITNESS_SCALE_FACTOR]
+        assert_equal((len(large_txs), len(normal_txs)), (large_count, 2))
 
-        # Ensure the mempool is empty
-        assert_equal(len(self.nodes[0].getrawmempool()), 0)
-
-        # Generate UTXOs and send 10 large transactions with a high fee rate
-        utxos = [self.wallet.get_utxo(confirmed_only=True) for _ in range(LARGE_TXS_COUNT + 4)] # Add 4 more utxos that will be used in the test later
-        self.send_transactions(utxos[:LARGE_TXS_COUNT], HIGH_FEERATE, LARGE_VSIZE)
-
-        # Send 2 normal transactions with a lower fee rate
-        NORMAL_VSIZE = int(2000 / WITNESS_SCALE_FACTOR)
-        NORMAL_FEERATE = Decimal("0.0001")
-        self.send_transactions(utxos[LARGE_TXS_COUNT:LARGE_TXS_COUNT + 2], NORMAL_FEERATE, NORMAL_VSIZE)
-
-        # Check that the mempool contains all transactions
-        self.log.info(f"Testing that the mempool contains {LARGE_TXS_COUNT + 2} transactions.")
-        assert_equal(len(self.nodes[0].getrawmempool()), LARGE_TXS_COUNT + 2)
-
-        # Verify the block template includes only the 10 high-fee transactions
-        self.log.info("Testing that the block template includes only the 10 large transactions.")
-        self.verify_block_template(
-            expected_tx_count=LARGE_TXS_COUNT,
-            expected_weight=MAX_BLOCK_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT,
-        )
-
-        # Test block template creation with custom -blockmaxweight
-        custom_block_weight = MAX_BLOCK_WEIGHT - 2000
-        # Reducing the weight by 2000 units will prevent 1 large transaction from fitting into the block.
+        # The assembler reserves header and coinbase weight. Choose a limit
+        # that fits five large transactions and both small ones, but not six.
+        custom_block_weight = (DEFAULT_BLOCK_RESERVED_WEIGHT
+                               + sum(tx["weight"] for tx in large_txs[:5])
+                               + sum(tx["weight"] for tx in normal_txs) + 1)
         self.restart_node(0, extra_args=[f"-blockmaxweight={custom_block_weight}"])
+        limited_txs = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)["transactions"]
+        assert_equal({tx["txid"] for tx in limited_txs},
+                     {tx["txid"] for tx in large_txs[:5] + normal_txs})
+        assert_greater_than(custom_block_weight,
+                            DEFAULT_BLOCK_RESERVED_WEIGHT + sum(tx["weight"] for tx in limited_txs))
 
-        self.log.info("Testing the block template with custom -blockmaxweight to include 9 large and 2 normal transactions.")
-        self.verify_block_template(
-            expected_tx_count=11,
-            expected_weight=MAX_BLOCK_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT - 2000,
-        )
-
-        # Ensure the block weight does not exceed the maximum
-        self.log.info(f"Testing that the block weight will never exceed {MAX_BLOCK_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT}.")
-        self.restart_node(0, extra_args=[f"-blockmaxweight={MAX_BLOCK_WEIGHT}"])
-        self.log.info("Sending 2 additional normal transactions to fill the mempool to the maximum block weight.")
-        self.send_transactions(utxos[LARGE_TXS_COUNT + 2:], NORMAL_FEERATE, NORMAL_VSIZE)
-        self.log.info(f"Testing that the mempool's weight matches the maximum block weight: {MAX_BLOCK_WEIGHT}.")
-        assert_equal(self.nodes[0].getmempoolinfo()['bytes'] * WITNESS_SCALE_FACTOR, MAX_BLOCK_WEIGHT)
-
-        self.log.info("Testing that the block template includes only 10 transactions and cannot reach full block weight.")
-        self.verify_block_template(
-            expected_tx_count=LARGE_TXS_COUNT,
-            expected_weight=MAX_BLOCK_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT,
-        )
-
-        self.log.info("Test -blockreservedweight startup option.")
-        # Lowering the -blockreservedweight by 4000 will allow for two more transactions.
-        self.restart_node(0, extra_args=["-blockreservedweight=4000"])
-        self.verify_block_template(
-            expected_tx_count=12,
-            expected_weight=MAX_BLOCK_WEIGHT - 4000,
-        )
+        # A smaller reserve leaves more room without changing the consensus
+        # bound. The same transactions still fit and the assembled weight falls.
+        old_weight = node.getmininginfo()["currentblockweight"]
+        self.restart_node(0, extra_args=[f"-blockmaxweight={custom_block_weight}", "-blockreservedweight=4000"])
+        lower_reserve_txs = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)["transactions"]
+        assert_equal({tx["txid"] for tx in lower_reserve_txs}, {tx["txid"] for tx in limited_txs})
+        assert_equal(node.getmininginfo()["currentblockweight"], old_weight - 4000)
 
         self.log.info("Test that node will fail to start when user provide invalid -blockreservedweight")
         self.stop_node(0)
@@ -416,6 +295,8 @@ class MiningTest(BitcoinTestFramework):
             extra_args=[f"-blockmaxweight={DEFAULT_BLOCK_RESERVED_WEIGHT - 1}"],
             expected_msg=f"Error: -blockreservedweight ({DEFAULT_BLOCK_RESERVED_WEIGHT}) exceeds -blockmaxweight ({DEFAULT_BLOCK_RESERVED_WEIGHT - 1})",
         )
+        self.start_node(0)
+        self.connect_nodes(0, 1)
 
     def test_height_in_locktime(self):
         self.log.info("Sanity check generated blocks have their coinbase timelocked to their height.")
@@ -435,15 +316,12 @@ class MiningTest(BitcoinTestFramework):
         assert_equal(mining_info['chain'], self.chain)
         assert 'currentblocktx' not in mining_info
         assert 'currentblockweight' not in mining_info
-        assert_equal(mining_info['bits'], nbits_str(REGTEST_N_BITS))
-        assert_equal(mining_info['target'], target_str(REGTEST_TARGET))
-        # We don't care about precision, round to avoid mismatch under Valgrind:
-        assert_equal(round(mining_info['difficulty'], 10), Decimal('0.0000000005'))
+        assert_equal(mining_info['bits'], REGTEST_N_BITS)
+        assert_equal(mining_info['difficulty'], REGTEST_N_BITS)
         assert_equal(mining_info['next']['height'], 201)
-        assert_equal(mining_info['next']['target'], target_str(REGTEST_TARGET))
-        assert_equal(mining_info['next']['bits'], nbits_str(REGTEST_N_BITS))
-        assert_equal(round(mining_info['next']['difficulty'], 10), Decimal('0.0000000005'))
-        assert_equal(round(mining_info['networkhashps'], 5), Decimal('0.00333'))
+        assert_equal(mining_info['next']['bits'], REGTEST_N_BITS)
+        assert_equal(mining_info['next']['difficulty'], REGTEST_N_BITS)
+        assert_greater_than(mining_info['networkhashps'], 0)
         assert_equal(mining_info['pooledtx'], 0)
 
         self.log.info("getblocktemplate: Test default witness commitment")
@@ -476,7 +354,7 @@ class MiningTest(BitcoinTestFramework):
         block.nVersion = tmpl["version"]
         block.hashPrevBlock = int(tmpl["previousblockhash"], 16)
         block.nTime = tmpl["curtime"]
-        block.nBits = int(tmpl["bits"], 16)
+        block.nBits = int(tmpl["bits"])
         block.nNonce = 0
         block.vtx = [coinbase_tx]
         block.hashMerkleRoot = block.calc_merkle_root()
@@ -485,7 +363,8 @@ class MiningTest(BitcoinTestFramework):
         assert_raises_rpc_error(-8, "getblocktemplate must be called with the segwit rule set", node.getblocktemplate, {})
 
         self.log.info("getblocktemplate: result should set the right rules")
-        assert_equal(['csv', '!segwit', 'taproot'], self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['rules'])
+        assert_equal(['csv', '!segwit', 'taproot', 'asert', 'interim_daa', 'testdummy'],
+                     self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['rules'])
 
         self.log.info("submitblock: Test block decode failure")
         assert_raises_rpc_error(-22, "Block decode failed", node.submitblock, block.serialize()[:-15].hex())
@@ -563,8 +442,7 @@ class MiningTest(BitcoinTestFramework):
         self.test_fees_and_sigops()
         self.test_blockmintxfee_parameter()
         self.test_block_max_weight()
-        self.test_timewarp()
-        self.test_murch_zawy_mintime()
+        self.test_factor_minimum_time()
         self.test_pruning()
         self.test_height_in_locktime()
 

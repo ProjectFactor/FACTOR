@@ -137,12 +137,13 @@ AddrMan& EnsureAnyAddrman(const std::any& context)
     return EnsureAddrman(EnsureAnyNodeContext(context));
 }
 
-void NextEmptyBlockIndex(CBlockIndex& tip, const Consensus::Params& consensusParams, CBlockIndex& next_index)
+void NextEmptyBlockIndex(CBlockIndex& tip, const Consensus::Params& consensusParams,
+                         CBlockIndex& next_index, VersionBitsCache& versionbitscache)
 {
     CBlockHeader next_header{};
     next_header.hashPrevBlock  = tip.GetBlockHash();
-    UpdateTime(&next_header, consensusParams, &tip);
-    next_header.nBits = GetNextWorkRequired(&tip, &next_header, consensusParams);
+    UpdateTime(&next_header, consensusParams, &tip, versionbitscache);
+    next_header.nBits = GetNextWorkRequired(&tip, &next_header, consensusParams, versionbitscache);
     next_header.nNonce = 0;
 
     next_index.pprev = &tip;

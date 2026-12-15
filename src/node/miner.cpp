@@ -80,15 +80,6 @@ int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParam
     return nNewTime - nOldTime;
 }
 
-// Keep the inherited RPC callers buildable until the mining and RPC interfaces
-// pass the chain manager's versionbits cache explicitly.
-int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParams,
-                   const CBlockIndex* pindexPrev)
-{
-    VersionBitsCache versionbitscache;
-    return UpdateTime(pblock, consensusParams, pindexPrev, versionbitscache);
-}
-
 void RegenerateCommitments(CBlock& block, ChainstateManager& chainman)
 {
     CMutableTransaction tx{*block.vtx.at(0)};
@@ -489,10 +480,11 @@ std::unique_ptr<CBlockTemplate> WaitAndCreateNewBlock(ChainstateManager& chainma
         // Must release m_tip_block_mutex before locking cs_main, to avoid deadlocks.
         LOCK(::cs_main);
 
-        // On test networks return a minimum difficulty block after 20 minutes
+        // Refresh the template when the testnet minimum-difficulty delay passes.
         if (!tip_changed && allow_min_difficulty) {
             const NodeClock::time_point tip_time{std::chrono::seconds{chainman.ActiveChain().Tip()->GetBlockTime()}};
-            if (now > tip_time + 20min) {
+            const auto min_difficulty_delay{2 * chainman.GetParams().GetConsensus().PowTargetSpacing()};
+            if (now > tip_time + min_difficulty_delay) {
                 tip_changed = true;
             }
         }

@@ -25,7 +25,6 @@ from test_framework.util import (
 
 from test_framework.messages import (
     BLOCK_HEADER_SIZE,
-    uint256_from_compact,
 )
 
 from test_framework.wallet import (
@@ -56,6 +55,7 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
 
     def set_test_params(self):
         self.num_nodes = 1
+        self.setup_clean_chain = True
 
     def valid_block_test(self, node, block):
         self.log.info("Valid block")
@@ -121,7 +121,7 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
     def nbits_test(self, node, block):
         self.log.info("Extremely high nBits")
         bad_block = copy.deepcopy(block)
-        bad_block.nBits = 469762303  # impossible in the real world
+        bad_block.nBits = 1024  # representable in FACTOR's 16-bit field, but invalid by consensus
         assert_template(node, bad_block, "bad-diffbits", solve=False, expect_submit="high-hash")
 
         self.log.info("Lowering nBits should make the block invalid")
@@ -152,18 +152,11 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
         assert_template(node, bad_block, "inconclusive-not-best-prevblk", expect_submit="prev-blk-not-found")
 
     def pow_test(self, node, block):
-        '''Modifies block with the generated PoW'''
-        self.log.info("Generate a block")
-        target = uint256_from_compact(block.nBits)
-        # Ensure that it doesn't meet the target by coincidence
-        while block.hash_int <= target:
-            block.nNonce += 1
-        self.log.debug("Found a nonce")
-
-        self.log.info("A block template doesn't need PoW")
-        assert_template(node, block, None)
-
-        self.log.info("Add proof of work")
+        """Proposal validation skips factoring PoW; submission requires it."""
+        self.log.info("A proposal does not need a solved factorization")
+        assert_template(node, block, None, submit=False)
+        assert_equal(node.submitblock(block.serialize().hex()), "high-hash")
+        self.log.info("Add factoring proof of work")
         block.solve()
         assert_template(node, block, None)
 
@@ -184,7 +177,7 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
         block_3 = create_block(
             int(block_2_hash, 16),
             height=block_0_height + 3,
-            ntime=block_1["mediantime"] + 1,
+            ntime=node.getblockheader(block_2_hash)["time"] + 1,
             txlist=[tx["hex"]],
         )
         assert_equal(len(block_3.vtx), 2)
@@ -212,7 +205,7 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
         block_3 = create_block(
             int(block_2_hash, 16),
             height=block_0_height + 3,
-            ntime=block_1["mediantime"] + 1,
+            ntime=node.getblockheader(block_2_hash)["time"] + 1,
             txlist=[bad_tx_hex],
         )
         assert_equal(len(block_3.vtx), 2)
@@ -240,7 +233,7 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
         block_3 = create_block(
             int(block_2_hash, 16),
             height=block_0_height + 3,
-            ntime=block_1["mediantime"] + 1,
+            ntime=node.getblockheader(block_2_hash)["time"] + 1,
             txlist=[tx_hex, tx_2_hex],
         )
         assert_equal(len(block_3.vtx), 3)
@@ -258,20 +251,22 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
                 assert_template(n, block_3, "bad-txns-inputs-missingorspent", submit=False)
                 for _ in range(50)
             ]
-        rpcs = [node.cli for _ in range(6)]
+        rpcs = [node.create_new_rpc_connection() for _ in range(6)]
         with ThreadPoolExecutor(max_workers=len(rpcs)) as threads:
             list(threads.map(check_50_blocks, rpcs))
 
     def run_test(self):
         node = self.nodes[0]
 
+        wallet = MiniWallet(node)
+        self.generate(wallet, 101, sync_fun=self.no_op)
         block_0_height = node.getblockcount()
         self.generate(node, sync_fun=self.no_op, nblocks=1)
         block_1 = node.getblock(node.getbestblockhash())
         block_2 = create_block(
             int(block_1["hash"], 16),
             height=block_0_height + 2,
-            ntime=block_1["mediantime"] + 1,
+            ntime=block_1["time"] + 1,
         )
 
         self.valid_block_test(node, block_2)
@@ -291,7 +286,7 @@ class MiningTemplateVerificationTest(BitcoinTestFramework):
         self.submit_test(node, block_0_height, block_2)
 
         self.log.info("Generate a transaction")
-        tx = MiniWallet(node).create_self_transfer()
+        tx = wallet.create_self_transfer()
 
         self.transaction_test(node, block_0_height, tx)
         self.overspending_transaction_test(node, block_0_height, tx)

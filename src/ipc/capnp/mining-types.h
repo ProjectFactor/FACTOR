@@ -13,8 +13,21 @@
 #include <node/types.h>
 #include <validation.h>
 
+#include <cstring>
+#include <stdexcept>
+
 namespace mp {
-// Custom serializations
+// Reject malformed FACTOR factors before they reach consensus code. The
+// historical header representation is exactly 128 raw bytes.
+template <typename Input, typename ReadDest>
+decltype(auto) CustomReadField(TypeList<uint1024>, Priority<2>, InvokeContext&, Input&& input, ReadDest&& read_dest)
+{
+    const auto data{input.get()};
+    if (data.size() != 128) throw std::runtime_error{"FACTOR factor must contain exactly 128 bytes"};
+    return read_dest.update([&](uint1024& value) {
+        std::memcpy(value.u8_begin_write(), data.begin(), data.size());
+    });
+}
 } // namespace mp
 
 #endif // BITCOIN_IPC_CAPNP_MINING_TYPES_H

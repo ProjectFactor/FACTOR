@@ -1,125 +1,120 @@
 #!/usr/bin/env python3
 # Copyright (c) 2025-present The Bitcoin Core developers
+# Copyright (c) 2026 The FACTOR developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test mining on an alternate mainnet
+"""Check FACTOR ASERT and factor-size rewards on existing testnet3.
 
-Test mining related RPCs that involve difficulty adjustment, which
-regtest doesn't have.
-
-It uses an alternate mainnet chain. See data/README.md for how it was generated.
-
-Mine one retarget period worth of blocks with a short interval in
-order to maximally raise the difficulty. Verify this using the getmininginfo RPC.
-
+The fixed mainnet boundary vectors come from the December 9 chain copy.
+The live chain here is testnet3, where ASERT is always active and nBits can
+be exercised with small factoring proofs. No Bitcoin retarget fixture is used.
 """
 
-from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import (
-    assert_equal,
-)
-from test_framework.blocktools import (
-    DIFF_1_N_BITS,
-    DIFF_1_TARGET,
-    DIFF_4_N_BITS,
-    DIFF_4_TARGET,
-    create_coinbase,
-    nbits_str,
-    target_str
-)
-
-from test_framework.messages import (
-    CBlock,
-    SEQUENCE_FINAL,
-)
-
+from io import BytesIO
 import json
-import os
+import math
+from pathlib import Path
 
-# See data/README.md
-COINBASE_SCRIPT_PUBKEY="76a914eadbac7f36c37e39361168b7aaee3cb24a25312d88ac"
+from test_framework.blocktools import create_block
+from test_framework.messages import BLOCK_HEADER_SIZE, CBlockHeader
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_equal
 
-class MiningMainnetTest(BitcoinTestFramework):
 
+VECTORS = Path(__file__).resolve().parents[2] / 'src/test/data/factor_historical_vectors.json'
+BOUNDARY_BITS = {
+    172157: 456, 172158: 450,   # Interim DAA activation
+    173501: 394, 173502: 394,   # Interim DAA expiry
+    176063: 394, 176064: 394,   # ASERT activation and anchor
+    185627: 342,                # Fixed snapshot tip
+}
+BOUNDARY_SUBSIDIES = {
+    172157: 1560365055,
+    172158: 1462193151,
+    173501: 797266943,
+    176064: 797266943,
+    185627: 453959679,
+}
+
+
+class FactorAsertTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        self.chain = "" # main
+        self.chain = 'testnet3'
 
-    def add_options(self, parser):
-        parser.add_argument(
-            '--datafile',
-            default='data/mainnet_alt.json',
-            help='Block data file (default: %(default)s)',
-        )
+    def check_historical_boundaries(self):
+        rows = json.loads(VECTORS.read_text())['headers']
+        by_height = {row['height']: row for row in rows}
+        for previous, current in zip(rows, rows[1:]):
+            assert previous['height'] < current['height']
+            assert int(previous['chainwork'], 16) < int(current['chainwork'], 16)
+            if current['height'] == previous['height'] + 1:
+                header = CBlockHeader()
+                header.deserialize(BytesIO(bytes.fromhex(current['raw_header'])))
+                assert_equal(f'{header.hashPrevBlock:064x}', previous['hash'])
+        for height, bits in BOUNDARY_BITS.items():
+            row = by_height[height]
+            header = CBlockHeader()
+            raw = bytes.fromhex(row['raw_header'])
+            assert_equal(len(raw), BLOCK_HEADER_SIZE)
+            header.deserialize(BytesIO(raw))
+            assert_equal(header.serialize(), raw)
+            assert_equal(header.hash_hex, row['hash'])
+            assert_equal(header.nBits, bits)
+            factor_bits = header.nP1.bit_length()
+            assert_equal(factor_bits, (bits + 1) // 2)
+            reward = int(11178600 * math.pow(2, factor_bits / 32.0)) | 1023
+            assert_equal(reward, row['subsidy_base_units'])
+            if height in BOUNDARY_SUBSIDIES:
+                assert_equal(row['subsidy_base_units'], BOUNDARY_SUBSIDIES[height])
+        assert_equal(by_height[185627]['hash'], '07c3b73c772db40e3c9e7fa19cbecdfb2291d01dfd8094963ef6ab8af4ddc127')
 
-    def mine(self, height, prev_hash, blocks, node):
-        self.log.debug(f"height={height}")
-        block = CBlock()
-        block.nVersion = 0x20000000
-        block.hashPrevBlock = int(prev_hash, 16)
-        block.nTime = blocks['timestamps'][height - 1]
-        block.nBits = DIFF_1_N_BITS if height < 2016 else DIFF_4_N_BITS
-        block.nNonce = blocks['nonces'][height - 1]
-        block.vtx = [create_coinbase(height=height, script_pubkey=bytes.fromhex(COINBASE_SCRIPT_PUBKEY), halving_period=210000)]
-        # The alternate mainnet chain was mined with non-timelocked coinbase txs.
-        block.vtx[0].nLockTime = 0
-        block.vtx[0].vin[0].nSequence = SEQUENCE_FINAL
-        block.hashMerkleRoot = block.calc_merkle_root()
-        block_hex = block.serialize(with_witness=False).hex()
-        self.log.debug(block_hex)
-        assert_equal(node.submitblock(block_hex), None)
-        prev_hash = node.getbestblockhash()
-        assert_equal(prev_hash, block.hash_hex)
-        return prev_hash
+    def next_bits(self):
+        return self.nodes[0].getmininginfo()['next']['bits']
 
+    def submit_mined_block(self, ntime):
+        node = self.nodes[0]
+        height = node.getblockcount() + 1
+        bits = self.next_bits()
+        block = create_block(hashprev=int(node.getbestblockhash(), 16), height=height, ntime=ntime, nBits=bits)
+        block.solve()
+        assert_equal(node.submitblock(block.serialize().hex()), None)
+        assert_equal(node.getblockcount(), height)
+        assert_equal(node.getbestblockhash(), block.hash_hex)
+        assert_equal(int(node.getblockheader(block.hash_hex)['bits']), bits)
+        assert_equal(node.getblockstats(height)['subsidy'], block.vtx[0].vout[0].nValue)
+        return block
 
     def run_test(self):
+        self.check_historical_boundaries()
         node = self.nodes[0]
-        # Clear disk space warning
+        # The isolated testnet datadir is small; clear its expected startup
+        # estimate about 40 GB of future block-file disk space.
         node.stderr.seek(0)
         node.stderr.truncate()
-        self.log.info("Load alternative mainnet blocks")
-        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), self.options.datafile)
-        prev_hash = node.getbestblockhash()
-        blocks = None
-        with open(path) as f:
-            blocks = json.load(f)
-            n_blocks = len(blocks['timestamps'])
-            assert_equal(n_blocks, 2016)
+        assert_equal(node.getblockchaininfo()['chain'], 'test')
+        assert_equal(self.next_bits(), 32)
 
-        # Mine up to the last block of the first retarget period
-        for i in range(2015):
-            prev_hash = self.mine(i + 1, prev_hash, blocks, node)
+        genesis_time = node.getblockheader(node.getbestblockhash())['time']
+        first = self.submit_mined_block(genesis_time + 1)
+        assert_equal(first.nBits, 32)
 
-        assert_equal(node.getblockcount(), 2015)
+        # ASERT is anchored at testnet3 block 1. Short intervals must raise
+        # nBits, which is a factoring challenge length, not a hash target.
+        for offset in range(2, 21):
+            self.submit_mined_block(genesis_time + offset)
+        fast_bits = self.next_bits()
+        assert fast_bits > 32, fast_bits
 
-        self.log.info("Check difficulty adjustment with getmininginfo")
-        mining_info = node.getmininginfo()
-        assert_equal(mining_info['difficulty'], 1)
-        assert_equal(mining_info['bits'], nbits_str(DIFF_1_N_BITS))
-        assert_equal(mining_info['target'], target_str(DIFF_1_TARGET))
-
-        assert_equal(mining_info['next']['height'], 2016)
-        assert_equal(mining_info['next']['difficulty'], 4)
-        assert_equal(mining_info['next']['bits'], nbits_str(DIFF_4_N_BITS))
-        assert_equal(mining_info['next']['target'], target_str(DIFF_4_TARGET))
-
-        # Mine first block of the second retarget period
-        height = 2016
-        prev_hash = self.mine(height, prev_hash, blocks, node)
-        assert_equal(node.getblockcount(), height)
-
-        mining_info = node.getmininginfo()
-        assert_equal(mining_info['difficulty'], 4)
-
-        self.log.info("getblock RPC should show historical target")
-        block_info = node.getblock(node.getblockhash(1))
-
-        assert_equal(block_info['difficulty'], 1)
-        assert_equal(block_info['bits'], nbits_str(DIFF_1_N_BITS))
-        assert_equal(block_info['target'], target_str(DIFF_1_TARGET))
+        # ASERT uses the preceding block's time. This delayed block still
+        # uses fast_bits; the next candidate must become easier.
+        delayed = self.submit_mined_block(genesis_time + 20 + 7200)
+        assert_equal(delayed.nBits, fast_bits)
+        slow_bits = self.next_bits()
+        assert slow_bits < fast_bits, (slow_bits, fast_bits)
+        self.log.info('Testnet3 ASERT nBits: 32 -> %s fast -> %s after delayed block', fast_bits, slow_bits)
 
 
 if __name__ == '__main__':
-    MiningMainnetTest(__file__).main()
+    FactorAsertTest(__file__).main()

@@ -21,6 +21,7 @@ from test_framework.messages import (
     CTxIn,
     CTxInWitness,
     CTxOut,
+    DEFAULT_BLOCK_MAX_WEIGHT,
     DEFAULT_BLOCK_RESERVED_WEIGHT,
     MAX_BLOCK_SIGOPS_COST,
     MAX_BLOCK_WEIGHT,
@@ -83,7 +84,7 @@ class IPCMiningTest(BitcoinTestFramework):
         coinbase_tx.vin[0].nSequence = coinbase_res.sequence
 
         # Verify there's no dummy extraNonce in the coinbase scriptSig
-        current_block_height = self.nodes[0].getchaintips()[0]["height"]
+        current_block_height = self.nodes[0].getblockcount()
         bip34_prefix = script_BIP34_coinbase_height(current_block_height + 1, padding=False)
         assert_equal(coinbase_res.scriptSigPrefix, bip34_prefix)
 
@@ -120,11 +121,17 @@ class IPCMiningTest(BitcoinTestFramework):
         block = await mining_get_block(template, ctx)
         coinbase = await self.build_coinbase_test(
             template, ctx, self.miniwallet, extra_nonce=extra_nonce)
-        # Reduce payout for balance comparison simplicity.
-        coinbase.vout[0].nValue = COIN
+        # Claim a fixed 0.01 FACT, below FACTOR's regtest factor-size subsidy.
+        coinbase.vout[0].nValue = COIN // 100
         block.vtx[0] = coinbase
         block.hashMerkleRoot = block.calc_merkle_root()
         return block
+
+    async def submit_factor_solution(self, template, ctx, block, coinbase):
+        """Submit the complete FACTOR proof carried by the IPC mining schema."""
+        return await template.submitFactorSolution(
+            ctx, block.nVersion, block.nTime, block.nNonce,
+            block.nP1.to_bytes(128, "little"), block.wOffset, coinbase)
 
     async def assert_submit_block(self, mining, ctx, block, *, result, reason="", debug=""):
         submit = await mining.submitBlock(ctx, block.serialize())
@@ -140,7 +147,7 @@ class IPCMiningTest(BitcoinTestFramework):
         async def async_routine():
             ctx, mining = await make_mining_ctx(self)
             blockref = await mining.getTip(ctx)
-            current_block_height = self.nodes[0].getchaintips()[0]["height"]
+            current_block_height = self.nodes[0].getblockcount()
             assert_equal(blockref.result.height, current_block_height)
 
             self.log.debug("Mine a block")
@@ -200,7 +207,7 @@ class IPCMiningTest(BitcoinTestFramework):
     def run_block_template_test(self):
         """Test BlockTemplate interface methods."""
         self.log.info("Running BlockTemplate interface test")
-        block_header_size = 80
+        block_header_size = 218
 
         async def async_routine():
             ctx, mining = await make_mining_ctx(self)
@@ -285,7 +292,7 @@ class IPCMiningTest(BitcoinTestFramework):
                 self.log.debug("Wait for another, get one after increase in fees in the mempool")
                 template4 = await wait_and_do(
                     mining_wait_next_template(template2, stack, ctx, waitoptions),
-                    lambda: self.miniwallet.send_self_transfer(fee_rate=10, from_node=self.nodes[0]))
+                    lambda: self.miniwallet.send_self_transfer(fee_rate=Decimal('0.01'), from_node=self.nodes[0]))
                 assert template4 is not None
                 block3 = await mining_get_block(template4, ctx)
                 assert_equal(len(block3.vtx), 2)
@@ -301,7 +308,7 @@ class IPCMiningTest(BitcoinTestFramework):
                 self.log.debug("Wait for another, get one after increase in fees in the mempool")
                 template6 = await wait_and_do(
                     mining_wait_next_template(template5, stack, ctx, waitoptions),
-                    lambda: self.miniwallet.send_self_transfer(fee_rate=10, from_node=self.nodes[0]))
+                    lambda: self.miniwallet.send_self_transfer(fee_rate=Decimal('0.01'), from_node=self.nodes[0]))
                 assert template6 is not None
                 block4 = await mining_get_block(template6, ctx)
                 assert_equal(len(block4.vtx), 3)
@@ -328,12 +335,12 @@ class IPCMiningTest(BitcoinTestFramework):
         # value that would result in empty blocks to verify this. IPC clients set
         # blockReservedWeight per template request and are unaffected; later in
         # the test the IPC template includes a mempool transaction.
-        self.restart_node(0, extra_args=[f"-blockreservedweight={MAX_BLOCK_WEIGHT}"])
+        self.restart_node(0, extra_args=[f"-blockreservedweight={DEFAULT_BLOCK_MAX_WEIGHT}"])
         self.miniwallet.rescan_utxos()
 
         async def async_routine():
             ctx, mining = await make_mining_ctx(self)
-            self.miniwallet.send_self_transfer(fee_rate=10, from_node=self.nodes[0])
+            self.miniwallet.send_self_transfer(fee_rate=Decimal('0.01'), from_node=self.nodes[0])
 
             async with AsyncExitStack() as stack:
                 opts = self.capnp_modules['mining'].BlockCreateOptions()
@@ -343,7 +350,7 @@ class IPCMiningTest(BitcoinTestFramework):
                 assert_equal(len(block.vtx), 2)
 
                 self.log.debug("Use absurdly large reserved weight to force an empty template")
-                opts.blockReservedWeight = MAX_BLOCK_WEIGHT
+                opts.blockReservedWeight = DEFAULT_BLOCK_MAX_WEIGHT
                 empty_template = await mining_create_block_template(mining, stack, ctx, opts)
                 assert empty_template is not None
                 empty_block = await mining_get_block(empty_template, ctx)
@@ -471,7 +478,7 @@ class IPCMiningTest(BitcoinTestFramework):
                 high_fee_tx = self.miniwallet.send_self_transfer(
                     from_node=self.nodes[0],
                     confirmed_only=True,
-                    fee_rate=10,
+                    fee_rate=Decimal('0.01'),
                 )
                 template_next = await mining_wait_next_template(template, stack, ctx, self.default_block_wait_options)
                 assert template_next is not None
@@ -488,22 +495,22 @@ class IPCMiningTest(BitcoinTestFramework):
         asyncio.run(capnp.run(async_routine()))
 
     def run_coinbase_and_submission_test(self):
-        """Test coinbase construction (getCoinbaseTx) and block submission (submitSolution)."""
+        """Test coinbase construction and complete FACTOR proof submission."""
         self.log.info("Running coinbase construction and submission test")
 
         async def async_routine():
             ctx, mining = await make_mining_ctx(self)
-            # Node 0 drives the checkBlock() and submitSolution() checks. Node
+            # Node 0 drives the checkBlock() and submitFactorSolution() checks. Node
             # 2 has a separate IPC interface and starts synced through node 1,
             # so it can be isolated below to test submitBlock() without
             # changing node 0's template and chain state first.
             ctx2, mining2 = await make_mining_ctx(self, node_index=2)
 
-            current_block_height = self.nodes[0].getchaintips()[0]["height"]
+            current_block_height = self.nodes[0].getblockcount()
             check_opts = self.capnp_modules['mining'].BlockCheckOptions()
 
             # Send a real transaction so the template includes it.
-            self.miniwallet.send_self_transfer(fee_rate=10, from_node=self.nodes[0])
+            self.miniwallet.send_self_transfer(fee_rate=Decimal('0.01'), from_node=self.nodes[0])
 
             async with destroying((await mining.createNewBlock(ctx, self.default_block_create_options)).result, ctx) as template:
                 block = await self.build_candidate_block(template, ctx)
@@ -518,16 +525,31 @@ class IPCMiningTest(BitcoinTestFramework):
                 # lets node 2 accept/reject complete blocks independently.
                 self.disconnect_nodes(1, 2)
 
-                self.log.debug("submitSolution should reject an empty coinbase")
-                submitted = (await template.submitSolution(ctx, 0, 0, 0, b"")).result
+                self.log.debug("submitFactorSolution should reject an empty coinbase")
+                submitted = (await self.submit_factor_solution(template, ctx, block, b"")).result
                 assert_equal(submitted, False)
 
                 self.log.debug("Submit solution that can't be deserialized")
                 try:
-                    await template.submitSolution(ctx, 0, 0, 0, b"\x00")
-                    raise AssertionError("submitSolution unexpectedly succeeded")
+                    await self.submit_factor_solution(template, ctx, block, b"\x00")
+                    raise AssertionError("submitFactorSolution unexpectedly succeeded")
                 except capnp.lib.capnp.KjException as e:
                     assert_capnp_failed(e, "remote exception: std::exception: SpanReader::read(): end of data:")
+
+                self.log.debug("Reject a malformed FACTOR factor and the legacy nonce-only call")
+                try:
+                    await template.submitFactorSolution(ctx, block.nVersion, block.nTime,
+                                                        block.nNonce, b"\x00", block.wOffset,
+                                                        coinbase.serialize())
+                    raise AssertionError("Short FACTOR factor unexpectedly succeeded")
+                except capnp.lib.capnp.KjException as e:
+                    assert_capnp_failed(e, "remote exception: std::exception: FACTOR factor must contain exactly 128 bytes")
+                try:
+                    await template.submitSolution(ctx, block.nVersion, block.nTime,
+                                                  block.nNonce, coinbase.serialize())
+                    raise AssertionError("Nonce-only submitSolution unexpectedly succeeded")
+                except capnp.lib.capnp.KjException as e:
+                    assert_capnp_failed(e, "remote exception: std::exception: Bitcoin nonce-only submitSolution cannot carry a FACTOR proof")
 
                 self.log.debug("Submit a block with a bad version")
                 block.nVersion = 0
@@ -536,8 +558,8 @@ class IPCMiningTest(BitcoinTestFramework):
                 assert_equal(check.result, False)
                 assert_equal(check.reason, "bad-version(0x00000000)")
                 assert_equal(check.debug, "rejected nVersion=0x00000000 block")
-                self.log.debug("submitSolution should reject a bad-version block")
-                result = await template.submitSolution(ctx, block.nVersion, block.nTime, block.nNonce, coinbase.serialize())
+                self.log.debug("submitFactorSolution should reject a bad-version block")
+                result = await self.submit_factor_solution(template, ctx, block, coinbase.serialize())
                 assert_equal(result.result, False)
                 assert_equal(result.reason, "bad-version(0x00000000)")
                 assert_equal(result.debug, "rejected nVersion=0x00000000 block")
@@ -572,13 +594,13 @@ class IPCMiningTest(BitcoinTestFramework):
                 assert has_witness_commitment, "Coinbase should have a witness commitment output"
                 missing_witness_block.hashMerkleRoot = missing_witness_block.calc_merkle_root()
                 missing_witness_block.solve()
-                self.log.debug("submitSolution should reject a coinbase missing witness")
-                result = await template.submitSolution(ctx, block.nVersion, block.nTime, block.nNonce, coinbase.serialize_without_witness())
+                self.log.debug("submitFactorSolution should reject a coinbase missing witness")
+                result = await self.submit_factor_solution(template, ctx, missing_witness_block, coinbase.serialize_without_witness())
                 assert_equal(result.result, False)
                 assert_equal(result.reason, "bad-witness-nonce-size")
                 assert_equal(result.debug, "CheckWitnessMalleation : invalid witness reserved value size")
 
-                self.log.debug("Even a rejected submitSolution() mutates the template's block")
+                self.log.debug("Even a rejected submitFactorSolution() mutates the template's block")
                 # Can be used by clients to download and inspect the (rejected)
                 # reconstructed block.
                 remote_block_after = await mining_get_block(template, ctx)
@@ -595,55 +617,55 @@ class IPCMiningTest(BitcoinTestFramework):
                 )
 
                 self.log.debug("Submit again, with the witness")
-                result = await template.submitSolution(ctx, block.nVersion, block.nTime, block.nNonce, coinbase.serialize())
+                result = await self.submit_factor_solution(template, ctx, block, coinbase.serialize())
                 assert_equal(result.result, True)
                 assert_equal(result.reason, "")
                 assert_equal(result.debug, "")
 
                 self.log.debug("Submit a valid complete block through the disconnected node")
                 await self.assert_submit_block(mining2, ctx2, block, result=True)
-                assert_equal(self.nodes[2].getchaintips()[0]["height"], current_block_height + 1)
+                assert_equal(self.nodes[2].getblockcount(), current_block_height + 1)
                 self.log.debug("submitBlock should reject the duplicate complete block")
                 await self.assert_submit_block(mining2, ctx2, block, result=False, reason="duplicate")
 
             self.log.debug("Block should propagate")
             # Check that the IPC node actually updates its own chain
-            assert_equal(self.nodes[0].getchaintips()[0]["height"], current_block_height + 1)
-            # Stalls if a regression causes submitSolution() to accept an invalid block:
+            assert_equal(self.nodes[0].getblockcount(), current_block_height + 1)
+            # Stalls if a regression causes submitFactorSolution() to accept an invalid block:
             self.sync_blocks(self.nodes[:2])
             # Rejoin node 2 and verify the submitBlock result converges with
-            # the submitSolution result from node 0.
+            # the submitFactorSolution result from node 0.
             self.connect_nodes(1, 2)
             self.sync_all()
             # Check that the other node accepts the block
-            assert_equal(self.nodes[0].getchaintips()[0], self.nodes[1].getchaintips()[0])
+            assert_equal(self.nodes[0].getbestblockhash(), self.nodes[1].getbestblockhash())
 
             self.miniwallet.rescan_utxos()
-            assert_equal(self.miniwallet.get_balance(), balance + 1)
+            assert_equal(self.miniwallet.get_balance(), balance + Decimal("0.01"))
             self.log.debug("Check block should fail now, since it is a duplicate")
             check = await mining.checkBlock(ctx, block.serialize(), check_opts)
             assert_equal(check.result, False)
             assert_equal(check.reason, "inconclusive-not-best-prevblk")
-            self.log.debug("submitBlock on the same node should fail with duplicate after submitSolution succeeds")
+            self.log.debug("submitBlock on the same node should fail with duplicate after submitFactorSolution succeeds")
             await self.assert_submit_block(mining, ctx, block, result=False, reason="duplicate")
 
-            self.log.debug("submitSolution should return duplicate after submitBlock succeeds")
+            self.log.debug("submitFactorSolution should return duplicate after submitBlock succeeds")
             async with destroying((await mining2.createNewBlock(ctx2, self.default_block_create_options)).result, ctx2) as template2:
                 duplicate_block = await self.build_candidate_block(template2, ctx2)
                 duplicate_coinbase = duplicate_block.vtx[0]
                 duplicate_block.solve()
-                self.log.debug("Submit a valid complete block before duplicate submitSolution")
+                self.log.debug("Submit a valid complete block before duplicate submitFactorSolution")
                 await self.assert_submit_block(mining2, ctx2, duplicate_block, result=True)
                 self.nodes[2].waitforblockheight(current_block_height + 2)
-                self.log.debug("submitSolution should reject the duplicate block")
-                result = await template2.submitSolution(ctx2, duplicate_block.nVersion, duplicate_block.nTime, duplicate_block.nNonce, duplicate_coinbase.serialize())
+                self.log.debug("submitFactorSolution should reject the duplicate block")
+                result = await self.submit_factor_solution(template2, ctx2, duplicate_block, duplicate_coinbase.serialize())
                 assert_equal(result.result, False)
                 assert_equal(result.reason, "duplicate")
                 assert_equal(result.debug, "")
             self.sync_all()
 
             self.log.debug(
-                "submitSolution and submitBlock should report inconclusive for valid stale blocks")
+                "submitFactorSolution and submitBlock should report inconclusive for valid stale blocks")
             async with AsyncExitStack() as stack:
                 active_template = await mining_create_block_template(
                     mining2, stack, ctx2, self.default_block_create_options)
@@ -671,13 +693,8 @@ class IPCMiningTest(BitcoinTestFramework):
                     mining2, ctx2, active_block, result=True)
 
                 solution_coinbase = solution_block.vtx[0]
-                result = await solution_template.submitSolution(
-                    ctx2,
-                    solution_block.nVersion,
-                    solution_block.nTime,
-                    solution_block.nNonce,
-                    solution_coinbase.serialize(),
-                )
+                result = await self.submit_factor_solution(solution_template, ctx2, solution_block,
+                                                           solution_coinbase.serialize())
                 assert_equal(result.result, False)
                 assert_equal(result.reason, "inconclusive")
                 assert_equal(result.debug, "")
@@ -734,8 +751,8 @@ class IPCMiningTest(BitcoinTestFramework):
 
         async def async_routine():
             ctx, mining = await make_mining_ctx(self)
-            tx1 = self.miniwallet.send_self_transfer(fee_rate=10, from_node=self.nodes[0])
-            tx2 = self.miniwallet.send_self_transfer(fee_rate=10, from_node=self.nodes[0], utxo_to_spend=tx1["new_utxo"])
+            tx1 = self.miniwallet.send_self_transfer(fee_rate=Decimal('0.01'), from_node=self.nodes[0])
+            tx2 = self.miniwallet.send_self_transfer(fee_rate=Decimal('0.01'), from_node=self.nodes[0], utxo_to_spend=tx1["new_utxo"])
 
             self.log.debug("getTransactionsByTxID() returns mempool txs and nulls")
             raw_txs_txid = await mining.getTransactionsByTxID(ctx, [tx1["tx"].txid, tx2["tx"].txid, bytes(32)])
@@ -768,7 +785,7 @@ class IPCMiningTest(BitcoinTestFramework):
         createNewBlock pads the scriptSig with a dummy extranonce to pass
         its internal CheckBlock(). This dummy is omitted from the
         getCoinbaseTx() script_sig_prefix field. The client provides its
-        own extraNonce via submitSolution()."""
+        own extraNonce via submitFactorSolution()."""
         self.log.info("Running low block height test")
 
         node = self.nodes[0]
@@ -797,7 +814,7 @@ class IPCMiningTest(BitcoinTestFramework):
                     block.vtx[0] = coinbase
                     block.hashMerkleRoot = block.calc_merkle_root()
                     block.solve()
-                    result = await template.submitSolution(ctx, block.nVersion, block.nTime, block.nNonce, coinbase.serialize())
+                    result = await self.submit_factor_solution(template, ctx, block, coinbase.serialize())
                     assert_equal(result.result, True)
                     assert_equal(result.reason, "")
                     assert_equal(result.debug, "")

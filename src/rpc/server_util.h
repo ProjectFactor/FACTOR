@@ -14,6 +14,7 @@ class FeeRateEstimatorManager;
 class CConnman;
 class CTxMemPool;
 class ChainstateManager;
+class VersionBitsCache;
 class PeerManager;
 class BanMan;
 namespace Consensus {
@@ -45,6 +46,7 @@ AddrMan& EnsureAddrman(const node::NodeContext& node);
 AddrMan& EnsureAnyAddrman(const std::any& context);
 
 /** Return an empty block index on top of the tip, with height, time and nBits set */
-void NextEmptyBlockIndex(CBlockIndex& tip, const Consensus::Params& consensusParams, CBlockIndex& next_index);
+void NextEmptyBlockIndex(CBlockIndex& tip, const Consensus::Params& consensusParams,
+                         CBlockIndex& next_index, VersionBitsCache& versionbitscache);
 
 #endif // BITCOIN_RPC_SERVER_UTIL_H
