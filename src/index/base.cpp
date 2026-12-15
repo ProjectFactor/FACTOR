@@ -113,6 +113,7 @@ bool BaseIndex::Init()
     // removed in followup https://github.com/bitcoin/bitcoin/pull/24230
     m_chainstate = WITH_LOCK(::cs_main,
                              return &m_chain->context()->chainman->ValidatedChainstate());
+    if (!CustomPreInit()) return false;
     // Register to validation interface before setting the 'm_synced' flag, so that
     // callbacks are not missed once m_synced is true.
     m_chain->context()->validation_signals->RegisterValidationInterface(this);
@@ -339,6 +340,17 @@ bool BaseIndex::Rewind(const CBlockIndex* current_tip, const CBlockIndex* new_ti
     // throw and lead to a graceful shutdown
     SetBestBlockIndex(new_tip);
     return true;
+}
+
+void BaseIndex::RewindOnDisconnectedBlock(const CBlockIndex* disconnected)
+{
+    const CBlockIndex* indexed_tip = m_best_block_index.load();
+    if (!m_synced || !indexed_tip || !disconnected || !disconnected->pprev ||
+        indexed_tip->GetAncestor(disconnected->nHeight) != disconnected) return;
+    if (!Rewind(indexed_tip, disconnected->pprev)) {
+        FatalErrorf("Failed to rewind %s after disconnecting block %s",
+                    GetName(), disconnected->GetBlockHash().ToString());
+    }
 }
 
 void BaseIndex::BlockConnected(const ChainstateRole& role, const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex)

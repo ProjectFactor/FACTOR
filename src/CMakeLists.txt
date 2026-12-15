@@ -180,6 +180,21 @@ if(ENABLE_WALLET)
       bitcoin_util
     )
     install_binary_component(factorn-wallet HAS_MANPAGE)
+    if(BUILD_TESTS)
+      # Uninstalled wallet tool for isolated data compatibility checks.
+      add_executable(factorn-wallet-validation EXCLUDE_FROM_ALL
+        bitcoin-wallet.cpp
+        init/bitcoin-wallet.cpp
+        wallet/wallettool.cpp
+      )
+      target_compile_definitions(factorn-wallet-validation PRIVATE FACTOR_WALLET_VALIDATION=1)
+      target_link_libraries(factorn-wallet-validation
+        core_interface
+        bitcoin_wallet
+        bitcoin_common
+        bitcoin_util
+      )
+    endif()
   endif()
 endif()
 
@@ -204,6 +219,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   index/base.cpp
   index/blockfilterindex.cpp
   index/coinstatsindex.cpp
+  index/deadpoolindex.cpp
   index/txindex.cpp
   index/txospenderindex.cpp
   init.cpp
@@ -262,6 +278,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   private_broadcast.cpp
   rest.cpp
   rpc/blockchain.cpp
+  rpc/deadpool.cpp
   rpc/external_signer.cpp
   rpc/fees.cpp
   rpc/mempool.cpp
@@ -307,15 +324,15 @@ if(WITH_EMBEDDED_ASMAP)
   )
 endif()
 
-# Bitcoin wrapper executable that can call other executables.
+# FACTOR wrapper executable that can call other executables.
 if(BUILD_BITCOIN_BIN)
-  add_executable(bitcoin
+  add_executable(factorn
     bitcoin.cpp
     bitcoin-res.rc
   )
-  add_windows_application_manifest(bitcoin)
-  target_link_libraries(bitcoin core_interface bitcoin_common bitcoin_util)
-  install_binary_component(bitcoin HAS_MANPAGE)
+  add_windows_application_manifest(factorn)
+  target_link_libraries(factorn core_interface bitcoin_common bitcoin_util)
+  install_binary_component(factorn HAS_MANPAGE)
 endif()
 
 # Headless daemon (FACTOR target name; consensus port remains separate).
@@ -333,18 +350,47 @@ if(BUILD_DAEMON)
   )
   install_binary_component(factornd HAS_MANPAGE)
 endif()
+if(BUILD_DAEMON AND BUILD_TESTS)
+  # Explicitly built, never installed. The executable itself requires an
+  # isolated data root before it will process arguments or open a database.
+  add_executable(factornd-validation EXCLUDE_FROM_ALL
+    bitcoind.cpp
+    bitcoind-res.rc
+    init/bitcoind.cpp
+  )
+  target_compile_definitions(factornd-validation PRIVATE FACTOR_VALIDATION_RUNTIME=1)
+  target_link_libraries(factornd-validation
+    core_interface
+    bitcoin_node
+    $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
+  )
+endif()
 if(ENABLE_IPC AND BUILD_DAEMON)
-  add_executable(bitcoin-node
+  add_executable(factorn-node
     bitcoind.cpp
     init/bitcoin-node.cpp
   )
-  target_link_libraries(bitcoin-node
+  target_link_libraries(factorn-node
     core_interface
     bitcoin_node
     bitcoin_ipc
     $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
   )
-  install_binary_component(bitcoin-node INTERNAL)
+  install_binary_component(factorn-node INTERNAL)
+  if(BUILD_TESTS)
+    # The production binary remains gated until runtime validation is complete.
+    add_executable(factorn-node-validation EXCLUDE_FROM_ALL
+      bitcoind.cpp
+      init/bitcoin-node.cpp
+    )
+    target_compile_definitions(factorn-node-validation PRIVATE FACTOR_VALIDATION_RUNTIME=1)
+    target_link_libraries(factorn-node-validation
+      core_interface
+      bitcoin_node
+      bitcoin_ipc
+      $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
+    )
+  endif()
 endif()
 
 
@@ -421,16 +467,16 @@ if(BUILD_KERNEL_LIB)
     add_subdirectory(test/kernel)
   endif()
   if(BUILD_UTIL_CHAINSTATE)
-    add_executable(bitcoin-chainstate
+    add_executable(factorn-chainstate
       bitcoin-chainstate.cpp
     )
-    add_windows_application_manifest(bitcoin-chainstate)
-    target_link_libraries(bitcoin-chainstate
+    add_windows_application_manifest(factorn-chainstate)
+    target_link_libraries(factorn-chainstate
       PRIVATE
         core_interface
         bitcoinkernel
     )
-    install_binary_component(bitcoin-chainstate INTERNAL)
+    install_binary_component(factorn-chainstate INTERNAL)
   endif()
 endif()
 

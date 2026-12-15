@@ -52,29 +52,32 @@ public:
      */
     virtual std::vector<uint256> getCoinbaseMerklePath() = 0;
 
-    /**
-     * Construct and broadcast the block. Modifies the template in place,
-     * updating the fields listed below as well as the merkle root.
-     *
-     * @param[in] version version block header field
-     * @param[in] timestamp time block header field (unix timestamp)
-     * @param[in] nonce nonce block header field
-     * @param[in] coinbase complete coinbase transaction (including witness)
-     * @param[out] reason failure reason (BIP22)
-     * @param[out] debug  more detailed rejection reason
-     *
-     * @note Unlike the submitblock RPC, this method does not call
-     *       UpdateUncommittedBlockStructures to add a missing coinbase witness
-     *       reserved value. Callers must provide a complete coinbase transaction,
-     *       including the witness when a witness commitment is present.
-     *
-     * @note for heights <= 16, the BIP34 height push in getCoinbaseTx().script_sig_prefix
-     *       is only one byte long, so the coinbase scriptSig needs at least
-     *       one additional byte of data to avoid bad-cb-length.
-     *
-     * @returns true if the block was accepted as a new block
-     */
+    /** Deprecated Bitcoin nonce-only submission. FACTOR nodes throw because
+     * this interface cannot carry the factor or offset. It remains only so
+     * older IPC clients receive an explicit error. */
     virtual bool submitSolution(uint32_t version, uint32_t timestamp, uint32_t nonce, CTransactionRef coinbase, std::string& reason, std::string& debug) = 0;
+
+    /** Construct and broadcast the FACTOR block, updating the template's
+     * version, timestamp, complete factoring proof, coinbase, and merkle root.
+     * The factor, offset, and 64-bit nonce must satisfy the header's PoW.
+     *
+     * @param[in] coinbase Complete coinbase transaction, including witness.
+     * @param[out] reason BIP22 failure reason.
+     * @param[out] debug More detailed rejection reason.
+     *
+     * Unlike submitblock RPC, this does not add a missing coinbase witness
+     * reserved value. At heights <= 16, the one-byte BIP34 height push in
+     * getCoinbaseTx().script_sig_prefix needs another byte in scriptSig to
+     * satisfy the minimum coinbase script length.
+     *
+     * @return true if the block was accepted as a new block.
+     */
+    virtual bool submitFactorSolution(int32_t, uint32_t, uint64_t,
+                                      const uint1024&, int64_t, CTransactionRef,
+                                      std::string&, std::string&)
+    {
+        throw std::runtime_error("FACTOR proof submission is unavailable through this mining client");
+    }
 
     //! Deprecated older method preserved to return an explicit error for IPC
     //! clients using mining.capnp @7.

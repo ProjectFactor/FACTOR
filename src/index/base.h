@@ -116,6 +116,12 @@ protected:
     const std::string m_name;
     const std::string m_thread_name;
 
+    /** Reconcile subclass storage before the persisted locator is read. */
+    [[nodiscard]] virtual bool CustomPreInit() { return true; }
+
+    /** Apply a disconnect immediately for indexes whose RPCs expose live state. */
+    void RewindOnDisconnectedBlock(const CBlockIndex* disconnected);
+
     void BlockConnected(const kernel::ChainstateRole& role, const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex) override;
 
     void ChainStateFlushed(const kernel::ChainstateRole& role, const CBlockLocator& locator) override;

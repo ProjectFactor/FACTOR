@@ -49,6 +49,7 @@
 #include <policy/fees/estimator_man.h>
 #include <policy/policy.h>
 #include <policy/rbf.h>
+#include <pow.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <rpc/blockchain.h>
@@ -80,6 +81,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -919,11 +921,43 @@ public:
         return TransactionMerklePath(m_block_template->block, 0);
     }
 
-    bool submitSolution(uint32_t version, uint32_t timestamp, uint32_t nonce, CTransactionRef coinbase, std::string& reason, std::string& debug) override
+    bool submitSolution(uint32_t, uint32_t, uint32_t, CTransactionRef, std::string&, std::string&) override
     {
-        if (!coinbase) return false;
-        AddMerkleRootAndCoinbase(m_block_template->block, std::move(coinbase), version, timestamp, nonce);
-        return SubmitBlock(chainman(), std::make_shared<const CBlock>(m_block_template->block), reason, debug);
+        throw std::runtime_error("Bitcoin nonce-only submitSolution cannot carry a FACTOR proof; use submitFactorSolution");
+    }
+
+    bool submitFactorSolution(int32_t version, uint32_t timestamp, uint64_t nonce,
+                              const uint1024& factor, int64_t offset, CTransactionRef coinbase,
+                              std::string& reason, std::string& debug) override
+    {
+        if (!coinbase) {
+            reason = "invalid-coinbase";
+            debug = "coinbase transaction is missing";
+            return false;
+        }
+        // Use the header's exact signed version and complete FACTOR proof.
+        // The inherited AddMerkleRootAndCoinbase helper truncates the nonce.
+        CBlock& block = m_block_template->block;
+        if (block.vtx.empty()) {
+            block.vtx.emplace_back(std::move(coinbase));
+        } else {
+            block.vtx[0] = std::move(coinbase);
+        }
+        block.nVersion = version;
+        block.nTime = timestamp;
+        block.nNonce = nonce;
+        block.nP1 = factor;
+        block.wOffset = offset;
+        block.hashMerkleRoot = BlockMerkleRoot(block);
+        block.m_checked_witness_commitment = false;
+        block.m_checked_merkle_root = false;
+        block.fChecked = false;
+        if (!CheckProofOfWork(block, chainman().GetConsensus())) {
+            reason = "high-hash";
+            debug = "proof of work failed";
+            return false;
+        }
+        return SubmitBlock(chainman(), std::make_shared<const CBlock>(block), reason, debug);
     }
 
     std::unique_ptr<BlockTemplate> waitNext(BlockWaitOptions options) override
