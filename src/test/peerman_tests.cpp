@@ -12,6 +12,7 @@
 #include <protocol.h>
 #include <sync.h>
 #include <test/util/setup_common.h>
+#include <test/util/mining.h>
 #include <test/util/time.h>
 #include <util/check.h>
 #include <validation.h>
@@ -35,7 +36,7 @@ static void mineBlock(node::NodeContext& node, FakeNodeClock& clock, std::chrono
     auto block_template{mining->createNewBlock({}, /*cooldown=*/false)};
     BOOST_REQUIRE(block_template);
     CBlock block{block_template->getBlock()};
-    while (!CheckProofOfWork(block.GetHash(), block.nBits, node.chainman->GetConsensus())) ++block.nNonce;
+    SolveBlock(block, node.chainman->GetConsensus());
     block.fChecked = true; // little speedup
     clock.set(curr_time); // process block at current time
     Assert(node.chainman->ProcessNewBlock(std::make_shared<const CBlock>(block), /*force_processing=*/true, /*min_pow_checked=*/true, nullptr));

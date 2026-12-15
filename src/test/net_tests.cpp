@@ -29,6 +29,8 @@
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <ios>
 #include <limits>
@@ -54,6 +56,12 @@ BOOST_AUTO_TEST_CASE(cnode_listen_port)
     BOOST_CHECK(port == altPort);
 }
 
+struct ScopedBlockRequestHint {
+    explicit ScopedBlockRequestHint(NodeId nodeid) : m_nodeid{nodeid} { SetPeerHasBlockRequests(m_nodeid, true); }
+    ~ScopedBlockRequestHint() { SetPeerHasBlockRequests(m_nodeid, false); }
+    NodeId m_nodeid;
+};
+
 BOOST_AUTO_TEST_CASE(factor_block_message_size_limits)
 {
     BOOST_CHECK_EQUAL(GetMaxProtocolMessageLength(NetMsgType::TX), 4'000'000U);
@@ -70,12 +78,15 @@ BOOST_AUTO_TEST_CASE(factor_block_message_size_limits)
     BOOST_CHECK(!CanRelayCompactBlock(size_t{std::numeric_limits<uint16_t>::max()} + 1));
 
     // Feed only the v1 header. Rejection happens before allocating a payload.
-    const auto accepts_header = [](const char* type, uint32_t size) {
-        V1Transport transport{NodeId{0}};
+    const auto feed_header = [](V1Transport& transport, const char* type, uint32_t size) {
         DataStream encoded{};
         encoded << CMessageHeader{Params().MessageStart(), type, size};
         std::span<const uint8_t> bytes{UCharCast(encoded.data()), encoded.size()};
         return transport.ReceivedBytes(bytes) && bytes.empty();
+    };
+    const auto accepts_header = [&](const char* type, uint32_t size) {
+        V1Transport transport{NodeId{0}};
+        return feed_header(transport, type, size);
     };
     BOOST_CHECK(accepts_header(NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
     BOOST_CHECK(!accepts_header(NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE + 1));
@@ -91,6 +102,133 @@ BOOST_AUTO_TEST_CASE(factor_block_message_size_limits)
     encoded << malformed;
     std::span<const uint8_t> bytes{UCharCast(encoded.data()), encoded.size()};
     BOOST_CHECK(!transport.ReceivedBytes(bytes));
+
+    auto first = std::make_unique<V1Transport>(NodeId{1});
+    auto second = std::make_unique<V1Transport>(NodeId{2});
+    BOOST_REQUIRE(feed_header(*first, NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+    BOOST_CHECK(!feed_header(*second, NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+    ScopedBlockRequestHint requested_second{NodeId{2}};
+    BOOST_REQUIRE(feed_header(*second, NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+    V1Transport denied{NodeId{3}};
+    ScopedBlockRequestHint requested_third{NodeId{3}};
+    BOOST_CHECK(!feed_header(denied, NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+    first.reset();
+    V1Transport retried{NodeId{4}};
+    BOOST_CHECK(feed_header(retried, NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+    second.reset();
+    V1Transport requested_after_release{NodeId{3}};
+    BOOST_CHECK(feed_header(requested_after_release, NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+}
+
+BOOST_AUTO_TEST_CASE(factor_large_block_receive_budget_lifetime)
+{
+    const uint32_t size{MAX_PROTOCOL_MESSAGE_LENGTH + 1};
+    std::vector<uint8_t> payload(size, 0);
+    uint256 hash;
+    CHash256{}.Write(payload).Finalize(hash);
+    CMessageHeader header{Params().MessageStart(), NetMsgType::BLOCK, size};
+    std::copy_n(hash.begin(), CMessageHeader::CHECKSUM_SIZE, header.pchChecksum);
+    DataStream encoded{};
+    encoded << header;
+
+    {
+        auto first = std::make_unique<V1Transport>(NodeId{1});
+        std::span<const uint8_t> header_bytes{UCharCast(encoded.data()), encoded.size()};
+        BOOST_REQUIRE(first->ReceivedBytes(header_bytes));
+        std::span<const uint8_t> payload_bytes{payload};
+        BOOST_REQUIRE(first->ReceivedBytes(payload_bytes));
+        BOOST_REQUIRE(first->ReceivedMessageComplete());
+        bool rejected{false};
+        CNetMessage held{first->GetReceivedMessage({}, rejected)};
+        BOOST_CHECK(!rejected);
+        first.reset();
+
+        ScopedBlockRequestHint requested_second{NodeId{2}};
+        V1Transport second{NodeId{2}};
+        header_bytes = {UCharCast(encoded.data()), encoded.size()};
+        BOOST_REQUIRE(second.ReceivedBytes(header_bytes));
+        V1Transport denied{NodeId{3}};
+        header_bytes = {UCharCast(encoded.data()), encoded.size()};
+        BOOST_CHECK(!denied.ReceivedBytes(header_bytes));
+        // The first slot remains held by the queued message, not its transport.
+    }
+
+    V1Transport available{NodeId{4}};
+    std::span<const uint8_t> header_bytes{UCharCast(encoded.data()), encoded.size()};
+    BOOST_CHECK(available.ReceivedBytes(header_bytes));
+}
+
+BOOST_AUTO_TEST_CASE(factor_v1_large_block_transport_roundtrip)
+{
+    CSerializedNetMsg outgoing;
+    outgoing.m_type = NetMsgType::BLOCK;
+    outgoing.data.assign(MAX_PROTOCOL_MESSAGE_LENGTH + 1, 0x42);
+    BOOST_REQUIRE(outgoing.m_large_block_send_lease.TryAcquire(outgoing.data.capacity()));
+    V1Transport sender{NodeId{7}};
+    V1Transport receiver{NodeId{8}};
+    BOOST_REQUIRE(sender.SetMessageToSend(outgoing));
+
+    auto [header, header_more, header_type] = sender.GetBytesToSend(false);
+    std::span<const uint8_t> incoming{header};
+    BOOST_REQUIRE(receiver.ReceivedBytes(incoming));
+    BOOST_CHECK(incoming.empty());
+    sender.MarkBytesSent(header.size());
+
+    auto [payload, payload_more, payload_type] = sender.GetBytesToSend(false);
+    incoming = payload;
+    BOOST_REQUIRE(receiver.ReceivedBytes(incoming));
+    BOOST_CHECK(incoming.empty());
+    sender.MarkBytesSent(payload.size());
+
+    BOOST_REQUIRE(receiver.ReceivedMessageComplete());
+    bool rejected{false};
+    CNetMessage received{receiver.GetReceivedMessage({}, rejected)};
+    BOOST_CHECK(!rejected);
+    BOOST_CHECK_EQUAL(received.m_type, NetMsgType::BLOCK);
+    BOOST_CHECK_EQUAL(received.m_message_size, MAX_PROTOCOL_MESSAGE_LENGTH + 1);
+    BOOST_CHECK_EQUAL(received.m_recv.size(), MAX_PROTOCOL_MESSAGE_LENGTH + 1);
+    BOOST_CHECK(std::ranges::all_of(received.m_recv, [](auto byte) { return byte == std::byte{0x42}; }));
+}
+
+BOOST_AUTO_TEST_CASE(factor_large_block_receive_timeout)
+{
+    DataStream encoded{};
+    encoded << CMessageHeader{Params().MessageStart(), NetMsgType::BLOCK, MAX_PROTOCOL_MESSAGE_LENGTH + 1};
+    V1Transport transport{NodeId{5}};
+    std::span<const uint8_t> bytes{UCharCast(encoded.data()), encoded.size()};
+    BOOST_REQUIRE(transport.ReceivedBytes(bytes));
+    const auto now{NodeClock::now()};
+    BOOST_CHECK(!transport.LargeMessageReceiveTimedOut(now));
+    BOOST_CHECK(transport.LargeMessageReceiveTimedOut(now + LARGE_BLOCK_RECEIVE_IDLE_TIMEOUT + 1s));
+    BOOST_CHECK(transport.LargeMessageReceiveTimedOut(now + TIMEOUT_INTERVAL + 1s));
+
+    const std::array<uint8_t, 1> payload_byte{0};
+    std::span<const uint8_t> payload{payload_byte};
+    BOOST_REQUIRE(transport.ReceivedBytes(payload));
+    BOOST_CHECK(!transport.LargeMessageReceiveTimedOut(NodeClock::now()));
+}
+
+BOOST_AUTO_TEST_CASE(factor_large_block_send_budget_lifetime)
+{
+    LargeBlockSendLease first;
+    LargeBlockSendLease second;
+    LargeBlockSendLease denied;
+    BOOST_REQUIRE(first.TryAcquire(MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH));
+    BOOST_REQUIRE(second.TryAcquire(MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH));
+    BOOST_CHECK(!denied.TryAcquire(1));
+
+    CSerializedNetMsg msg;
+    msg.m_type = NetMsgType::BLOCK;
+    msg.data = {0};
+    msg.m_large_block_send_lease = std::move(first);
+    V1Transport transport{NodeId{6}};
+    BOOST_REQUIRE(transport.SetMessageToSend(msg));
+    BOOST_CHECK(!denied.TryAcquire(1));
+    auto [header_bytes, header_more, header_type] = transport.GetBytesToSend(false);
+    transport.MarkBytesSent(header_bytes.size());
+    auto [payload_bytes, payload_more, payload_type] = transport.GetBytesToSend(false);
+    transport.MarkBytesSent(payload_bytes.size());
+    BOOST_CHECK(denied.TryAcquire(1));
 }
 
 BOOST_AUTO_TEST_CASE(cnode_simple_test)
@@ -1350,10 +1488,7 @@ public:
     void ReceiveVersion()
     {
         auto contents = ReceivePacket(/*aad=*/MakeByteSpan(m_recv_garbage));
-        // Version packets from real BIP324 peers are expected to be empty, despite the fact that
-        // this class supports *sending* non-empty version packets (to test that BIP324 peers
-        // correctly ignore version packet contents).
-        BOOST_CHECK(contents.empty());
+        BOOST_CHECK(std::ranges::equal(contents, std::string_view{"FACTOR-LB1"}));
     }
 
     /** Expect application packet to have been received, with specified short id and payload.
@@ -1413,6 +1548,11 @@ public:
         auto info = m_transport.GetInfo();
         BOOST_CHECK(info.session_id);
         BOOST_CHECK(uint256(MakeUCharSpan(m_cipher.GetSessionID())) == *info.session_id);
+    }
+
+    bool LargeMessageTimedOut(NodeClock::time_point now) const
+    {
+        return m_transport.LargeMessageReceiveTimedOut(now);
     }
 
     /** Introduce a bit error in the data scheduled to be sent. */
@@ -1696,6 +1836,231 @@ BOOST_AUTO_TEST_CASE(v2transport_test)
         auto ret = tester.Interact();
         BOOST_CHECK(!ret);
     }
+}
+
+BOOST_AUTO_TEST_CASE(factor_v2_large_message_fragments)
+{
+    const std::vector<uint8_t> marker{'F', 'A', 'C', 'T', 'O', 'R', '-', 'L', 'B', '1'};
+    // Cross the unfragmented v2 packet ceiling by more than one fragment.
+    std::vector<uint8_t> payload(MAX_V2_PACKET_CONTENTS + MAX_V2_FRAGMENT_PAYLOAD + 1);
+    m_rng.fillrand(MakeWritableByteSpan(payload));
+
+    V2TransportTester tester(m_rng, true);
+    BOOST_REQUIRE(tester.Interact());
+    tester.SendKey();
+    tester.SendGarbage();
+    tester.ReceiveKey();
+    tester.SendGarbageTerm();
+    tester.SendVersion(marker);
+    auto ret = tester.Interact();
+    BOOST_REQUIRE(ret);
+    BOOST_CHECK(ret->empty());
+    tester.ReceiveGarbage();
+    tester.ReceiveVersion();
+
+    for (size_t offset = 0; offset < payload.size(); offset += MAX_V2_FRAGMENT_PAYLOAD) {
+        const size_t chunk = std::min(MAX_V2_FRAGMENT_PAYLOAD, payload.size() - offset);
+        std::vector<uint8_t> fragment(9 + chunk);
+        fragment[0] = 2; // BIP324 short id for block
+        WriteLE32(fragment.data() + 1, payload.size());
+        WriteLE32(fragment.data() + 5, offset);
+        std::copy_n(payload.begin() + offset, chunk, fragment.begin() + 9);
+        tester.SendMessage("factfrag", fragment);
+        ret = tester.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_REQUIRE_EQUAL(ret->size(), offset + chunk == payload.size() ? 1U : 0U);
+    }
+    BOOST_REQUIRE((*ret)[0]);
+    BOOST_CHECK_EQUAL((*ret)[0]->m_type, NetMsgType::BLOCK);
+    BOOST_CHECK(std::ranges::equal((*ret)[0]->m_recv, MakeByteSpan(payload)));
+
+    tester.AddMessage(NetMsgType::BLOCK, payload);
+    const std::vector<uint8_t> ping{1, 2, 3};
+    tester.AddMessage(NetMsgType::PING, ping);
+    ret = tester.Interact();
+    BOOST_REQUIRE(ret);
+    BOOST_CHECK(ret->empty());
+    for (size_t offset = 0; offset < payload.size(); offset += MAX_V2_FRAGMENT_PAYLOAD) {
+        const auto contents = tester.ReceivePacket();
+        BOOST_REQUIRE(contents.size() >= 22);
+        BOOST_CHECK_EQUAL(contents[0], 0U);
+        BOOST_CHECK(std::ranges::equal(std::span{contents}.subspan(1, 8), std::string_view{"factfrag"}));
+        BOOST_CHECK_EQUAL(contents[13], 2U);
+        BOOST_CHECK_EQUAL(ReadLE32(contents.data() + 14), payload.size());
+        BOOST_CHECK_EQUAL(ReadLE32(contents.data() + 18), offset);
+        const size_t chunk = std::min(MAX_V2_FRAGMENT_PAYLOAD, payload.size() - offset);
+        BOOST_CHECK(std::ranges::equal(std::span{contents}.subspan(22), std::span{payload}.subspan(offset, chunk)));
+    }
+    // The sender must finish the final fragment and then advance to the next queued message.
+    tester.ReceiveMessage(uint8_t{18}, ping);
+}
+
+BOOST_AUTO_TEST_CASE(factor_v2_max_serialized_message)
+{
+    const std::vector<uint8_t> marker{'F', 'A', 'C', 'T', 'O', 'R', '-', 'L', 'B', '1'};
+    constexpr uint32_t total = MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH;
+    static_assert(total % MAX_V2_FRAGMENT_PAYLOAD == 0);
+    std::vector<uint8_t> expected(total);
+
+    V2TransportTester tester(m_rng, true);
+    BOOST_REQUIRE(tester.Interact());
+    tester.SendKey();
+    tester.SendGarbage();
+    tester.ReceiveKey();
+    tester.SendGarbageTerm();
+    tester.SendVersion(marker);
+    auto ret = tester.Interact();
+    BOOST_REQUIRE(ret);
+    BOOST_CHECK(ret->empty());
+    tester.ReceiveGarbage();
+    tester.ReceiveVersion();
+
+    for (uint32_t offset = 0; offset < total; offset += MAX_V2_FRAGMENT_PAYLOAD) {
+        const uint8_t pattern = offset / MAX_V2_FRAGMENT_PAYLOAD;
+        std::fill_n(expected.begin() + offset, MAX_V2_FRAGMENT_PAYLOAD, pattern);
+        std::vector<uint8_t> fragment(9 + MAX_V2_FRAGMENT_PAYLOAD, pattern);
+        fragment[0] = 2;
+        WriteLE32(fragment.data() + 1, total);
+        WriteLE32(fragment.data() + 5, offset);
+        tester.SendMessage("factfrag", fragment);
+        ret = tester.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_REQUIRE_EQUAL(ret->size(), offset + MAX_V2_FRAGMENT_PAYLOAD == total ? 1U : 0U);
+    }
+    BOOST_REQUIRE((*ret)[0]);
+    BOOST_CHECK_EQUAL((*ret)[0]->m_type, NetMsgType::BLOCK);
+    BOOST_CHECK_EQUAL((*ret)[0]->m_message_size, total);
+    BOOST_CHECK_EQUAL((*ret)[0]->m_raw_message_size,
+                      total + (total / MAX_V2_FRAGMENT_PAYLOAD) *
+                      (1 + CMessageHeader::MESSAGE_TYPE_SIZE + 9 + BIP324Cipher::EXPANSION));
+    BOOST_CHECK(std::ranges::equal((*ret)[0]->m_recv, MakeByteSpan(expected)));
+    // The malformed-fragment test separately rejects an authenticated 80,000,001-byte total.
+}
+
+BOOST_AUTO_TEST_CASE(factor_v2_large_message_rejects_malformed_fragments)
+{
+    const std::vector<uint8_t> marker{'F', 'A', 'C', 'T', 'O', 'R', '-', 'L', 'B', '1'};
+    constexpr uint32_t total = MAX_V2_PACKET_CONTENTS + 1;
+    const auto make_fragment = [](uint8_t id, uint32_t declared_total, uint32_t offset, size_t chunk_size) {
+        std::vector<uint8_t> fragment(9 + chunk_size, 0x5a);
+        fragment[0] = id;
+        WriteLE32(fragment.data() + 1, declared_total);
+        WriteLE32(fragment.data() + 5, offset);
+        return fragment;
+    };
+    const auto negotiate = [&](V2TransportTester& tester, bool large_extension) {
+        BOOST_REQUIRE(tester.Interact());
+        tester.SendKey();
+        tester.SendGarbage();
+        tester.ReceiveKey();
+        tester.SendGarbageTerm();
+        if (large_extension) tester.SendVersion(marker);
+        else tester.SendVersion();
+        auto ret = tester.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_CHECK(ret->empty());
+        tester.ReceiveGarbage();
+        tester.ReceiveVersion();
+    };
+
+    // Each case creates a fresh transport. All malformed authenticated frames
+    // disconnect rather than surfacing a partial block to validation.
+    for (int mode = 0; mode < 9; ++mode) {
+        V2TransportTester tester(m_rng, true);
+        negotiate(tester, mode != 0);
+        auto first = make_fragment(2, total, 0, MAX_V2_FRAGMENT_PAYLOAD);
+        if (mode == 1) WriteLE32(first.data() + 5, 1); // nonzero first offset
+        if (mode == 2) WriteLE32(first.data() + 1, MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH + 1);
+        if (mode == 3) first[0] = 21; // tx is not a block-family message
+        if (mode == 4) first.pop_back(); // short nonfinal fragment
+        tester.SendMessage("factfrag", first);
+        if (mode <= 4) {
+            BOOST_CHECK(!tester.Interact());
+            continue;
+        }
+        auto ret = tester.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_CHECK(ret->empty());
+        const auto now = NodeClock::now();
+        BOOST_CHECK(!tester.LargeMessageTimedOut(now));
+        BOOST_CHECK(tester.LargeMessageTimedOut(now + LARGE_BLOCK_RECEIVE_IDLE_TIMEOUT + 1s));
+        if (mode == 8) {
+            tester.SendMessage("ping", {}); // application packet interleaved with fragments
+        } else {
+            auto second = make_fragment(2, total, MAX_V2_FRAGMENT_PAYLOAD, MAX_V2_FRAGMENT_PAYLOAD);
+            if (mode == 5) WriteLE32(second.data() + 1, total + 1);
+            if (mode == 6) WriteLE32(second.data() + 5, 0); // overlapping offset
+            if (mode == 7) second[0] = 3; // changed block-family type
+            tester.SendMessage("factfrag", second);
+        }
+        BOOST_CHECK(!tester.Interact());
+    }
+
+    // Disconnecting a stalled partial receiver releases its global lease.
+    {
+        V2TransportTester stalled(m_rng, true);
+        negotiate(stalled, true);
+        const auto first = make_fragment(2, total, 0, MAX_V2_FRAGMENT_PAYLOAD);
+        stalled.SendMessage("factfrag", first);
+        auto ret = stalled.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_CHECK(ret->empty());
+
+        V2TransportTester denied(m_rng, true);
+        negotiate(denied, true);
+        denied.SendMessage("factfrag", first);
+        BOOST_CHECK(!denied.Interact());
+    }
+    {
+        V2TransportTester available(m_rng, true);
+        negotiate(available, true);
+        available.SendMessage("factfrag", make_fragment(2, total, 0, MAX_V2_FRAGMENT_PAYLOAD));
+        auto ret = available.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_CHECK(ret->empty());
+    }
+
+    // An oversized authenticated decoy uses a slot only while being received.
+    // It must release the slot immediately because it has no application message.
+    V2TransportTester decoy(m_rng, true);
+    negotiate(decoy, false);
+    const std::vector<uint8_t> decoy_bytes(MAX_PROTOCOL_MESSAGE_LENGTH + 2);
+    decoy.SendPacket(decoy_bytes, {}, true);
+    auto ret = decoy.Interact();
+    BOOST_REQUIRE(ret);
+    BOOST_CHECK(ret->empty());
+    {
+        V2TransportTester after_decoy(m_rng, true);
+        negotiate(after_decoy, true);
+        after_decoy.SendMessage("factfrag", make_fragment(2, total, 0, MAX_V2_FRAGMENT_PAYLOAD));
+        ret = after_decoy.Interact();
+        BOOST_REQUIRE(ret);
+        BOOST_CHECK(ret->empty());
+    }
+
+    // A short-id block only one byte over the ordinary payload limit still
+    // holds a lease when queued for processing, even with a baseline v2 peer.
+    V2TransportTester baseline(m_rng, true);
+    negotiate(baseline, false);
+    const std::vector<uint8_t> medium_block(MAX_PROTOCOL_MESSAGE_LENGTH + 1);
+    baseline.SendMessage(uint8_t{2}, medium_block);
+    auto held = baseline.Interact();
+    BOOST_REQUIRE(held);
+    BOOST_REQUIRE_EQUAL(held->size(), 1U);
+    BOOST_REQUIRE((*held)[0]);
+    {
+        V2TransportTester denied(m_rng, true);
+        negotiate(denied, true);
+        denied.SendMessage("factfrag", make_fragment(2, total, 0, MAX_V2_FRAGMENT_PAYLOAD));
+        BOOST_CHECK(!denied.Interact());
+    }
+    held.reset();
+    V2TransportTester after_queue(m_rng, true);
+    negotiate(after_queue, true);
+    after_queue.SendMessage("factfrag", make_fragment(2, total, 0, MAX_V2_FRAGMENT_PAYLOAD));
+    ret = after_queue.Interact();
+    BOOST_REQUIRE(ret);
+    BOOST_CHECK(ret->empty());
 }
 
 BOOST_AUTO_TEST_CASE(private_broadcast_version_does_not_update_addrman_services)

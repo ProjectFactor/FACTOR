@@ -220,7 +220,9 @@ class EncryptedP2PState:
             # decoy packets have contents = None. v2 handshake is complete only when version packet
             # (can be empty with contents = b"") with contents != None is received.
             if contents is not None:
-                assert_equal(contents, b"")  # currently TestNode sends an empty version packet
+                # FACTOR nodes advertise the exact large-message extension;
+                # this test peer keeps its outgoing version packet empty.
+                assert_equal(contents, b"FACTOR-LB1")
                 self.tried_v2_handshake = True
                 return processed_length, True
             response = response[length:]

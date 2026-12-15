@@ -47,6 +47,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class AddrMan;
@@ -64,11 +65,18 @@ inline constexpr auto FEELER_INTERVAL = 2min;
 inline constexpr auto EXTRA_BLOCK_RELAY_ONLY_PEER_INTERVAL = 5min;
 /** Maximum length of ordinary incoming protocol messages. */
 inline constexpr unsigned int MAX_PROTOCOL_MESSAGE_LENGTH = 4 * 1000 * 1000;
-/** FACTOR block relay messages may carry a serialized block up to this size.
- * A global large-message receive budget is required before enabling the daemon. */
+/** FACTOR block relay messages may carry a serialized block up to this size. */
 inline constexpr unsigned int MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH = MAX_BLOCK_SERIALIZED_SIZE;
-/** The v2 packet length field is 3 bytes; larger messages require a future protocol solution. */
+/** One requested-peer and one unsolicited large block may be received, queued, or processed. */
+inline constexpr unsigned int MAX_CONCURRENT_LARGE_BLOCK_RECEIVES = 2;
+/** Limit serialized large block messages queued or being sent across all peers. */
+inline constexpr size_t MAX_LARGE_BLOCK_SEND_BUFFER_BYTES = 2 * size_t{MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH};
+/** A partial large block must make progress; very slow legitimate peers may disconnect. */
+inline constexpr std::chrono::seconds LARGE_BLOCK_RECEIVE_IDLE_TIMEOUT{60};
+/** BIP324's three-byte packet length limit. FACTOR large messages use negotiated fragments. */
 inline constexpr size_t MAX_V2_PACKET_CONTENTS = (size_t{1} << (8 * BIP324Cipher::LENGTH_LEN)) - 1;
+/** Keep each authenticated large-message fragment small enough to bound per-peer packet buffers. */
+inline constexpr size_t MAX_V2_FRAGMENT_PAYLOAD = 1'000'000;
 
 inline constexpr unsigned int GetMaxProtocolMessageLength(std::string_view message_type) noexcept
 {
@@ -123,6 +131,9 @@ inline constexpr bool DEFAULT_V2_TRANSPORT{false};
 
 typedef int64_t NodeId;
 
+/** Priority hint for large-block receive admission, maintained by PeerManager. */
+void SetPeerHasBlockRequests(NodeId nodeid, bool has_requests);
+
 struct AddedNodeParams {
     std::string m_added_node;
     bool m_use_v2transport;
@@ -137,6 +148,22 @@ struct AddedNodeInfo {
 
 class CNodeStats;
 class CClientUIInterface;
+
+class LargeBlockSendLease
+{
+    size_t m_bytes{0};
+
+public:
+    LargeBlockSendLease() = default;
+    ~LargeBlockSendLease();
+    LargeBlockSendLease(const LargeBlockSendLease&) = delete;
+    LargeBlockSendLease& operator=(const LargeBlockSendLease&) = delete;
+    LargeBlockSendLease(LargeBlockSendLease&& other) noexcept : m_bytes{std::exchange(other.m_bytes, 0)} {}
+    LargeBlockSendLease& operator=(LargeBlockSendLease&& other) noexcept;
+
+    bool TryAcquire(size_t bytes) noexcept;
+    void Release() noexcept;
+};
 
 struct CSerializedNetMsg {
     CSerializedNetMsg() = default;
@@ -156,6 +183,7 @@ struct CSerializedNetMsg {
 
     std::vector<unsigned char> data;
     std::string m_type;
+    LargeBlockSendLease m_large_block_send_lease;
 
     /** Compute total memory usage of this object (own memory + any dynamic memory). */
     size_t GetMemoryUsage() const noexcept;
@@ -254,6 +282,25 @@ public:
  * Ideally it should only contain receive time, payload,
  * type and size.
  */
+class LargeBlockReceiveLease
+{
+    bool m_held{false};
+    bool m_unsolicited{false};
+
+public:
+    LargeBlockReceiveLease() = default;
+    ~LargeBlockReceiveLease();
+    LargeBlockReceiveLease(const LargeBlockReceiveLease&) = delete;
+    LargeBlockReceiveLease& operator=(const LargeBlockReceiveLease&) = delete;
+    LargeBlockReceiveLease(LargeBlockReceiveLease&& other) noexcept
+        : m_held{std::exchange(other.m_held, false)}, m_unsolicited{std::exchange(other.m_unsolicited, false)} {}
+    LargeBlockReceiveLease& operator=(LargeBlockReceiveLease&& other) noexcept;
+
+    bool TryAcquire(bool has_block_request) noexcept;
+    void Release() noexcept;
+    bool Held() const noexcept { return m_held; }
+};
+
 class CNetMessage
 {
 public:
@@ -263,6 +310,7 @@ public:
     uint32_t m_message_size{0};          //!< size of the payload
     uint32_t m_raw_message_size{0};      //!< used wire size of the message (including header/checksum)
     std::string m_type;
+    LargeBlockReceiveLease m_large_block_receive_lease;
 
     explicit CNetMessage(DataStream&& recv_in) : m_recv(std::move(recv_in)) {}
     // Only one CNetMessage object will exist for the same message on either
@@ -287,6 +335,8 @@ public:
     {
         TransportProtocolType transport_type;
         std::optional<uint256> session_id;
+        /** Both sides explicitly negotiated FACTOR's large-message v2 extension. */
+        bool large_v2_messages{false};
     };
 
     /** Retrieve information about this transport. */
@@ -314,6 +364,7 @@ public:
      * returned by ReceivedBytes) the transport is not in an inconsistent state.
      */
     virtual CNetMessage GetReceivedMessage(NodeClock::time_point time, bool& reject_message) = 0;
+    virtual bool LargeMessageReceiveTimedOut(NodeClock::time_point now) const noexcept = 0;
 
     // 2. Sending side functions, for converting messages into bytes to be sent over the wire.
 
@@ -406,6 +457,9 @@ private:
     DataStream vRecv GUARDED_BY(m_recv_mutex){}; // received message data
     unsigned int nHdrPos GUARDED_BY(m_recv_mutex);
     unsigned int nDataPos GUARDED_BY(m_recv_mutex);
+    LargeBlockReceiveLease m_large_block_receive_lease GUARDED_BY(m_recv_mutex);
+    NodeClock::time_point m_large_message_started GUARDED_BY(m_recv_mutex){NodeClock::epoch};
+    NodeClock::time_point m_large_message_last_progress GUARDED_BY(m_recv_mutex){NodeClock::epoch};
 
     const uint256& GetMessageHash() const EXCLUSIVE_LOCKS_REQUIRED(m_recv_mutex);
     int readHeader(std::span<const uint8_t> msg_bytes) EXCLUSIVE_LOCKS_REQUIRED(m_recv_mutex);
@@ -413,6 +467,9 @@ private:
 
     void Reset() EXCLUSIVE_LOCKS_REQUIRED(m_recv_mutex) {
         AssertLockHeld(m_recv_mutex);
+        m_large_block_receive_lease.Release();
+        m_large_message_started = NodeClock::epoch;
+        m_large_message_last_progress = NodeClock::epoch;
         vRecv.clear();
         hdrbuf.clear();
         hdrbuf.resize(24);
@@ -466,6 +523,7 @@ public:
     }
 
     CNetMessage GetReceivedMessage(NodeClock::time_point time, bool& reject_message) override EXCLUSIVE_LOCKS_REQUIRED(!m_recv_mutex);
+    bool LargeMessageReceiveTimedOut(NodeClock::time_point now) const noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_recv_mutex);
 
     bool SetMessageToSend(CSerializedNetMsg& msg) noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_send_mutex);
     BytesToSend GetBytesToSend(bool have_next_message) const noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_send_mutex);
@@ -477,10 +535,10 @@ public:
 class V2Transport final : public Transport
 {
 private:
-    /** Contents of the version packet to send. BIP324 stipulates that senders should leave this
-     *  empty, and receivers should ignore it. Future extensions can change what is sent as long as
-     *  an empty version packet contents is interpreted as no extensions supported. */
-    static constexpr std::array<std::byte, 0> VERSION_CONTENTS = {};
+    /** FACTOR-specific BIP324 version-packet capability. Empty/unknown contents mean baseline v2. */
+    static constexpr std::array<std::byte, 10> VERSION_CONTENTS = {
+        std::byte{'F'}, std::byte{'A'}, std::byte{'C'}, std::byte{'T'}, std::byte{'O'},
+        std::byte{'R'}, std::byte{'-'}, std::byte{'L'}, std::byte{'B'}, std::byte{'1'}};
 
     /** The length of the V1 prefix to match bytes initially received by responders with to
      *  determine if their peer is speaking V1 or V2. */
@@ -620,6 +678,16 @@ private:
     std::vector<uint8_t> m_recv_aad GUARDED_BY(m_recv_mutex);
     /** Buffer to put decrypted contents in, for converting to CNetMessage. */
     std::vector<uint8_t> m_recv_decode_buffer GUARDED_BY(m_recv_mutex);
+    /** Set after an authenticated peer version packet; also read by the sender. */
+    std::atomic_bool m_peer_large_v2_messages{false};
+    /** One in-order large block-family message being assembled from authenticated packets. */
+    DataStream m_recv_fragment_data GUARDED_BY(m_recv_mutex){};
+    std::string m_recv_fragment_type GUARDED_BY(m_recv_mutex);
+    uint32_t m_recv_fragment_total GUARDED_BY(m_recv_mutex){0};
+    uint32_t m_recv_fragment_raw_size GUARDED_BY(m_recv_mutex){0};
+    LargeBlockReceiveLease m_large_block_receive_lease GUARDED_BY(m_recv_mutex);
+    NodeClock::time_point m_large_message_started GUARDED_BY(m_recv_mutex){NodeClock::epoch};
+    NodeClock::time_point m_large_message_last_progress GUARDED_BY(m_recv_mutex){NodeClock::epoch};
     /** Current receiver state. */
     RecvState m_recv_state GUARDED_BY(m_recv_mutex);
 
@@ -628,6 +696,10 @@ private:
     mutable Mutex m_send_mutex ACQUIRED_AFTER(m_recv_mutex);
     /** The send buffer; meaning is determined by m_send_state. */
     std::vector<uint8_t> m_send_buffer GUARDED_BY(m_send_mutex);
+    LargeBlockSendLease m_large_block_send_lease GUARDED_BY(m_send_mutex);
+    /** Original payload stays owned by the transport until its last fragment is sent. */
+    CSerializedNetMsg m_fragment_to_send GUARDED_BY(m_send_mutex);
+    size_t m_send_fragment_offset GUARDED_BY(m_send_mutex){0};
     /** How many bytes from the send buffer have been sent so far. */
     uint32_t m_send_pos GUARDED_BY(m_send_mutex) {0};
     /** The garbage sent, or to be sent (MAYBE_V1 and AWAITING_KEY state only). */
@@ -657,6 +729,10 @@ private:
     bool ProcessReceivedGarbageBytes() noexcept EXCLUSIVE_LOCKS_REQUIRED(m_recv_mutex);
     /** Process bytes in m_recv_buffer, while in VERSION/APP state. */
     bool ProcessReceivedPacketBytes() noexcept EXCLUSIVE_LOCKS_REQUIRED(m_recv_mutex);
+    /** Append one authenticated, strictly ordered FACTOR fragment. */
+    bool ProcessReceivedFragment(std::span<const uint8_t> payload) noexcept EXCLUSIVE_LOCKS_REQUIRED(m_recv_mutex);
+    /** Encrypt the next fragment of the currently held large message. */
+    void PrepareNextFragment() noexcept EXCLUSIVE_LOCKS_REQUIRED(m_send_mutex);
 
 public:
     static constexpr uint32_t MAX_GARBAGE_LEN = 4095;
@@ -675,6 +751,7 @@ public:
     bool ReceivedMessageComplete() const noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_recv_mutex);
     bool ReceivedBytes(std::span<const uint8_t>& msg_bytes) noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_recv_mutex, !m_send_mutex);
     CNetMessage GetReceivedMessage(NodeClock::time_point time, bool& reject_message) noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_recv_mutex);
+    bool LargeMessageReceiveTimedOut(NodeClock::time_point now) const noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_recv_mutex);
 
     // Send side functions.
     bool SetMessageToSend(CSerializedNetMsg& msg) noexcept override EXCLUSIVE_LOCKS_REQUIRED(!m_send_mutex);

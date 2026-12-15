@@ -1322,6 +1322,7 @@ void PeerManagerImpl::RemoveBlockRequest(const uint256& hash, std::optional<Node
             state.m_downloading_since = std::max(state.m_downloading_since, GetTime<std::chrono::microseconds>());
         }
         state.vBlocksInFlight.erase(list_it);
+        SetPeerHasBlockRequests(node_id, !state.vBlocksInFlight.empty());
 
         if (state.vBlocksInFlight.empty()) {
             // Last validated block on the queue for this peer was received.
@@ -1363,6 +1364,7 @@ bool PeerManagerImpl::BlockRequested(NodeId nodeid, const CBlockIndex& block, st
         m_peers_downloading_from++;
     }
     auto itInFlight = mapBlocksInFlight.insert(std::make_pair(hash, std::make_pair(nodeid, it)));
+    SetPeerHasBlockRequests(nodeid, true);
     if (pit) {
         *pit = &itInFlight->second.second;
     }
@@ -1704,6 +1706,7 @@ void PeerManagerImpl::UpdateLastBlockAnnounceTime(NodeId node, int64_t time_in_s
 void PeerManagerImpl::InitializeNode(const CNode& node, ServiceFlags our_services)
 {
     NodeId nodeid = node.GetId();
+    SetPeerHasBlockRequests(nodeid, false);
     {
         LOCK(cs_main); // For m_node_states
         m_node_states.try_emplace(m_node_states.end(), nodeid);
@@ -1777,6 +1780,7 @@ void PeerManagerImpl::ReattemptPrivateBroadcast(CScheduler& scheduler)
 void PeerManagerImpl::FinalizeNode(const CNode& node)
 {
     NodeId nodeid = node.GetId();
+    SetPeerHasBlockRequests(nodeid, false);
     {
     LOCK(cs_main);
     {
@@ -2117,7 +2121,10 @@ util::Expected<void, std::string> PeerManagerImpl::FetchBlock(NodeId peer_id, co
         return true;
     });
 
-    if (!success) return util::Unexpected{"Peer not fully connected"};
+    if (!success) {
+        RemoveBlockRequest(hash, peer_id);
+        return util::Unexpected{"Peer not fully connected"};
+    }
 
     LogDebug(BCLog::NET, "Requesting block %s from peer=%d\n",
                  hash.ToString(), peer_id);

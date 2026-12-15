@@ -44,15 +44,120 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 TRACEPOINT_SEMAPHORE(net, closed_connection);
 TRACEPOINT_SEMAPHORE(net, evicted_inbound_connection);
 TRACEPOINT_SEMAPHORE(net, inbound_connection);
 TRACEPOINT_SEMAPHORE(net, outbound_connection);
 TRACEPOINT_SEMAPHORE(net, outbound_message);
+
+namespace {
+std::mutex g_large_block_receive_mutex;
+unsigned int g_large_block_receives{0};
+unsigned int g_requested_large_block_receives{0};
+unsigned int g_unsolicited_large_block_receives{0};
+std::mutex g_block_request_hints_mutex;
+std::unordered_set<NodeId> g_peers_with_block_requests;
+std::atomic<size_t> g_large_block_send_bytes{0};
+
+bool HasPeerBlockRequests(NodeId nodeid)
+{
+    const std::lock_guard lock{g_block_request_hints_mutex};
+    return g_peers_with_block_requests.contains(nodeid);
+}
+}
+
+void SetPeerHasBlockRequests(NodeId nodeid, bool has_requests)
+{
+    const std::lock_guard lock{g_block_request_hints_mutex};
+    if (has_requests) {
+        g_peers_with_block_requests.insert(nodeid);
+    } else {
+        g_peers_with_block_requests.erase(nodeid);
+    }
+}
+
+LargeBlockSendLease::~LargeBlockSendLease() { Release(); }
+
+LargeBlockSendLease& LargeBlockSendLease::operator=(LargeBlockSendLease&& other) noexcept
+{
+    if (this != &other) {
+        Release();
+        m_bytes = std::exchange(other.m_bytes, 0);
+    }
+    return *this;
+}
+
+bool LargeBlockSendLease::TryAcquire(size_t bytes) noexcept
+{
+    if (m_bytes != 0) return m_bytes == bytes;
+    if (bytes == 0) return true;
+    auto in_use = g_large_block_send_bytes.load(std::memory_order_relaxed);
+    while (in_use <= MAX_LARGE_BLOCK_SEND_BUFFER_BYTES &&
+           bytes <= MAX_LARGE_BLOCK_SEND_BUFFER_BYTES - in_use) {
+        if (g_large_block_send_bytes.compare_exchange_weak(in_use, in_use + bytes,
+                                                           std::memory_order_relaxed)) {
+            m_bytes = bytes;
+            return true;
+        }
+    }
+    return false;
+}
+
+void LargeBlockSendLease::Release() noexcept
+{
+    const auto bytes = std::exchange(m_bytes, 0);
+    if (bytes == 0) return;
+    const auto previous = g_large_block_send_bytes.fetch_sub(bytes, std::memory_order_relaxed);
+    assert(previous >= bytes);
+}
+
+LargeBlockReceiveLease::~LargeBlockReceiveLease() { Release(); }
+
+LargeBlockReceiveLease& LargeBlockReceiveLease::operator=(LargeBlockReceiveLease&& other) noexcept
+{
+    if (this != &other) {
+        Release();
+        m_held = std::exchange(other.m_held, false);
+        m_unsolicited = std::exchange(other.m_unsolicited, false);
+    }
+    return *this;
+}
+
+bool LargeBlockReceiveLease::TryAcquire(bool has_block_request) noexcept
+{
+    if (m_held) return true;
+    const std::lock_guard lock{g_large_block_receive_mutex};
+    if (g_large_block_receives == MAX_CONCURRENT_LARGE_BLOCK_RECEIVES ||
+        (has_block_request && g_requested_large_block_receives != 0) ||
+        (!has_block_request && g_unsolicited_large_block_receives != 0)) return false;
+    ++g_large_block_receives;
+    m_unsolicited = !has_block_request;
+    if (m_unsolicited) ++g_unsolicited_large_block_receives;
+    else ++g_requested_large_block_receives;
+    m_held = true;
+    return true;
+}
+
+void LargeBlockReceiveLease::Release() noexcept
+{
+    if (!std::exchange(m_held, false)) return;
+    const std::lock_guard lock{g_large_block_receive_mutex};
+    assert(g_large_block_receives > 0);
+    --g_large_block_receives;
+    if (std::exchange(m_unsolicited, false)) {
+        assert(g_unsolicited_large_block_receives == 1);
+        --g_unsolicited_large_block_receives;
+    } else {
+        assert(g_requested_large_block_receives == 1);
+        --g_requested_large_block_receives;
+    }
+}
 
 /** Maximum number of block-relay-only anchor connections */
 static constexpr size_t MAX_BLOCK_RELAY_ONLY_ANCHORS = 2;
@@ -774,6 +879,16 @@ int V1Transport::readHeader(std::span<const uint8_t> msg_bytes)
         LogDebug(BCLog::NET, "Header error: Size too large (%s, %u bytes), peer=%d\n", SanitizeString(hdr.GetMessageType()), hdr.nMessageSize, m_node_id);
         return -1;
     }
+    if (hdr.nMessageSize > MAX_PROTOCOL_MESSAGE_LENGTH) {
+        // The v1 header has no block hash. Reserve one slot for peers with
+        // an outstanding block request and one for unsolicited announcements.
+        if (!m_large_block_receive_lease.TryAcquire(HasPeerBlockRequests(m_node_id))) {
+            LogDebug(BCLog::NET, "Header error: large-block receive budget exhausted, peer=%d\n", m_node_id);
+            return -1;
+        }
+        m_large_message_started = NodeClock::now();
+        m_large_message_last_progress = m_large_message_started;
+    }
 
     // switch state to reading message data
     in_data = true;
@@ -795,8 +910,20 @@ int V1Transport::readData(std::span<const uint8_t> msg_bytes)
     hasher.Write(msg_bytes.first(nCopy));
     memcpy(&vRecv[nDataPos], msg_bytes.data(), nCopy);
     nDataPos += nCopy;
+    if (nCopy != 0 && m_large_block_receive_lease.Held()) {
+        m_large_message_last_progress = NodeClock::now();
+    }
 
     return nCopy;
+}
+
+bool V1Transport::LargeMessageReceiveTimedOut(NodeClock::time_point now) const noexcept
+{
+    AssertLockNotHeld(m_recv_mutex);
+    LOCK(m_recv_mutex);
+    return m_large_block_receive_lease.Held() && !CompleteInternal() &&
+           (now > m_large_message_last_progress + LARGE_BLOCK_RECEIVE_IDLE_TIMEOUT ||
+            now > m_large_message_started + TIMEOUT_INTERVAL);
 }
 
 const uint256& V1Transport::GetMessageHash() const
@@ -816,6 +943,7 @@ CNetMessage V1Transport::GetReceivedMessage(NodeClock::time_point time, bool& re
     // decompose a single CNetMessage from the TransportDeserializer
     LOCK(m_recv_mutex);
     CNetMessage msg(std::move(vRecv));
+    msg.m_large_block_receive_lease = std::move(m_large_block_receive_lease);
 
     // store message type string, time, and sizes
     msg.m_type = hdr.GetMessageType();
@@ -902,9 +1030,14 @@ void V1Transport::MarkBytesSent(size_t bytes_sent) noexcept
         // We're done sending a message's header. Switch to sending its data bytes.
         m_sending_header = false;
         m_bytes_sent = 0;
+        if (m_message_to_send.data.empty()) {
+            ClearShrink(m_message_to_send.data);
+            m_message_to_send.m_large_block_send_lease.Release();
+        }
     } else if (!m_sending_header && m_bytes_sent == m_message_to_send.data.size()) {
         // We're done sending a message's data. Wipe the data vector to reduce memory consumption.
         ClearShrink(m_message_to_send.data);
+        m_message_to_send.m_large_block_send_lease.Release();
         m_bytes_sent = 0;
     }
 }
@@ -1229,6 +1362,18 @@ bool V2Transport::ProcessReceivedPacketBytes() noexcept
             LogDebug(BCLog::NET, "V2 transport error: packet too large (%u bytes), peer=%d\n", m_recv_len, m_nodeid);
             return false;
         }
+        // The command is encrypted. Reserve a global large-message slot before
+        // receiving any packet that might hold more than an ordinary message.
+        if (m_recv_state == RecvState::APP &&
+            m_recv_len > 1 + MAX_PROTOCOL_MESSAGE_LENGTH &&
+            !m_large_block_receive_lease.Held()) {
+            if (!m_large_block_receive_lease.TryAcquire(HasPeerBlockRequests(m_nodeid))) {
+                LogDebug(BCLog::NET, "V2 transport error: large-block receive budget exhausted, peer=%d\n", m_nodeid);
+                return false;
+            }
+            m_large_message_started = NodeClock::now();
+            m_large_message_last_progress = m_large_message_started;
+        }
     } else if (m_recv_buffer.size() > BIP324Cipher::LENGTH_LEN && m_recv_buffer.size() == m_recv_len + BIP324Cipher::EXPANSION) {
         // Ciphertext received, decrypt it into m_recv_decode_buffer.
         // Note that it is impossible to reach this branch without hitting the branch above first,
@@ -1254,18 +1399,37 @@ bool V2Transport::ProcessReceivedPacketBytes() noexcept
         if (!ignore) {
             switch (m_recv_state) {
             case RecvState::VERSION:
-                // Version message received; transition to application phase. The contents is
-                // ignored, but can be used for future extensions.
+                // Unknown and empty version contents retain baseline BIP324 behavior.
+                m_peer_large_v2_messages.store(
+                    std::ranges::equal(MakeByteSpan(m_recv_decode_buffer), VERSION_CONTENTS),
+                    std::memory_order_release);
                 SetReceiveState(RecvState::APP);
                 break;
             case RecvState::APP:
-                // Application message decrypted correctly. It can be extracted using GetMessage().
-                SetReceiveState(RecvState::APP_READY);
+                // FACTOR fragments are transport-internal and only become an application
+                // message after the complete authenticated payload is assembled.
+                {
+                    std::span<const uint8_t> contents{m_recv_decode_buffer};
+                    const auto msg_type = GetMessageType(contents);
+                    if (msg_type && *msg_type == "factfrag") {
+                        if (!m_peer_large_v2_messages.load(std::memory_order_acquire) || !ProcessReceivedFragment(contents)) return false;
+                    } else {
+                        if (m_recv_fragment_total != 0) {
+                            LogDebug(BCLog::NET, "V2 transport error: interleaved large message, peer=%d\n", m_nodeid);
+                            return false;
+                        }
+                        SetReceiveState(RecvState::APP_READY);
+                    }
+                }
                 break;
             default:
                 // Any other state is invalid (this function should not have been called).
                 Assume(false);
             }
+        } else if (m_recv_state == RecvState::APP && m_recv_fragment_total == 0) {
+            // A large authenticated decoy has no application message to carry
+            // its pre-decryption receive lease into the processing queue.
+            m_large_block_receive_lease.Release();
         }
         // Wipe the receive buffer where the next packet will be received into.
         ClearShrink(m_recv_buffer);
@@ -1275,6 +1439,44 @@ bool V2Transport::ProcessReceivedPacketBytes() noexcept
         // We either have less than 3 bytes, so we don't know the packet's length yet, or more
         // than 3 bytes but less than the packet's full ciphertext. Wait until those arrive.
     }
+    return true;
+}
+
+bool V2Transport::ProcessReceivedFragment(std::span<const uint8_t> payload) noexcept
+{
+    AssertLockHeld(m_recv_mutex);
+    // Original short message id, total payload length, offset, then bytes.
+    if (payload.size() <= 9) return false;
+    const uint8_t original_id = payload[0];
+    const uint32_t total = ReadLE32(payload.data() + 1);
+    const uint32_t offset = ReadLE32(payload.data() + 5);
+    const auto bytes = payload.subspan(9);
+    if (original_id != 2 && original_id != 3 && original_id != 4) return false;
+    if (total <= MAX_V2_PACKET_CONTENTS - 1 || total > MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH) return false;
+    if (offset > total || bytes.size() != std::min<size_t>(MAX_V2_FRAGMENT_PAYLOAD, total - offset)) return false;
+
+    if (m_recv_fragment_total == 0) {
+        if (offset != 0) return false;
+        if (!m_large_block_receive_lease.Held() &&
+            !m_large_block_receive_lease.TryAcquire(HasPeerBlockRequests(m_nodeid))) {
+            LogDebug(BCLog::NET, "V2 transport error: large-block receive budget exhausted, peer=%d\n", m_nodeid);
+            return false;
+        }
+        m_recv_fragment_total = total;
+        m_recv_fragment_type = V2_MESSAGE_IDS[original_id];
+        m_large_message_started = NodeClock::now();
+        m_large_message_last_progress = m_large_message_started;
+    } else if (total != m_recv_fragment_total ||
+               m_recv_fragment_type != V2_MESSAGE_IDS[original_id] ||
+               offset != m_recv_fragment_data.size()) {
+        return false;
+    }
+    // DataStream's vector grows geometrically as authenticated bytes arrive.
+    // Reserving each exact increment would repeatedly copy an 80 MB block.
+    m_recv_fragment_data.write(MakeByteSpan(bytes));
+    m_recv_fragment_raw_size += m_recv_len + BIP324Cipher::EXPANSION;
+    m_large_message_last_progress = NodeClock::now();
+    if (m_recv_fragment_data.size() == total) SetReceiveState(RecvState::APP_READY);
     return true;
 }
 
@@ -1381,6 +1583,9 @@ bool V2Transport::ReceivedBytes(std::span<const uint8_t>& msg_bytes) noexcept
         // Copy data to buffer.
         m_recv_buffer.insert(m_recv_buffer.end(), UCharCast(msg_bytes.data()), UCharCast(msg_bytes.data() + max_read));
         msg_bytes = msg_bytes.subspan(max_read);
+        if (max_read != 0 && m_large_block_receive_lease.Held()) {
+            m_large_message_last_progress = NodeClock::now();
+        }
 
         // Process data in the buffer.
         switch (m_recv_state) {
@@ -1415,6 +1620,16 @@ bool V2Transport::ReceivedBytes(std::span<const uint8_t>& msg_bytes) noexcept
     }
 
     return true;
+}
+
+bool V2Transport::LargeMessageReceiveTimedOut(NodeClock::time_point now) const noexcept
+{
+    AssertLockNotHeld(m_recv_mutex);
+    LOCK(m_recv_mutex);
+    if (m_recv_state == RecvState::V1) return m_v1_fallback.LargeMessageReceiveTimedOut(now);
+    return m_large_block_receive_lease.Held() && m_recv_state != RecvState::APP_READY &&
+           (now > m_large_message_last_progress + LARGE_BLOCK_RECEIVE_IDLE_TIMEOUT ||
+            now > m_large_message_started + TIMEOUT_INTERVAL);
 }
 
 std::optional<std::string> V2Transport::GetMessageType(std::span<const uint8_t>& contents) noexcept
@@ -1465,6 +1680,21 @@ CNetMessage V2Transport::GetReceivedMessage(NodeClock::time_point time, bool& re
     if (m_recv_state == RecvState::V1) return m_v1_fallback.GetReceivedMessage(time, reject_message);
 
     Assume(m_recv_state == RecvState::APP_READY);
+    if (m_recv_fragment_total != 0) {
+        Assume(m_recv_fragment_data.size() == m_recv_fragment_total);
+        CNetMessage msg{std::move(m_recv_fragment_data)};
+        msg.m_type = std::move(m_recv_fragment_type);
+        msg.m_time = time;
+        msg.m_message_size = m_recv_fragment_total;
+        msg.m_raw_message_size = m_recv_fragment_raw_size;
+        msg.m_large_block_receive_lease = std::move(m_large_block_receive_lease);
+        m_recv_fragment_total = 0;
+        m_recv_fragment_raw_size = 0;
+        ClearShrink(m_recv_decode_buffer);
+        reject_message = false;
+        SetReceiveState(RecvState::APP);
+        return msg;
+    }
     std::span<const uint8_t> contents{m_recv_decode_buffer};
     auto msg_type = GetMessageType(contents);
     CNetMessage msg{DataStream{}};
@@ -1477,32 +1707,68 @@ CNetMessage V2Transport::GetReceivedMessage(NodeClock::time_point time, bool& re
         msg.m_message_size = contents.size();
         msg.m_recv.resize(contents.size());
         std::copy(contents.begin(), contents.end(), UCharCast(msg.m_recv.data()));
+        if (contents.size() > MAX_PROTOCOL_MESSAGE_LENGTH) {
+            msg.m_large_block_receive_lease = std::move(m_large_block_receive_lease);
+        }
     } else {
         LogDebug(BCLog::NET, "V2 transport error: invalid type or oversized payload (%u bytes contents), peer=%d\n", m_recv_decode_buffer.size(), m_nodeid);
         reject_message = true;
     }
+    m_large_block_receive_lease.Release();
     ClearShrink(m_recv_decode_buffer);
     SetReceiveState(RecvState::APP);
 
     return msg;
 }
 
+void V2Transport::PrepareNextFragment() noexcept
+{
+    AssertLockHeld(m_send_mutex);
+    Assume(m_send_buffer.empty());
+    Assume(!m_fragment_to_send.data.empty());
+    Assume(m_send_fragment_offset < m_fragment_to_send.data.size());
+
+    const size_t remaining = m_fragment_to_send.data.size() - m_send_fragment_offset;
+    const size_t chunk_size = std::min(remaining, MAX_V2_FRAGMENT_PAYLOAD);
+    // Long message type, original short id, total length, offset, then payload.
+    std::vector<uint8_t> contents(1 + CMessageHeader::MESSAGE_TYPE_SIZE + 9 + chunk_size, 0);
+    constexpr std::string_view fragment_type{"factfrag"};
+    std::copy(fragment_type.begin(), fragment_type.end(), contents.begin() + 1);
+    contents[13] = *V2_MESSAGE_MAP(m_fragment_to_send.m_type);
+    WriteLE32(contents.data() + 14, m_fragment_to_send.data.size());
+    WriteLE32(contents.data() + 18, m_send_fragment_offset);
+    std::copy_n(m_fragment_to_send.data.begin() + m_send_fragment_offset, chunk_size, contents.begin() + 22);
+    m_send_fragment_offset += chunk_size;
+    m_send_buffer.resize(contents.size() + BIP324Cipher::EXPANSION);
+    m_cipher.Encrypt(MakeByteSpan(contents), {}, false, MakeWritableByteSpan(m_send_buffer));
+}
+
 bool V2Transport::SetMessageToSend(CSerializedNetMsg& msg) noexcept
 {
     AssertLockNotHeld(m_send_mutex);
+    const bool peer_large_v2_messages = m_peer_large_v2_messages.load(std::memory_order_acquire);
     LOCK(m_send_mutex);
     if (m_send_state == SendState::V1) return m_v1_fallback.SetMessageToSend(msg);
     // We only allow adding a new message to be sent when in the READY state (so the packet cipher
     // is available) and the send buffer is empty. This limits the number of messages in the send
     // buffer to just one, and leaves the responsibility for queueing them up to the caller.
-    if (!(m_send_state == SendState::READY && m_send_buffer.empty())) return false;
+    if (!(m_send_state == SendState::READY && m_send_buffer.empty() && m_fragment_to_send.data.empty())) return false;
     // Construct contents (encoding message type + payload).
     std::vector<uint8_t> contents;
     auto short_message_id = V2_MESSAGE_MAP(msg.m_type);
     const size_t type_bytes = short_message_id ? 1 : 1 + CMessageHeader::MESSAGE_TYPE_SIZE;
     if (msg.data.size() > MAX_V2_PACKET_CONTENTS - type_bytes) {
-        LogDebug(BCLog::NET, "V2 transport cannot send %s: packet length exceeds 24-bit framing, peer=%d\n", msg.m_type, m_nodeid);
-        return false;
+        if (!peer_large_v2_messages ||
+            (msg.m_type != NetMsgType::BLOCK && msg.m_type != NetMsgType::BLOCKTXN && msg.m_type != NetMsgType::CMPCTBLOCK) ||
+            msg.data.size() > MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH) {
+            LogDebug(BCLog::NET, "V2 transport cannot send %s: large-message extension unavailable, peer=%d\n", msg.m_type, m_nodeid);
+            return false;
+        }
+        m_send_type = msg.m_type;
+        m_fragment_to_send = std::move(msg);
+        m_send_fragment_offset = 0;
+        PrepareNextFragment();
+        return true;
     }
     if (short_message_id) {
         contents.resize(1 + msg.data.size());
@@ -1519,6 +1785,7 @@ bool V2Transport::SetMessageToSend(CSerializedNetMsg& msg) noexcept
     m_send_buffer.resize(contents.size() + BIP324Cipher::EXPANSION);
     m_cipher.Encrypt(MakeByteSpan(contents), {}, false, MakeWritableByteSpan(m_send_buffer));
     m_send_type = msg.m_type;
+    m_large_block_send_lease = std::move(msg.m_large_block_send_lease);
     // Release memory
     ClearShrink(msg.data);
     return true;
@@ -1536,7 +1803,8 @@ Transport::BytesToSend V2Transport::GetBytesToSend(bool have_next_message) const
         std::span{m_send_buffer}.subspan(m_send_pos),
         // We only have more to send after the current m_send_buffer if there is a (next)
         // message to be sent, and we're capable of sending packets. */
-        have_next_message && m_send_state == SendState::READY,
+        (m_send_fragment_offset < m_fragment_to_send.data.size()) ||
+            (have_next_message && m_send_state == SendState::READY),
         m_send_type
     };
 }
@@ -1560,6 +1828,17 @@ void V2Transport::MarkBytesSent(size_t bytes_sent) noexcept
     if (m_send_pos == m_send_buffer.size()) {
         m_send_pos = 0;
         ClearShrink(m_send_buffer);
+        if (!m_fragment_to_send.data.empty()) {
+            if (m_send_fragment_offset < m_fragment_to_send.data.size()) {
+                PrepareNextFragment();
+            } else {
+                ClearShrink(m_fragment_to_send.data);
+                m_fragment_to_send.m_large_block_send_lease.Release();
+                m_send_fragment_offset = 0;
+            }
+        } else {
+            m_large_block_send_lease.Release();
+        }
     }
 }
 
@@ -1586,7 +1865,7 @@ size_t V2Transport::GetSendMemoryUsage() const noexcept
     LOCK(m_send_mutex);
     if (m_send_state == SendState::V1) return m_v1_fallback.GetSendMemoryUsage();
 
-    return sizeof(m_send_buffer) + memusage::DynamicUsage(m_send_buffer);
+    return sizeof(m_send_buffer) + memusage::DynamicUsage(m_send_buffer) + m_fragment_to_send.GetMemoryUsage();
 }
 
 Transport::Info V2Transport::GetInfo() const noexcept
@@ -1603,6 +1882,7 @@ Transport::Info V2Transport::GetInfo() const noexcept
         m_recv_state != RecvState::GARB_GARBTERM && m_recv_state != RecvState::VERSION) {
         info.transport_type = TransportProtocolType::V2;
         info.session_id = uint256(MakeUCharSpan(m_cipher.GetSessionID()));
+        info.large_v2_messages = m_peer_large_v2_messages.load(std::memory_order_acquire);
     } else {
         info.transport_type = TransportProtocolType::DETECTING;
     }
@@ -2053,6 +2333,11 @@ bool CConnman::InactivityCheck(const CNode& node, NodeClock::time_point now) con
     // large timeout. For example, -peertimeout=999999999.
     const auto last_send{node.m_last_send.load()};
     const auto last_recv{node.m_last_recv.load()};
+
+    if (node.m_transport->LargeMessageReceiveTimedOut(now)) {
+        LogDebug(BCLog::NET, "large-block receive timeout, %s", node.DisconnectMsg());
+        return true;
+    }
 
     if (!ShouldRunInactivityChecks(node, now)) return false;
 
@@ -4204,14 +4489,22 @@ void CConnman::PushMessage(CNode* pnode, CSerializedNetMsg&& msg)
         pnode->fDisconnect = true;
         return;
     }
-    if (pnode->m_transport->GetInfo().transport_type != TransportProtocolType::V1) {
+    const auto transport_info = pnode->m_transport->GetInfo();
+    if (transport_info.transport_type != TransportProtocolType::V1) {
         const size_t type_bytes = V2_MESSAGE_MAP(msg.m_type) ? 1 : 1 + CMessageHeader::MESSAGE_TYPE_SIZE;
-        if (nMessageSize > MAX_V2_PACKET_CONTENTS - type_bytes) {
-            LogDebug(BCLog::NET, "disconnecting peer=%d: outgoing %s cannot fit v2 packet (%u bytes)\n",
+        if (nMessageSize > MAX_V2_PACKET_CONTENTS - type_bytes && !transport_info.large_v2_messages) {
+            LogDebug(BCLog::NET, "disconnecting peer=%d: outgoing %s requires unnegotiated v2 large-message extension (%u bytes)\n",
                      pnode->GetId(), msg.m_type, nMessageSize);
             pnode->fDisconnect = true;
             return;
         }
+    }
+    if (msg.data.capacity() > MAX_PROTOCOL_MESSAGE_LENGTH &&
+        !msg.m_large_block_send_lease.TryAcquire(msg.data.capacity())) {
+        LogDebug(BCLog::NET, "disconnecting peer=%d: global large-block send budget exhausted (%u bytes)\n",
+                 pnode->GetId(), msg.data.capacity());
+        pnode->fDisconnect = true;
+        return;
     }
     LogDebug(BCLog::NET, "sending %s (%d bytes) peer=%d\n", msg.m_type, nMessageSize, pnode->GetId());
     if (m_capture_messages) {
