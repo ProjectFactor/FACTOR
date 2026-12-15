@@ -3,8 +3,9 @@ Unauthenticated REST Interface
 
 The REST API can be enabled with the `-rest` option.
 
-The interface runs on the same port as the JSON-RPC interface, by default port 8332 for mainnet, port 18332 for testnet,
-port 48332 for testnet4, port 38332 for signet, and port 18443 for regtest.
+The interface runs on the JSON-RPC port: 8332 on FACTOR mainnet, 18332 on
+FACTOR testnet3, and 18443 on regtest. FACTOR does not have signet or testnet4.
+These RPC ports differ from FACTOR's P2P ports.
 
 REST Interface consistency guarantees
 -------------------------------------
@@ -27,7 +28,7 @@ REST responses include `Cache-Control` headers by default:
   can change with active chain or node state and do not currently provide cache
   validators such as `ETag` or `Last-Modified`.
 
-If you front `bitcoind` with a reverse proxy or CDN such as Caddy or nginx with
+If you front `factornd` with a reverse proxy or CDN such as Caddy or nginx with
 the headers-more module, you can override these defaults there. Keep overrides
 scoped to responses you know are safe to cache more aggressively.
 
@@ -123,6 +124,9 @@ With the `/checkmempool/` option, the mempool is also taken into account.
 See [BIP64](https://github.com/bitcoin/bips/blob/master/bip-0064.mediawiki) for
 input and output serialization (relevant for `bin` and `hex` output formats).
 
+The following inherited Bitcoin transaction and response illustrate the REST
+format. Use a transaction from the selected FACTOR network for a live request.
+
 Example:
 ```
 $ curl localhost:18332/rest/getutxos/checkmempool/b2cdfd7b89def827ff8af7cd9bff7627ff72e5e8b0f71210f92ea7a4000c5d75-0.json 2>/dev/null | json_pp
@@ -165,4 +169,4 @@ Refer to the `getrawmempool` RPC help for details. Defaults to setting
 
 Risks
 -------------
-Running a web browser on the same node with a REST enabled bitcoind can be a risk. Accessing prepared XSS websites could read out tx/block data of your node by placing links like `<script src="http://127.0.0.1:8332/rest/tx/1234567890.json">` which might break the nodes privacy.
+Running a web browser on the same node with REST enabled on `factornd` can be a risk. A malicious website could read transaction or block data through a link such as `<script src="http://127.0.0.1:8332/rest/tx/1234567890.json">`, compromising node privacy.

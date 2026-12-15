@@ -1,4 +1,12 @@
-# Support for signing transactions outside of Bitcoin Core
+# Upstream external signer reference
+
+This is the inherited Bitcoin Core v32 signer API and HWI walkthrough.
+FACTOR's v32 integration exercises the generic signer interface with mock
+signers in `test/functional/wallet_signer.py` and `rpc_signer.py`. Compatibility
+with HWI devices, FACTOR addresses, and FACTOR signing paths has not been
+validated. The Bitcoin executable names and `signet`/`testnet4` chain names
+below are upstream examples, not FACTOR operating instructions. FACTOR's
+supported chain names are `main`, `test`, and `regtest`.
 
 Bitcoin Core can be launched with `-signer=<cmd>` where `<cmd>` is an external tool which can sign transactions and perform other functions. For example, it can be used to communicate with a hardware wallet.
 

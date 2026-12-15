@@ -1,4 +1,11 @@
-# Offline Signing Tutorial
+# Upstream offline signing tutorial
+
+This inherited Bitcoin Core v32 tutorial uses Bitcoin Signet, a Bitcoin faucet,
+and Bitcoin address examples. FACTOR has no Signet or testnet4 network. The
+FACTOR v32 watch-only export, PSBT signing, and broadcast flow is exercised on
+FACTOR regtest by `test/functional/wallet_exported_watchonly.py`; this Bitcoin
+walkthrough is not a command sequence for FACTOR funds. Use that regtest test
+and the [wallet guide](managing-wallets.md) as the current FACTOR references.
 
 This tutorial will describe how to use two instances of Bitcoin Core, one online and one offline, to greatly increase security by not having private keys reside on a networked device.
 

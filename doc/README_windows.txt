@@ -1,23 +1,16 @@
-Bitcoin Core
-=============
+FACTOR Core v32.1 integration
+============================
 
-Intro
------
-Bitcoin is a free open source peer-to-peer electronic cash system that is
-completely decentralized, without the need for a central server or trusted
-parties.  Users hold the crypto keys to their own money and transact directly
-with each other, with the help of a P2P network to check for double-spending.
+This source tree is a pre-release FACTOR port. Production daemon, wallet
+tool, and GUI startup are guarded until historical chain and wallet
+compatibility are validated. Its binaries are not an operational upgrade.
 
+FACTOR is an independent UTXO chain with factoring proof of work, its own
+monetary rules, and Deadpool factorization bounties. FACT is the native coin.
 
-Setup
------
-Unpack the files into a directory and run bitcoin-qt.exe.
+For released software, read the release notes and verify artifacts at:
+https://github.com/ProjectFactor/FACTOR/releases
 
-Bitcoin Core is the original Bitcoin client and it builds the backbone of the network.
-However, it downloads and stores the entire history of Bitcoin transactions;
-depending on the speed of your computer and network connection, the synchronization
-process can take anywhere from a few hours to a day or more.
-
-See the bitcoin wiki at:
-  https://en.bitcoin.it/wiki/Main_Page
-for more help and information.
+The official project website is https://projectfactor.io/.
+Native Windows build and packaging status is documented in
+doc/build-windows-msvc.md in the source tree.

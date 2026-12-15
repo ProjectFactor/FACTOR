@@ -1,20 +1,38 @@
-# Security Policy
+# FACTOR security guidance
 
-## Supported Versions
+FACTOR security scope includes consensus, factoring proof verification,
+monetary rules, Deadpool commitments and claims, networking, RPC, wallets,
+and key handling. Bitcoin Core's security contacts, encryption keys, and
+support lifecycle do not apply to FACTOR.
 
-See our website for versions of Bitcoin Core that are currently supported with
-security updates: https://bitcoincore.org/en/lifecycle/#schedule
+## Private disclosure
 
-## Reporting a Vulnerability
+On December 2, 2026, this repository's GitHub private vulnerability
+reporting endpoint returned `enabled: false`. Check the [FACTOR security
+page](https://github.com/ProjectFactor/FACTOR/security) for its current status
+and the [advisories](https://github.com/ProjectFactor/FACTOR/security/advisories)
+for published notices. Neither link by itself confirms that private reporting
+is available.
 
-To report security issues send an email to security@bitcoincore.org (not for support).
+No dedicated confidential FACTOR security address, approved encryption key,
+or response-time commitment has been verified. Until a private channel is
+confirmed, use the [official website](https://projectfactor.io/) to request
+a confidential reporting route **without sending vulnerability details**.
+Do not publish exploits, private keys, wallet files, RPC credentials, or
+sensitive logs in public issues, discussions, or chat.
 
-The following keys may be used to communicate sensitive information to developers:
+Once a private route is verified, provide the affected revision and network,
+impact, prerequisites, a minimal reproduction, and a proposed mitigation.
+Coordinate disclosure with the maintainers.
 
-| Name | Fingerprint |
-|------|-------------|
-| Michael Ford | E777 299F C265 DD04 7930  70EB 944D 35F9 AC3D B76A |
-| Ava Chow | 1528 1230 0785 C964 44D3  334D 1756 5732 E08E 5E41 |
-| Niklas Gögge | 2CBB F208 E594 BF43 9B5F 276C 7465 CFFF 6793 242E |
+## Versions and operational precautions
 
-You can import a key by running the following command with that individual’s fingerprint: `gpg --keyserver hkps://keys.openpgp.org --recv-keys "<fingerprint>"` Ensure that you put quotes around fingerprints containing spaces.
+[FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases) identify
+published software, but do not establish a supported-version matrix. Read
+the applicable release notes and consensus requirements before choosing a
+version. This v32.1 integration tree is pre-release: production startup is
+guarded, and validation binaries require isolated disposable data.
+
+Protect wallet backups and credentials. Keep authenticated RPC off the
+public Internet. See the [official developer reference](https://projectfactor.io/knowledge/developer-reference.md)
+for FACTOR integration context.

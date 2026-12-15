@@ -10,7 +10,7 @@ prevent having connections dominated by peers at the same large-scale hoster,
 for example, since such companies usually control many diverse IP ranges.
 In order to use ASMap, the mapping between IP prefixes and AS Numbers needs
 to be available. This mapping data can be provided through an external file
-but Bitcoin Core also embeds a default map in its builds to make the feature
+but the FACTOR v32 integration also embeds a default map to make the feature
 available to users when they are unable to provide a file.
 
 ## Data sourcing and tools
@@ -31,7 +31,7 @@ and only used for IP space that is not covered by RPKI and IRR.
 The process in which the Kartograf project parses, processes and merges these
 data sources is deterministic. Given the raw download files from these
 different sources, anyone can build their own map file and verify the content
-matches with other users' results. Before the map is usable by Bitcoin Core
+matches with other users' results. Before the map is usable by FACTOR Core
 it needs to be encoded as well. This is done using `asmap-tool.py` in `contrib/asmap`
 and this step is deterministic as well.
 
@@ -40,7 +40,7 @@ a challenge if users don't want to trust a single creator of the used ASMap file
 To overcome this, multiple users can start the download process at the exact
 same time which leads to a high likelihood that their downloaded data will be
 similar enough that they receive the same output at the end of the process.
-This process is regularly coordinated at the [asmap-data](https://github.com/bitcoin-core/asmap-data)
+Upstream Bitcoin Core coordinates this process at the [asmap-data](https://github.com/bitcoin-core/asmap-data)
 project. If the result hash that was observed by the most participants is signed
 by 5 participants or more, the resulting ASMap file is added to the repository for
 public use. Files will not be merged to the repository
@@ -62,7 +62,9 @@ for use in the upcoming release.
 
 The ASMap version is the SHA256 hash of the encoded data, so it matches the
 output of `sha256sum` on the file and the hash attested in the asmap-data
-repository. On startup, `bitcoind` logs the version of the ASMap it is using:
+repository. FACTOR has not established a separate coordinated asmap release;
+check an imported map before using it. On startup, `factornd` logs the version
+of the ASMap it is using:
 
 ```
 Using asmap version <hash> for IP bucketing

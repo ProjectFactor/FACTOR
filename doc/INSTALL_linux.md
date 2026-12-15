@@ -1,29 +1,17 @@
-Bitcoin Core
-=============
+# FACTOR Core Linux install status
 
-Below are notes on installing Bitcoin Core software on Linux systems.
+This v32.1 integration tree is pre-release. Its production daemon, wallet
+tool, and GUI refuse startup while historical FACTOR chain and wallet
+compatibility are validated. Do not install its binaries as an operational
+replacement for a released FACTOR node.
 
-General Runtime Requirements
-----------------------------
+Linux builders must use the exact required GMP 6.3.0 and Crypto++ 8.6.0
+versions and inspect runtime library linkage on the target distribution.
+The GUI additionally depends on Qt and platform plugins. Source build
+instructions are in [build-unix.md](build-unix.md); release requirements are
+in [release-process.md](release-process.md).
 
-Bitcoin Core requires glibc (GNU C Library) 2.31 or newer.
-
-GUI Runtime Requirements
-------------------------
-
-The GUI executable, `bitcoin-qt`, is based on the Qt 6 framework and uses the `xcb` QPA (Qt Platform Abstraction) platform plugin
-to run on X11. Its runtime library dependencies are as follows:
-- `libfontconfig`
-- `libfreetype`
-
-On Debian, Ubuntu, or their derivatives, you can run the following command to ensure all dependencies are installed:
-```sh
-sudo apt install libfontconfig1 libfreetype6
-```
-
-On Fedora, run:
-```sh
-sudo dnf install fontconfig freetype
-```
-
-For other systems, please consult their documentation.
+Read the release notes and verified checksums of an approved
+[FACTOR release](https://github.com/ProjectFactor/FACTOR/releases) before
+installing it. Bitcoin Core binaries and support resources do not serve
+the FACTOR chain.

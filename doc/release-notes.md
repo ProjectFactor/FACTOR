@@ -1,3 +1,8 @@
+> These are the inherited Bitcoin Core v32.1 release notes, retained for
+> upstream provenance. They do not announce a FACTOR release. Their Bitcoin
+> download, upgrade, network, wallet, and support instructions do not apply to
+> FACTOR. See the [FACTOR release gates](release-process.md) for this port.
+
 v32.1 Release Notes
 ===================
 

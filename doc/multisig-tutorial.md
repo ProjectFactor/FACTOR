@@ -1,5 +1,11 @@
 # 1. Multisig Tutorial
 
+**Upstream Bitcoin Core reference only.** This tutorial targets Bitcoin
+Signet. FACTOR has no Signet network, and the inherited faucet/miner tools are
+unavailable. Do not run these commands against FACTOR. A FACTOR multisig
+tutorial must use its existing testnet or regtest network and be validated
+separately.
+
 Currently, it is possible to create a multisig wallet using Bitcoin Core only.
 
 Although there is already a brief explanation about the multisig in the [Descriptors documentation](/doc/descriptors.md#multisig), this tutorial proposes to use the signet (instead of regtest), bringing the reader closer to a real environment and explaining some functions in more detail.
@@ -115,7 +121,7 @@ Coins received by the wallet must have at least 1 confirmation before they can b
 ```bash
 receiving_address=$(./build/bin/bitcoin rpc -signet -rpcwallet="multisig_wallet_01" getnewaddress)
 
-./contrib/signet/getcoins.py -c ./build/bin/bitcoin-cli -a $receiving_address
+# The Bitcoin Signet faucet helper is not available in FACTOR.
 ```
 
 To copy the receiving address onto the clipboard, use the following command. This can be useful when getting coins via the signet faucet mentioned above.
