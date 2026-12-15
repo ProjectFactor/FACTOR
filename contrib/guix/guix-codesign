@@ -6,7 +6,7 @@ export LC_ALL=C.UTF-8
 set -o errexit -o pipefail
 
 # Source the common prelude, which:
-#   1. Checks if we're at the top directory of the Bitcoin Core repository
+#   1. Checks if we're at the top directory of the FACTOR repository
 #   2. Defines a few common functions and variables
 #
 # shellcheck source=libexec/prelude.bash
@@ -245,7 +245,7 @@ output directory.
 EOF
 }
 
-# Deterministically build Bitcoin Core
+# Deterministically build FACTOR
 # shellcheck disable=SC2153
 for host in $HOSTS; do
 

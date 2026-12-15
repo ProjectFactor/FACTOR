@@ -7,4 +7,5 @@ Name: @CLIENT_NAME@ kernel library
 Description: Experimental library for the @CLIENT_NAME@ validation engine.
 Version: @CLIENT_VERSION_STRING@
 Libs: -L${libdir} -lbitcoinkernel
+Libs.private: -lgmpxx -lgmp -lcryptopp
 Cflags: -I${includedir}

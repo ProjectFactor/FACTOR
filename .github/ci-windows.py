@@ -96,6 +96,8 @@ def build(_ci_type):
     if run(command + ["-j", str(os.process_cpu_count())], check=False).returncode != 0:
         print("Build failure. Verbose build follows.")
         run(command + ["-j1", "--verbose"])
+    if _ci_type == "standard":
+        run(command + ["--target", "factornd-validation", "factorn-qt-validation", "factorn-wallet-validation"])
 
 
 def check_manifests(ci_type):
@@ -104,21 +106,24 @@ def check_manifests(ci_type):
         return
 
     release_dir = Path.cwd() / "build" / "bin" / "Release"
-    manifest_path = release_dir / "bitcoind.manifest"
-    cmd_bitcoind_manifest = [
+    manifest_path = release_dir / "factornd.manifest"
+    cmd_factornd_manifest = [
         "mt.exe",
         "-nologo",
-        f"-inputresource:{release_dir / 'bitcoind.exe'}",
+        f"-inputresource:{release_dir / 'factornd.exe'}",
         f"-out:{manifest_path}",
     ]
-    run(cmd_bitcoind_manifest)
+    run(cmd_factornd_manifest)
     print(manifest_path.read_text())
 
     skips = {  # Skip as they currently do not have manifests
         "fuzz.exe",
-        "bench_bitcoin.exe",
-        "test_bitcoin-qt.exe",
-        "bitcoin-chainstate.exe",
+        "bench_factorn.exe",
+        "test_factorn-qt.exe",
+        "factorn-chainstate.exe",
+        "factornd-validation.exe",
+        "factorn-qt-validation.exe",
+        "factorn-wallet-validation.exe",
     }
     for entry in release_dir.iterdir():
         if entry.suffix.lower() != ".exe":
@@ -164,15 +169,19 @@ def run_tests(ci_type):
 
     if ci_type == "standard":
         os.environ["DIR_UNIT_TEST_DATA"] = str(workspace / "unit_test_data")
+        validation_root = workspace / "_ _"
+        validation_root.mkdir(exist_ok=True)
+        os.environ["FACTOR_VALIDATION_ROOT"] = str(validation_root)
+        os.environ["FACTOR_GUI_VALIDATION_BIN"] = str(release_bin / "factorn-qt-validation.exe")
         test_envs = {
-            "BITCOIN_BIN": "bitcoin.exe",
-            "BITCOIND": "bitcoind.exe",
-            "BITCOINCLI": "bitcoin-cli.exe",
-            "BITCOIN_BENCH": "bench_bitcoin.exe",
-            "BITCOINTX": "bitcoin-tx.exe",
-            "BITCOINUTIL": "bitcoin-util.exe",
-            "BITCOINWALLET": "bitcoin-wallet.exe",
-            "BITCOINCHAINSTATE": "bitcoin-chainstate.exe",
+            "BITCOIN_BIN": "factorn.exe",
+            "BITCOIND": "factornd-validation.exe",
+            "BITCOINCLI": "factorn-cli.exe",
+            "BITCOIN_BENCH": "bench_factorn.exe",
+            "BITCOINTX": "factorn-tx.exe",
+            "BITCOINUTIL": "factorn-util.exe",
+            "BITCOINWALLET": "factorn-wallet-validation.exe",
+            "BITCOINCHAINSTATE": "factorn-chainstate.exe",
         }
         for var, exe in test_envs.items():
             os.environ[var] = str(release_bin / exe)

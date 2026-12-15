@@ -64,7 +64,9 @@ git diff -U0 HEAD~1.. | ./contrib/devtools/clang-format-diff.py -p1 -i -v
 gen-manpages.py
 ===============
 
-A small script to automatically create manpages in ../../doc/man by running the release binaries with the -help option.
+A script to create FACTOR-named manpages in `doc/man` by running release binaries with `-help`.
+It refuses the guarded v32.1 prototype; regenerate manuals after production
+startup is validated and the release binaries provide complete help.
 This requires help2man which can be found at: https://www.gnu.org/software/help2man/
 
 This script assumes a build directory named `build` as suggested by example build documentation.
@@ -88,9 +90,10 @@ pypy3 contrib/devtools/headerssync-params.py
 gen-bitcoin-conf.sh
 ===================
 
-Generates a bitcoin.conf file in `share/examples/` by parsing the output from `bitcoind --help`. This script is run during the
-release process to include a bitcoin.conf with the release binaries and can also be run by users to generate a file locally.
-When generating a file as part of the release process, make sure to commit the changes after running the script.
+The filename is inherited from Bitcoin Core. The script now generates
+`share/examples/factorn.conf` from `factornd --help` and refuses to
+overwrite the checked-in sample while production startup is guarded.
+Regenerate the full example from a validated FACTOR release binary.
 
 This script assumes a build directory named `build` as suggested by example build documentation.
 To use it with a different build directory, set `BUILDDIR`.

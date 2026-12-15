@@ -82,9 +82,9 @@ fi
 
 # Make sure default datadir does not exist and is never read by creating a dummy file
 if [ "$CI_OS_NAME" == "macos" ]; then
-  echo > "${HOME}/Library/Application Support/Bitcoin"
+  echo > "${HOME}/Library/Application Support/FACTOR"
 else
-  echo > "${HOME}/.bitcoin"
+  echo > "${HOME}/.factorn"
 fi
 
 if [ -z "$NO_DEPENDS" ]; then
@@ -126,6 +126,10 @@ cmake -S "$BASE_ROOT_DIR" -B "$BASE_BUILD_DIR" "${CMAKE_ARGS[@]}" || (
 BUILD_TARGETS="${GOAL}"
 if [[ "${GOAL}" != all && "${GOAL}" != *codegen* ]]; then
   BUILD_TARGETS="all ${GOAL}"
+fi
+if [[ "$HOST" == *mingw* ]]; then
+  # Cross-built Windows tests run after artifact upload on native Windows.
+  BUILD_TARGETS="${BUILD_TARGETS} factornd-validation factorn-qt-validation factorn-wallet-validation"
 fi
 
 # shellcheck disable=SC2086
@@ -182,8 +186,8 @@ if [ "$RUN_CHECK_DEPS" = "true" ]; then
 fi
 
 if [[ "$CI_OS_NAME" == "macos" && "${GOAL}" = "install deploy" ]]; then
-  unzip "${BASE_BUILD_DIR}/bitcoin-macos-app.zip" -d "${BASE_BUILD_DIR}/deploy"
-  if ! ( codesign --verify --deep --strict "${BASE_BUILD_DIR}/deploy/Bitcoin-Qt.app" ); then
+  unzip "${BASE_BUILD_DIR}/factor-macos-app.zip" -d "${BASE_BUILD_DIR}/deploy"
+  if ! ( codesign --verify --deep --strict "${BASE_BUILD_DIR}/deploy/FACTOR-Qt.app" ); then
     echo "Codesigning failed."
     false
   fi
@@ -200,6 +204,23 @@ if [ "$RUN_UNIT_TESTS" = "true" ]; then
 fi
 
 if [ "$RUN_FUNCTIONAL_TESTS" = "true" ]; then
+  VALIDATION_TARGETS=(factornd-validation)
+  if grep -q '^ENABLE_IPC:BOOL=ON$' "${BASE_BUILD_DIR}/CMakeCache.txt"; then
+    VALIDATION_TARGETS+=(factorn-node-validation)
+  fi
+  if grep -q '^BUILD_GUI_TESTS:BOOL=ON$' "${BASE_BUILD_DIR}/CMakeCache.txt"; then
+    VALIDATION_TARGETS+=(factorn-qt-validation)
+  fi
+  if grep -q '^BUILD_WALLET_TOOL:BOOL=ON$' "${BASE_BUILD_DIR}/CMakeCache.txt"; then
+    VALIDATION_TARGETS+=(factorn-wallet-validation)
+    export BITCOINWALLET="${BASE_BUILD_DIR}/bin/factorn-wallet-validation"
+  fi
+  cmake --build "${BASE_BUILD_DIR}" "$MAKEJOBS" --target "${VALIDATION_TARGETS[@]}"
+  export FACTOR_VALIDATION_ROOT="${BASE_SCRATCH_DIR}"
+  export BITCOIND="${BASE_BUILD_DIR}/bin/factornd-validation"
+  export FACTOR_IPC_VALIDATION_BIN="${BASE_BUILD_DIR}/bin/factorn-node-validation"
+  export FACTOR_GUI_VALIDATION_BIN="${BASE_BUILD_DIR}/bin/factorn-qt-validation"
+  unset BITCOIN_CMD
   # parses TEST_RUNNER_EXTRA as an array which allows for multiple arguments such as TEST_RUNNER_EXTRA='--exclude "rpc_bind.py --ipv6"'
   eval "TEST_RUNNER_EXTRA=($TEST_RUNNER_EXTRA)"
   LD_LIBRARY_PATH="${DEPENDS_DIR}/${HOST}/lib" \

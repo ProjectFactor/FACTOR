@@ -17,6 +17,9 @@ function(add_windows_application_manifest target)
       OUTPUT ${target}-manifest.rc
       CONTENT "1 /* CREATEPROCESS_MANIFEST_RESOURCE_ID */ 24 /* RT_MANIFEST */ \"${target}.manifest\""
     )
+    set_source_files_properties(${target}-manifest.rc PROPERTIES
+      OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${target}.manifest"
+    )
     target_sources(${target} PRIVATE ${target}-manifest.rc)
   endif()
 endfunction()

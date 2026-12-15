@@ -1,0 +1,60 @@
+#!/sbin/openrc-run
+
+FACTORND_CONFIGFILE=${FACTORND_CONFIGFILE:-/etc/factorn/factorn.conf}
+FACTORND_PIDDIR=${FACTORND_PIDDIR:-/var/run/factorn}
+FACTORND_PIDFILE=${FACTORND_PIDFILE:-${FACTORND_PIDDIR}/factornd.pid}
+FACTORND_DATADIR=${FACTORND_DATADIR:-/var/lib/factorn}
+FACTORND_USER=${FACTORND_USER:-factorn}
+FACTORND_GROUP=${FACTORND_GROUP:-factorn}
+FACTORND_BIN=${FACTORND_BIN:-/usr/bin/factornd}
+FACTORND_NICE=${FACTORND_NICE:-${NICELEVEL:-0}}
+FACTORND_OPTS="${FACTORND_OPTS:-}"
+
+name="FACTOR node daemon"
+description="FACTOR cryptocurrency P2P network daemon"
+
+command="${FACTORND_BIN}"
+command_args="-pid=\"${FACTORND_PIDFILE}\" \
+		-conf=\"${FACTORND_CONFIGFILE}\" \
+		-datadir=\"${FACTORND_DATADIR}\" \
+		-daemon \
+		${FACTORND_OPTS}"
+
+required_files="${FACTORND_CONFIGFILE}"
+start_stop_daemon_args="-u ${FACTORND_USER} \
+			-g ${FACTORND_GROUP} \
+			-N ${FACTORND_NICE} -w 2000"
+pidfile="${FACTORND_PIDFILE}"
+
+# The retry schedule to use when stopping the daemon. Could be either
+# a timeout in seconds or multiple signal/timeout pairs (like
+# "SIGKILL/180 SIGTERM/300")
+retry="${FACTORND_SIGTERM_TIMEOUT}"
+
+depend() {
+	need localmount net
+}
+
+# verify
+# 1) that the datadir exists and is writable (or create it)
+# 2) that a directory for the pid exists and is writable
+# 3) ownership and permissions on the config file
+start_pre() {
+	checkpath \
+	-d \
+	--mode 0750 \
+	--owner "${FACTORND_USER}:${FACTORND_GROUP}" \
+	"${FACTORND_DATADIR}"
+
+	checkpath \
+	-d \
+	--mode 0755 \
+	--owner "${FACTORND_USER}:${FACTORND_GROUP}" \
+	"${FACTORND_PIDDIR}"
+
+	checkpath -f \
+	-o "root:${FACTORND_GROUP}" \
+	-m 0640 \
+	"${FACTORND_CONFIGFILE}"
+
+}

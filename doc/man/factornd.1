@@ -1,0 +1,20 @@
+.TH FACTORND 1 "December 2026" "FACTOR v32.1 integration" "User Commands"
+.SH NAME
+factornd - FACTOR node daemon
+.SH SYNOPSIS
+.B factornd
+.RI [ options ]
+.SH STATUS
+This pre-release integration binary refuses production daemon startup while
+FACTOR consensus, storage, and Deadpool compatibility are validated.
+Do not use it on live FACTOR chain data.
+.SH DESCRIPTION
+FACTOR is an independent UTXO chain with factoring proof of work and
+Deadpool. This daemon is a port of Bitcoin Core v32.1 infrastructure to
+FACTOR's rules.
+.SH FILES
+The default configuration file is factorn.conf in the FACTOR base data
+directory. The default Unix directory is ~/.factorn.
+.SH SEE ALSO
+factorn-cli(1), factorn.conf documentation in doc/bitcoin-conf.md,
+and the FACTOR release notes.

@@ -1,7 +1,8 @@
-RPC Tools
----------------------
+RPC authentication tool
+-----------------------
 
-### [RPCAuth](/share/rpcauth) ###
+`rpcauth.py` generates a line for FACTOR's `factorn.conf`. Cookie
+authentication remains available for local RPC access.
 
 ```
 usage: rpcauth.py [-h] username [password]

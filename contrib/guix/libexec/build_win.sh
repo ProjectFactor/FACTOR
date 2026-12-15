@@ -53,10 +53,10 @@ mkdir -p "$DISTSRC"
           -DREDUCE_EXPORTS=ON \
           -DWITH_CCACHE=OFF
 
-    # Build Bitcoin Core
+    # Build FACTOR
     cmake --build build -j "$JOBS"
 
-    # Install built Bitcoin Core
+    # Install built FACTOR
     cmake --install build
 )
 

@@ -1,9 +1,15 @@
 {
-  "$comment": "The builtin-baseline corresponds to 2026-07-29 Release",
+  "$comment": "FACTOR consensus libraries are pinned below to GMP 6.3.0 and Crypto++ 8.6.0",
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "builtin-baseline": "9e593bb18ea69cc5095e012465dcd675a822ed0d",
   "dependencies": [
-    "boost-multi-index"
+    "boost-multi-index",
+    "cryptopp",
+    "gmp"
+  ],
+  "overrides": [
+    { "name": "cryptopp", "version": "8.6.0#2" },
+    { "name": "gmp", "version": "6.3.0#4" }
   ],
   "default-features": [
     "qt",
@@ -31,7 +37,7 @@
       ]
     },
     "tests": {
-      "description": "Build test_bitcoin.exe executable",
+      "description": "Build test_factorn.exe executable",
       "dependencies": [
         "boost-test"
       ]

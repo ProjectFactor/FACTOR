@@ -42,24 +42,26 @@ mkdir -p "$DISTSRC"
           -DBUILD_BITCOIN_BIN=OFF \
           -DBUILD_CLI=OFF \
           -DBUILD_DAEMON=OFF \
+          -DBUILD_GUI=ON \
           -DBUILD_FUZZ_BINARY=OFF \
           -DBUILD_GUI_TESTS=OFF \
           -DBUILD_TESTS=OFF \
           -DBUILD_TX=OFF \
           -DBUILD_UTIL=OFF \
           -DBUILD_WALLET_TOOL=OFF \
+          -DENABLE_IPC=ON \
           -DCMAKE_INSTALL_PREFIX="${INSTALLPATH}" \
           -DCMAKE_SKIP_RPATH=TRUE \
           -DREDUCE_EXPORTS=ON \
           -DWITH_CCACHE=OFF \
           -Werror=dev
 
-    # Build Bitcoin Core
-    cmake --build build -j "$JOBS" --target bitcoin-gui bitcoin-qt
+    # Build FACTOR GUI targets.
+    cmake --build build -j "$JOBS" --target factorn-gui factorn-qt
 
-    # Install built Bitcoin Core
-    cmake --install build --strip --component bitcoin-gui
-    cmake --install build --strip --component bitcoin-qt
+    # Install built FACTOR GUI targets.
+    cmake --install build --strip --component factorn-gui
+    cmake --install build --strip --component factorn-qt
 )
 
 # shellcheck source=package.sh

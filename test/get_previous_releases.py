@@ -268,6 +268,9 @@ def set_host(args) -> int:
 
 
 def main(args) -> int:
+    # This downloader is inherited upstream. Bitcoin binaries do not share
+    # FACTOR's genesis, header, PoW, or network identity.
+    sys.exit('FACTOR previous-release binaries are not configured; refusing to download Bitcoin Core releases.')
     Path(args.target_dir).mkdir(exist_ok=True, parents=True)
     print("Releases directory: {}".format(args.target_dir))
     ret = set_host(args)

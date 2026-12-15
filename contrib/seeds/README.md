@@ -1,29 +1,32 @@
-# Seeds
+# FACTOR fixed seeds
 
-Utility to generate the seeds.txt list that is compiled into the client
-(see [src/chainparamsseeds.h](/src/chainparamsseeds.h) and other utilities in [contrib/seeds](/contrib/seeds)).
+`src/chainparamsseeds.h` contains FACTOR mainnet and testnet3 fixed seeds. The
+`nodes_main.txt` and `nodes_test.txt` lists here were decoded from that checked-in
+header; generating from them preserves its serialized seed bytes. These are
+historical bootstrap endpoints, not a claim that every endpoint is live today.
+FACTOR has no Signet or testnet4 network.
 
-Be sure to update `PATTERN_AGENT` in `makeseeds.py` to include the current version,
-and remove old versions as necessary (at a minimum when SeedsServiceFlags()
-changes its default return value, as those are the services which seeds are added
-to addrman with).
+To inspect the generated header without changing production source, run from
+the repository root:
 
-Update `MIN_BLOCKS` in  `makeseeds.py` and the `-m`/`--minblocks` arguments below, as needed.
-
-The seeds compiled into the release are created from sipa's and achow101's
-DNS seed, virtu's crawler, and asmap community AS map data. Run the following commands
-from the `/contrib/seeds` directory:
-
+```sh
+python3 contrib/seeds/generate-seeds.py contrib/seeds > /tmp/factor-seeds.h
 ```
-curl https://21.ninja/seeds.txt.gz | gzip -dc > seeds_main.txt
-curl https://mainnet.achownodes.xyz/seeds.txt.gz | gzip -dc >> seeds_main.txt
-curl https://signet.achownodes.xyz/seeds.txt.gz | gzip -dc > seeds_signet.txt
-curl https://testnet.achownodes.xyz/seeds.txt.gz | gzip -dc > seeds_test.txt
-curl https://testnet4.achownodes.xyz/seeds.txt.gz | gzip -dc > seeds_testnet4.txt
-curl https://raw.githubusercontent.com/asmap/asmap-data/main/latest_asmap.dat > asmap-filled.dat
-python3 makeseeds.py -a asmap-filled.dat -s seeds_main.txt > nodes_main.txt
-python3 makeseeds.py -a asmap-filled.dat -s seeds_signet.txt -m 266000 > nodes_signet.txt
-python3 makeseeds.py -a asmap-filled.dat -s seeds_test.txt -m 4650000 > nodes_test.txt
-python3 makeseeds.py -a asmap-filled.dat -s seeds_testnet4.txt -m 100000 > nodes_testnet4.txt
-python3 generate-seeds.py . > ../../src/chainparamsseeds.h
+
+For a future seed update, collect peers from a **FACTOR** crawler on the
+intended network. Review chain identity, peer reachability, service flags,
+client versions, and address diversity before selecting endpoints. The
+inherited Bitcoin seed feeds and node lists must not be used. `makeseeds.py`
+requires an explicit network and FACTOR chain height, accepts FACTOR or legacy
+Fermat user agents, and keeps only that network's default P2P port:
+
+```sh
+FACTOR_MAIN_REVIEWED_HEIGHT=185627 # Fixed December 9, 2026 reference.
+python3 contrib/seeds/makeseeds.py -a asmap-filled.dat \
+  -s factor-main-crawl.txt -n main -m "$FACTOR_MAIN_REVIEWED_HEIGHT" > /tmp/factor-main-candidates.txt
 ```
+
+Use `-n test` and a separately reviewed testnet height for testnet3. Review the
+selected lists and generated header before changing the checked-in
+`src/chainparamsseeds.h`. Seed selection is a release maintenance task and does
+not alter FACTOR consensus.

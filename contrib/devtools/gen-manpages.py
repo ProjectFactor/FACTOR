@@ -10,13 +10,13 @@ import tempfile
 import argparse
 
 BINARIES = [
-'bin/bitcoin',
-'bin/bitcoind',
-'bin/bitcoin-cli',
-'bin/bitcoin-tx',
-'bin/bitcoin-wallet',
-'bin/bitcoin-util',
-'bin/bitcoin-qt',
+'bin/factorn',
+'bin/factornd',
+'bin/factorn-cli',
+'bin/factorn-tx',
+'bin/factorn-wallet',
+'bin/factorn-util',
+'bin/factorn-qt',
 ]
 
 parser = argparse.ArgumentParser(
@@ -51,7 +51,7 @@ versions = []
 for relpath in BINARIES:
     abspath = os.path.join(builddir, relpath)
     # Prevent QT from emitting a localized version string for --version and --help
-    is_qt = relpath == "bin/bitcoin-qt"
+    is_qt = relpath == "bin/factorn-qt"
     try:
         cmd_args = ["--version"]
         if is_qt:
@@ -66,6 +66,8 @@ for relpath in BINARIES:
             sys.exit(1)
     # take first line (which must contain version)
     output = r.stdout.splitlines()[0]
+    if "prototype" in output or "startup is disabled" in r.stdout:
+        sys.exit(f'{abspath} is a guarded FACTOR prototype; release manpages cannot be generated yet.')
     # find the version e.g. v30.99.0-ce771726f3e7
     search = re.search(r"v[0-9]\S+", output)
     assert search

@@ -41,7 +41,7 @@ def main():
         odict={'username':args.username, 'password':args.password, 'rpcauth':f'{args.username}:{salt}${password_hmac}'}
         print(json.dumps(odict))
     else:
-        print('String to be appended to bitcoin.conf:')
+        print('String to be appended to factorn.conf:')
         print(f'rpcauth={args.username}:{salt}${password_hmac}')
         print(f'Your password:\n{args.password}')
 

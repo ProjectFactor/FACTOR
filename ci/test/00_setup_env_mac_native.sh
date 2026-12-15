@@ -19,4 +19,3 @@ export BITCOIN_CONFIG="\
   -DREDUCE_EXPORTS=ON \
   -DCMAKE_EXE_LINKER_FLAGS='-Wl,-stack_size -Wl,0x80000' \
 "
-export BITCOIN_CMD="bitcoin -m" # Used in functional tests

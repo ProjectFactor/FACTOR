@@ -1,7 +1,9 @@
-# Bootstrappable Bitcoin Core Builds
+# Bootstrappable FACTOR Builds
 
-This directory contains the files necessary to perform bootstrappable Bitcoin
-Core builds.
+This directory contains an inherited Bitcoin Core Guix workflow adapted for
+FACTOR artifact names. The FACTOR Guix builds and release signatures have not
+been validated. The current v32 integration is guarded against chain startup;
+its output is not a FACTOR release. See [release gates](../../doc/release-process.md).
 
 [Bootstrappability][b17e] furthers our binary security guarantees by allowing us
 to _audit and reproduce_ our toolchain instead of blindly _trusting_ binary
@@ -57,7 +59,7 @@ and examples](#common-guix-build-invocation-patterns-and-examples) section below
 before starting a build. For a full list of customization options, see the
 [recognized environment variables][env-vars-list] section.*
 
-To build Bitcoin Core reproducibly with all default options, invoke the
+To exercise the FACTOR Guix build workflow with all default options, invoke the
 following from the top of a clean repository:
 
 ```sh
@@ -66,9 +68,10 @@ following from the top of a clean repository:
 
 ## Codesigning build outputs
 
-The `guix-codesign` command attaches codesignatures (produced by codesigners) to
-existing non-codesigned outputs. Please see the [release process
-documentation](/doc/release-process.md#codesigning) for more context.
+The `guix-codesign` command attaches codesignatures to existing unsigned
+outputs. FACTOR has no established detached signature repository in this
+integration; configure one and validate the full workflow before relying on it.
+See the [release gates](../../doc/release-process.md).
 
 It respects many of the same environment variable flags as `guix-build`, with 2
 crucial differences:
@@ -80,14 +83,14 @@ crucial differences:
     * _**DETACHED_SIGS_REPO**_
 
       Set the directory where detached codesignatures can be found for the current
-      Bitcoin Core version being built.
+      FACTOR version being built.
 
       _REQUIRED environment variable_
 
 An invocation with all default options would look like:
 
 ```
-env DETACHED_SIGS_REPO=<path/to/bitcoin-detached-sigs> ./contrib/guix/guix-codesign
+env DETACHED_SIGS_REPO=<path/to/factor-detached-sigs> ./contrib/guix/guix-codesign
 ```
 
 ## Cleaning intermediate work directories
@@ -118,15 +121,16 @@ source contrib/shell/git-utils.bash && uname -m && find guix-build-$(git_head_ve
 
 ## Attesting to build outputs
 
-Much like how Gitian build outputs are attested to in a `gitian.sigs`
-repository, Guix build outputs are attested to in the [`guix.sigs`
-repository](https://github.com/bitcoin-core/guix.sigs).
+The inherited attestation scripts expect a signature repository. The Bitcoin
+Core [`guix.sigs` repository](https://github.com/bitcoin-core/guix.sigs) is
+upstream provenance; it does not attest to FACTOR artifacts. Configure a
+FACTOR repository before using these commands.
 
-After you've cloned the `guix.sigs` repository, to attest to the current
+With an appropriate FACTOR signature repository, attest to the current
 worktree's commit/tag:
 
 ```
-env GUIX_SIGS_REPO=<path/to/guix.sigs> SIGNER=<gpg-key-name> ./contrib/guix/guix-attest
+env GUIX_SIGS_REPO=<path/to/factor-guix-sigs> SIGNER=<gpg-key-name> ./contrib/guix/guix-attest
 ```
 
 See `./contrib/guix/guix-attest --help` for more information on the various ways
@@ -134,12 +138,11 @@ See `./contrib/guix/guix-attest --help` for more information on the various ways
 
 ## Verifying build output attestations
 
-After at least one other signer has uploaded their signatures to the `guix.sigs`
-repository:
+After at least one other signer has uploaded their FACTOR signatures:
 
 ```
-git -C <path/to/guix.sigs> pull
-env GUIX_SIGS_REPO=<path/to/guix.sigs> ./contrib/guix/guix-verify
+git -C <path/to/factor-guix-sigs> pull
+env GUIX_SIGS_REPO=<path/to/factor-guix-sigs> ./contrib/guix/guix-verify
 ```
 
 

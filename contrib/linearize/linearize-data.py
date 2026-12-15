@@ -19,13 +19,15 @@ import glob
 from collections import namedtuple
 
 settings = {}
+FACTOR_HEADER_SIZE = 218
+FACTOR_HEADER_TIME_OFFSET = 212
 
 def calc_hash_str(blk_hdr):
     blk_hdr_hash = hashlib.sha256(hashlib.sha256(blk_hdr).digest()).digest()
     return blk_hdr_hash[::-1].hex()
 
 def get_blk_dt(blk_hdr):
-    members = struct.unpack("<I", blk_hdr[68:68+4])
+    members = struct.unpack("<I", blk_hdr[FACTOR_HEADER_TIME_OFFSET:FACTOR_HEADER_TIME_OFFSET+4])
     nTime = members[0]
     dt = datetime.datetime.fromtimestamp(nTime)
     dt_ym = datetime.datetime(dt.year, dt.month, 1)
@@ -209,7 +211,7 @@ class BlockDataCopier:
                     return
 
             inhdr = self.read_xored(self.inF, 8)
-            if (not inhdr or (inhdr[0] == "\0")):
+            if (not inhdr or inhdr[0] == 0):
                 self.inF.close()
                 self.inF = None
                 self.inFn = self.inFn + 1
@@ -224,8 +226,8 @@ class BlockDataCopier:
                 continue
             inLenLE = inhdr[4:]
             su = struct.unpack("<I", inLenLE)
-            inLen = su[0] - 80 # length without header
-            blk_hdr = self.read_xored(self.inF, 80)
+            inLen = su[0] - FACTOR_HEADER_SIZE # length without header
+            blk_hdr = self.read_xored(self.inF, FACTOR_HEADER_SIZE)
             inExtent = BlockExtent(self.inFn, self.inF.tell(), inhdr, blk_hdr, inLen)
 
             self.hash_str = calc_hash_str(blk_hdr)
@@ -287,9 +289,9 @@ if __name__ == '__main__':
     settings['rev_hash_bytes'] = settings['rev_hash_bytes'].lower()
 
     if 'netmagic' not in settings:
-        settings['netmagic'] = 'f9beb4d9'
+        settings['netmagic'] = 'cafecafe'
     if 'genesis' not in settings:
-        settings['genesis'] = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'
+        settings['genesis'] = '79cb40f8075b0e3dc2bc468c5ce2a7acbe0afd36c6c3d3a134ea692edac7de49'
     if 'input' not in settings:
         settings['input'] = 'input'
     if 'hashlist' not in settings:

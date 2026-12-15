@@ -68,7 +68,6 @@ License: Expat
 Comment: Modifications of Stephen Hutchings' Typicons
 
 Files: src/qt/res/icons/bitcoin.*
-       share/pixmaps/bitcoin*
        src/qt/res/src/bitcoin.svg
 Copyright: Bitboy, Jonas Schnelli
 License: public-domain
