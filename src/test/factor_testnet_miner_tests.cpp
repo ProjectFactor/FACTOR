@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <chain.h>
+#include <chainparams.h>
 #include <interfaces/mining.h>
 #include <node/mining_types.h>
 #include <primitives/block.h>
@@ -21,17 +22,19 @@ using interfaces::BlockTemplate;
 using interfaces::Mining;
 using node::BlockWaitOptions;
 
-namespace testnet4_miner_tests {
+namespace factor_testnet_miner_tests {
 
-struct Testnet4MinerTestingSetup : public Testnet4Setup {
+struct TestnetMinerTestingSetup : public TestingSetup {
+    TestnetMinerTestingSetup() : TestingSetup{ChainType::TESTNET} {}
+
     std::unique_ptr<Mining> MakeMining()
     {
         return interfaces::MakeMining(m_node, /*wait_loaded=*/false);
     }
 };
-} // namespace testnet4_miner_tests
+} // namespace factor_testnet_miner_tests
 
-BOOST_FIXTURE_TEST_SUITE(testnet4_miner_tests, Testnet4MinerTestingSetup)
+BOOST_FIXTURE_TEST_SUITE(factor_testnet_miner_tests, TestnetMinerTestingSetup)
 
 BOOST_AUTO_TEST_CASE(MiningInterface)
 {
@@ -40,7 +43,10 @@ BOOST_AUTO_TEST_CASE(MiningInterface)
 
     std::unique_ptr<BlockTemplate> block_template;
 
-    // Set node time a few minutes past the testnet4 genesis block
+    const auto min_difficulty_delay{2 * Params().GetConsensus().PowTargetSpacing()};
+    BOOST_CHECK(min_difficulty_delay == 10min); // FACTOR testnet has 5-minute spacing.
+
+    // Set node time a few minutes past the FACTOR testnet genesis block.
     const auto template_time{3min + WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip()->Time())};
     FakeNodeClock clock{template_time};
 
@@ -56,14 +62,14 @@ BOOST_AUTO_TEST_CASE(MiningInterface)
     auto should_be_nullptr = block_template->waitNext(wait_options);
     BOOST_REQUIRE(should_be_nullptr == nullptr);
 
-    // This remains the case when exactly 20 minutes have gone by
-    clock += 17min;
+    // At exactly twice target spacing, the strict consensus time boundary has
+    // not passed and the existing template remains usable.
+    clock += min_difficulty_delay - 3min;
     should_be_nullptr = block_template->waitNext(wait_options);
     BOOST_REQUIRE(should_be_nullptr == nullptr);
 
-    // One second later the difficulty drops and it returns a new template
-    // Note that we can't test the actual difficulty change, because the
-    // difficulty is already at 1.
+    // One second later, refresh the template. ASERT is always active on this
+    // testnet, so this checks template timing rather than an nBits change.
     clock += 1s;
     block_template = block_template->waitNext(wait_options);
     BOOST_REQUIRE(block_template);

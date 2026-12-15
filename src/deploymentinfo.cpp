@@ -13,6 +13,14 @@ const std::array<VBDeploymentInfo,Consensus::MAX_VERSION_BITS_DEPLOYMENTS> Versi
         .name = "testdummy",
         .gbt_optional_rule = true,
     },
+    VBDeploymentInfo{
+        .name = "interim_daa",
+        .gbt_optional_rule = true,
+    },
+    VBDeploymentInfo{
+        .name = "asert",
+        .gbt_optional_rule = true,
+    },
 };
 
 std::string DeploymentName(Consensus::BuriedDeployment dep)
@@ -29,6 +37,12 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
         return "csv";
     case Consensus::DEPLOYMENT_SEGWIT:
         return "segwit";
+    case Consensus::DEPLOYMENT_TAPROOT:
+        return "taproot";
+    case Consensus::DEPLOYMENT_DEADPOOL:
+        return "deadpool";
+    case Consensus::DEPLOYMENT_HARD_DIFF_REMOVAL:
+        return "hard_diff_removal";
     } // no default case, so the compiler can warn about missing cases
     return "";
 }
@@ -45,6 +59,12 @@ std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string
         return Consensus::BuriedDeployment::DEPLOYMENT_CLTV;
     } else if (name == "csv") {
         return Consensus::BuriedDeployment::DEPLOYMENT_CSV;
+    } else if (name == "taproot") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_TAPROOT;
+    } else if (name == "deadpool") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_DEADPOOL;
+    } else if (name == "hard_diff_removal") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_HARD_DIFF_REMOVAL;
     }
     return std::nullopt;
 }

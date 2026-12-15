@@ -29,8 +29,8 @@ enum BuriedDeployment : int16_t {
     DEPLOYMENT_CLTV,
     DEPLOYMENT_DERSIG,
     DEPLOYMENT_CSV,
-    // SCRIPT_VERIFY_WITNESS is enforced from genesis, but the check for downloading
-    // missing witness data is not. BIP 147 also relies on hardcoded activation height.
+    // FACTOR v22 enables SCRIPT_VERIFY_WITNESS with P2SH when SegWit is defined;
+    // missing witness data and BIP 147 checks use the configured activation height.
     DEPLOYMENT_SEGWIT,
     DEPLOYMENT_TAPROOT,
     DEPLOYMENT_DEADPOOL,

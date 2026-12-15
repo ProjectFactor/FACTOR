@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -67,6 +68,8 @@ struct HeadersSyncParams {
     //! Minimum number of validated headers to accumulate in the redownload
     //! buffer before feeding them into the permanent block index.
     size_t redownload_buffer_size{0};
+    //! Largest consensus-valid future timestamp, in seconds, for this chain.
+    int64_t max_future_block_time{2 * 60 * 60};
 };
 
 /**
@@ -115,6 +118,7 @@ public:
     const std::string& Bech32HRP() const { return bech32_hrp; }
     const std::vector<uint8_t>& FixedSeeds() const { return vFixedSeeds; }
     const HeadersSyncParams& HeadersSync() const { return m_headers_sync_params; }
+    const std::map<int, uint256>& Checkpoints() const { return m_checkpoints; }
 
     std::optional<AssumeutxoData> AssumeutxoForHeight(int height) const
     {
@@ -198,6 +202,7 @@ protected:
     std::vector<AssumeutxoData> m_assumeutxo_data;
     ChainTxData chainTxData;
     HeadersSyncParams m_headers_sync_params;
+    std::map<int, uint256> m_checkpoints;
 
     void ApplyDeploymentOptions(const DeploymentOptions& opts);
 };
