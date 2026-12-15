@@ -107,7 +107,7 @@ CoinStatsIndex::CoinStatsIndex(std::unique_ptr<interfaces::Chain> chain, size_t 
 
 bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
 {
-    const CAmount block_subsidy{GetBlockSubsidy(block.height, Params().GetConsensus())};
+    const CAmount block_subsidy{GetBlockSubsidy(*Assert(block.data))};
     m_total_subsidy += block_subsidy;
 
     // Ignore genesis block

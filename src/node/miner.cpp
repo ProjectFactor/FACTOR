@@ -54,27 +54,15 @@
 
 namespace node {
 
-int64_t GetMinimumTime(const CBlockIndex* pindexPrev, const int64_t difficulty_adjustment_interval)
+int64_t GetMinimumTime(const CBlockIndex* pindexPrev, [[maybe_unused]] const int64_t difficulty_adjustment_interval)
 {
-    int64_t min_time{pindexPrev->GetMedianTimePast() + 1};
-    // Height of block to be mined.
-    const int height{pindexPrev->nHeight + 1};
-    // Account for BIP94 timewarp rule on all networks. This makes future
-    // activation safer.
-    if (height % difficulty_adjustment_interval == 0) {
-        min_time = std::max<int64_t>(min_time, pindexPrev->GetBlockTime() - MAX_TIMEWARP);
-    }
-    // Account for the BIP54 Murch-Zawy rule on all networks: the last block of
-    // a difficulty adjustment period may not be earlier than its first block.
-    if (height % difficulty_adjustment_interval == difficulty_adjustment_interval - 1) {
-        const int first_height{height - static_cast<int>(difficulty_adjustment_interval) + 1};
-        const CBlockIndex* first_block{Assert(pindexPrev->GetAncestor(first_height))};
-        min_time = std::max<int64_t>(min_time, first_block->GetBlockTime());
-    }
-    return min_time;
+    // FACTOR v22 mining templates use a time strictly after the previous
+    // block. BIP94/BIP54 template rules were never activated on FACTOR.
+    return pindexPrev->GetBlockTime() + 1;
 }
 
-int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParams, const CBlockIndex* pindexPrev)
+int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParams,
+                   const CBlockIndex* pindexPrev)
 {
     int64_t nOldTime = pblock->nTime;
     int64_t nNewTime{std::max<int64_t>(GetMinimumTime(pindexPrev, consensusParams.DifficultyAdjustmentInterval()),
@@ -170,6 +158,15 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     m_last_block_num_txs = nBlockTx;
     m_last_block_weight = nBlockWeight;
 
+    // FACTOR rewards depend on the submitted factor's bit length, so the
+    // header difficulty and template factor must precede coinbase creation.
+    pblock->hashPrevBlock = pindexPrev->GetBlockHash();
+    UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
+    pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
+    pblock->nNonce = 0;
+    pblock->wOffset = 0;
+    pblock->nP1 = uint1024S("0x1") << ((pblock->nBits >> 1) + (pblock->nBits & 1) - 1);
+
     // Create coinbase transaction.
     CMutableTransaction coinbaseTx;
 
@@ -186,7 +183,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     coinbaseTx.vout.resize(1);
     coinbaseTx.vout[0].scriptPubKey = m_options.coinbase_output_script;
     // Block subsidy + fees
-    const CAmount block_reward{nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus())};
+    const CAmount block_reward{nFees + GetBlockSubsidy(*pblock)};
     coinbaseTx.vout[0].nValue = block_reward;
     coinbase_tx.block_reward_remaining = block_reward;
 
@@ -228,12 +225,6 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     }
 
     LogDebug(BCLog::MINING, "CreateNewBlock(): block weight: %u txs: %u fees: %ld sigops %d\n", GetBlockWeight(*pblock), nBlockTx, nFees, nBlockSigOpsCost);
-
-    // Fill in header
-    pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
-    UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
-    pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
-    pblock->nNonce         = 0;
 
     if (m_options.test_block_validity) {
         if (BlockValidationState state{TestBlockValidity(m_chainstate, *pblock, /*check_pow=*/false, /*check_merkle_root=*/false)}; !state.IsValid()) {

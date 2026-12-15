@@ -41,7 +41,8 @@ static void DuplicateInputs(benchmark::Bench& bench)
     LOCK(cs_main);
     CBlockIndex* pindexPrev = testing_setup->m_node.chainman->ActiveChain().Tip();
     assert(pindexPrev != nullptr);
-    block.nBits = GetNextWorkRequired(pindexPrev, &block, chainparams.GetConsensus());
+    block.nBits = GetNextWorkRequired(pindexPrev, &block, chainparams.GetConsensus(),
+                                      testing_setup->m_node.chainman->m_versionbitscache);
     block.nNonce = 0;
     auto nHeight = pindexPrev->nHeight + 1;
 
@@ -50,7 +51,9 @@ static void DuplicateInputs(benchmark::Bench& bench)
     coinbaseTx.vin[0].prevout.SetNull();
     coinbaseTx.vout.resize(1);
     coinbaseTx.vout[0].scriptPubKey = SCRIPT_PUB;
-    coinbaseTx.vout[0].nValue = GetBlockSubsidy(nHeight, chainparams.GetConsensus());
+    const unsigned int factor_bit{static_cast<unsigned int>((block.nBits + 1) / 2 - 1)};
+    block.nP1.u8_begin_write()[factor_bit / 8] = uint8_t{1} << (factor_bit % 8);
+    coinbaseTx.vout[0].nValue = GetBlockSubsidy(block);
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
 
 

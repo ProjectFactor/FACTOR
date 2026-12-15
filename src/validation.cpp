@@ -66,9 +66,12 @@
 #include <util/translation.h>
 #include <validationinterface.h>
 
+#include <gmp.h>
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <numeric>
 #include <optional>
@@ -1830,17 +1833,27 @@ PackageMempoolAcceptResult ProcessNewPackage(Chainstate& active_chainstate, CTxM
     return result;
 }
 
-CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams)
+CAmount GetBlockSubsidy(const CBlockHeader& block)
 {
-    int halvings = nHeight / consensusParams.nSubsidyHalvingInterval;
-    // Force block reward to zero when right shift is undefined.
-    if (halvings >= 64)
-        return 0;
+    // Preserve FACTOR's consensus arithmetic, including GMP's one-bit result
+    // for a zero factor, the float divisor, and the integer mask rounding.
+    mpz_t nP1;
+    mpz_init(nP1);
+    mpz_import(nP1, 16, -1, 8, 0, 0, block.nP1.u64_begin());
+    const uint16_t nP1_bitsize = mpz_sizeinbase(nP1, 2);
+    mpz_clear(nP1);
+    if (nP1_bitsize == 1) return 0;
 
-    CAmount nSubsidy = 50 * COIN;
-    // Subsidy is cut in half every 210,000 blocks which will occur approximately every 4 years.
-    nSubsidy >>= halvings;
-    return nSubsidy;
+    assert(nP1_bitsize > 1);
+    const uint16_t expected_bitsize = (block.nBits >> 1) + (block.nBits & 1);
+    if (expected_bitsize != nP1_bitsize) return 0;
+
+    const double rConstant_co_scale = 11178600;
+    const double exp = nP1_bitsize / 32.0f;
+    const double reward = rConstant_co_scale * pow(2, exp);
+    uint64_t rewardFinal = static_cast<uint64_t>(reward) | 1023ULL;
+    assert(rewardFinal > 0);
+    return rewardFinal;
 }
 
 CoinsViews::CoinsViews(DBParams db_params, CoinsViewOptions options)
@@ -2605,7 +2618,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
              Ticks<SecondsDouble>(m_chainman.time_connect),
              Ticks<MillisecondsDouble>(m_chainman.time_connect) / m_chainman.num_blocks_total);
 
-    CAmount blockReward = nFees + GetBlockSubsidy(pindex->nHeight, params.GetConsensus());
+    CAmount blockReward = nFees + GetBlockSubsidy(pindex->GetBlockHeader());
     if (block.vtx[0]->GetValueOut() > blockReward && state.IsValid()) {
         state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
                       strprintf("coinbase pays too much (actual=%d vs limit=%d)", block.vtx[0]->GetValueOut(), blockReward));
