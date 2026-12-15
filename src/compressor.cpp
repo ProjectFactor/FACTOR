@@ -8,6 +8,8 @@
 #include <pubkey.h>
 #include <script/script.h>
 
+#include <limits>
+
 /*
  * These check for scripts for which a special case with a shorter encoding is defined.
  * They are implemented separately from the CScript test, as these test for exact byte
@@ -146,47 +148,83 @@ bool DecompressScript(CScript& script, unsigned int nSize, const CompressedScrip
 // * if e==9, we only know the resulting number is not zero, so output 1 + 10*(n - 1) + 9
 // (this is decodable, as d is in [1-9] and e is in [0-9])
 
-uint64_t CompressAmount(uint64_t n)
+bool TryCompressAmount(uint64_t n, uint64_t& compressed)
 {
-    if (n == 0)
-        return 0;
+    if (n > static_cast<uint64_t>(MAX_MONEY)) return false;
+    if (n == 0) {
+        compressed = 0;
+        return true;
+    }
     int e = 0;
     while (((n % 10) == 0) && e < 9) {
         n /= 10;
         e++;
     }
     if (e < 9) {
-        int d = (n % 10);
+        const uint64_t d = n % 10;
         assert(d >= 1 && d <= 9);
         n /= 10;
-        return 1 + (n*9 + d - 1)*10 + e;
+        constexpr uint64_t max = std::numeric_limits<uint64_t>::max();
+        if (n > (max - (d - 1)) / 9) return false;
+        const uint64_t base = n * 9 + d - 1;
+        if (base > (max - 1 - e) / 10) return false;
+        compressed = 1 + base * 10 + e;
     } else {
-        return 1 + (n - 1)*10 + 9;
+        constexpr uint64_t max = std::numeric_limits<uint64_t>::max();
+        if (n > max / 10) return false;
+        compressed = n * 10;
     }
+    assert(compressed != AMOUNT_COMPRESSION_ESCAPE);
+    return true;
 }
 
-uint64_t DecompressAmount(uint64_t x)
+uint64_t CompressAmount(uint64_t amount)
 {
-    // x = 0  OR  x = 1+10*(9*n + d - 1) + e  OR  x = 1+10*(n - 1) + 9
-    if (x == 0)
-        return 0;
-    x--;
+    uint64_t compressed;
+    if (!TryCompressAmount(amount, compressed)) {
+        throw std::ios_base::failure("CompressAmount: amount cannot use the legacy code");
+    }
+    return compressed;
+}
+
+bool TryDecompressAmount(uint64_t compressed, uint64_t& amount)
+{
+    if (compressed == AMOUNT_COMPRESSION_ESCAPE) return false;
+    if (compressed == 0) {
+        amount = 0;
+        return true;
+    }
+    uint64_t x = compressed - 1;
     // x = 10*(9*n + d - 1) + e
     int e = x % 10;
     x /= 10;
     uint64_t n = 0;
     if (e < 9) {
         // x = 9*n + d - 1
-        int d = (x % 9) + 1;
+        const uint64_t d = (x % 9) + 1;
         x /= 9;
-        // x = n
-        n = x*10 + d;
+        if (x > (static_cast<uint64_t>(MAX_MONEY) - d) / 10) return false;
+        n = x * 10 + d;
     } else {
-        n = x+1;
+        if (x >= static_cast<uint64_t>(MAX_MONEY)) return false;
+        n = x + 1;
     }
     while (e) {
+        if (n > static_cast<uint64_t>(MAX_MONEY) / 10) return false;
         n *= 10;
         e--;
     }
-    return n;
+    uint64_t canonical;
+    if (!TryCompressAmount(n, canonical) || canonical != compressed) return false;
+    amount = n;
+    return true;
+}
+
+uint64_t DecompressAmount(uint64_t compressed)
+{
+    uint64_t amount;
+    if (!TryDecompressAmount(compressed, amount)) {
+        throw std::ios_base::failure("DecompressAmount: invalid legacy code");
+    }
+    return amount;
 }

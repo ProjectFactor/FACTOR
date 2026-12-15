@@ -5,6 +5,7 @@
 #include <addresstype.h>
 #include <clientversion.h>
 #include <coins.h>
+#include <dbwrapper.h>
 #include <streams.h>
 #include <test/util/coins.h>
 #include <test/util/common.h>
@@ -18,8 +19,10 @@
 #include <util/check.h>
 #include <util/strencodings.h>
 
+#include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1066,6 +1069,26 @@ BOOST_FIXTURE_TEST_CASE(coins_db_leveldb_layout, FlushTest)
 
     BOOST_CHECK_EQUAL(*Assert(base.GetCoin(outpoint)), coin);
     BOOST_CHECK_EQUAL(base.GetBestBlock(), block_hash);
+}
+
+BOOST_FIXTURE_TEST_CASE(coins_db_rejects_legacy_key, FlushTest)
+{
+    const fs::path path{m_args.GetDataDirBase() / "coins_db_rejects_legacy_key"};
+    {
+        CDBWrapper db{{.path = path, .cache_bytes = 1_MiB, .wipe_data = true}};
+        db.Write(std::make_pair(uint8_t{'C'}, uint256{}), uint8_t{1});
+    }
+    {
+        CCoinsViewDB coins{{.path = path, .cache_bytes = 1_MiB}, {}};
+        BOOST_CHECK(!coins.NeedsUpgrade());
+    }
+    {
+        CDBWrapper db{{.path = path, .cache_bytes = 1_MiB}};
+        db.Write(std::make_pair(uint8_t{'c'}, uint256{}), uint8_t{1});
+    }
+
+    CCoinsViewDB coins{{.path = path, .cache_bytes = 1_MiB}, {}};
+    BOOST_CHECK(coins.NeedsUpgrade());
 }
 
 BOOST_AUTO_TEST_CASE(coins_resource_is_used)
