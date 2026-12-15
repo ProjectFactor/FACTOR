@@ -146,6 +146,9 @@ enum class script_verify_flag_name : uint8_t {
     // Making unknown public key versions (in BIP 342 scripts) non-standard
     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
 
+    // FACTOR Deadpool division and claim verification.
+    SCRIPT_VERIFY_DEADPOOL,
+
     // Constants to point to the highest flag in use. Add new flags above this line.
     //
     SCRIPT_VERIFY_END_MARKER
@@ -295,6 +298,11 @@ public:
          return false;
     }
 
+    virtual bool CheckClaimer(const std::vector<unsigned char>& claim_hash, const std::vector<unsigned char>& factor_hash) const
+    {
+         return false;
+    }
+
     virtual ~BaseSignatureChecker() = default;
 };
 
@@ -332,6 +340,7 @@ public:
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
     bool CheckSequence(const CScriptNum& nSequence) const override;
+    bool CheckClaimer(const std::vector<unsigned char>& claim_hash, const std::vector<unsigned char>& factor_hash) const override;
 };
 
 using TransactionSignatureChecker = GenericTransactionSignatureChecker<CTransaction>;
@@ -362,6 +371,10 @@ public:
     bool CheckSequence(const CScriptNum& nSequence) const override
     {
         return m_checker.CheckSequence(nSequence);
+    }
+    bool CheckClaimer(const std::vector<unsigned char>& claim_hash, const std::vector<unsigned char>& factor_hash) const override
+    {
+        return m_checker.CheckClaimer(claim_hash, factor_hash);
     }
 };
 

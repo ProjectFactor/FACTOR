@@ -24,6 +24,8 @@ std::string GetTxnOutputType(TxoutType t)
     case TxoutType::SCRIPTHASH: return "scripthash";
     case TxoutType::MULTISIG: return "multisig";
     case TxoutType::NULL_DATA: return "nulldata";
+    case TxoutType::DEADPOOL_ENTRY: return "deadpool_entry";
+    case TxoutType::DEADPOOL_ANNOUNCE: return "deadpool_announce";
     case TxoutType::ANCHOR: return "anchor";
     case TxoutType::WITNESS_V0_KEYHASH: return "witness_v0_keyhash";
     case TxoutType::WITNESS_V0_SCRIPTHASH: return "witness_v0_scripthash";
@@ -184,6 +186,28 @@ TxoutType Solver(const CScript& scriptPubKey, std::vector<std::vector<unsigned c
     // script.
     if (scriptPubKey.size() >= 1 && scriptPubKey[0] == OP_RETURN && scriptPubKey.IsPushOnly(scriptPubKey.begin()+1)) {
         return TxoutType::NULL_DATA;
+    }
+
+    // FACTOR entry: <N> CHECKDIVVERIFY DROP ANNOUNCEVERIFY DROP DROP TRUE.
+    // The minimum 20-byte N is a relay classification bound, as in v22.
+    if (scriptPubKey.size() >= 1 + 20 + 6 &&
+        scriptPubKey.size() <= 3 + MAX_SCRIPT_ELEMENT_SIZE + 6 &&
+        scriptPubKey[scriptPubKey.size() - 1] == OP_TRUE &&
+        scriptPubKey[scriptPubKey.size() - 2] == OP_DROP &&
+        scriptPubKey[scriptPubKey.size() - 3] == OP_DROP &&
+        scriptPubKey[scriptPubKey.size() - 4] == OP_ANNOUNCEVERIFY &&
+        scriptPubKey[scriptPubKey.size() - 5] == OP_DROP &&
+        scriptPubKey[scriptPubKey.size() - 6] == OP_CHECKDIVVERIFY) {
+        const CScript push_section(scriptPubKey.begin(), scriptPubKey.end() - 6);
+        return push_section.IsPushOnly() ? TxoutType::DEADPOOL_ENTRY : TxoutType::NONSTANDARD;
+    }
+
+    if (scriptPubKey.size() >= 1 && scriptPubKey[0] == OP_ANNOUNCE) {
+        if (scriptPubKey.IsPushOnly(scriptPubKey.begin() + 1) &&
+            scriptPubKey.size() <= 2 + MAX_SCRIPT_ELEMENT_SIZE + 32) {
+            return TxoutType::DEADPOOL_ANNOUNCE;
+        }
+        return TxoutType::NONSTANDARD;
     }
 
     std::vector<unsigned char> data;

@@ -8,6 +8,7 @@
 #include <crypto/ripemd160.h>
 #include <crypto/sha1.h>
 #include <crypto/sha256.h>
+#include <script/bignum.h>
 #include <prevector.h>
 #include <pubkey.h>
 #include <script/script.h>
@@ -441,6 +442,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
     int nOpCount = 0;
     bool fRequireMinimal = (flags & SCRIPT_VERIFY_MINIMALDATA) != 0;
     uint32_t opcode_pos = 0;
+    uint32_t checkdiv_count = 0;
     execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
     execdata.m_codeseparator_pos_init = true;
 
@@ -602,8 +604,40 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     break;
                 }
 
+                case OP_CHECKDIVVERIFY:
+                {
+                    if (!(flags & SCRIPT_VERIFY_DEADPOOL)) break;
+                    if (++checkdiv_count > 1) return set_error(serror, SCRIPT_ERR_OP_CHECKDIVVERIFY_COUNT);
+                    if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                    const CScriptBignum factor(stacktop(-2));
+                    const CScriptBignum n(stacktop(-1));
+                    if (!factor.IsValid() || factor == 0 || factor == 1 || factor.sign() ||
+                        !n.IsValid() || n == 0 || n == factor || n.sign()) {
+                        return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                    }
+                    if (n % factor != 0) return set_error(serror, SCRIPT_ERR_UNSATISFIED_DIVISION_CHECK);
+                    break;
+                }
+
+                case OP_ANNOUNCE:
+                    if (!(flags & SCRIPT_VERIFY_DEADPOOL)) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+                    return set_error(serror, SCRIPT_ERR_OP_RETURN);
+
+                case OP_ANNOUNCEVERIFY:
+                {
+                    if (!(flags & SCRIPT_VERIFY_DEADPOOL)) break;
+                    if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                    const valtype& factor = stacktop(-1);
+                    const valtype& claim_hash = stacktop(-2);
+                    if (claim_hash.size() != 32) return set_error(serror, SCRIPT_ERR_INVALID_CLAIMHASH_SIZE);
+                    valtype factor_hash(32);
+                    CSHA256().Write(factor.data(), factor.size()).Finalize(factor_hash.data());
+                    if (!checker.CheckClaimer(claim_hash, factor_hash)) return set_error(serror, SCRIPT_ERR_INVALID_CLAIMHASH);
+                    break;
+                }
+
                 case OP_NOP1: case OP_NOP4: case OP_NOP5:
-                case OP_NOP6: case OP_NOP7: case OP_NOP8: case OP_NOP9: case OP_NOP10:
+                case OP_NOP6: case OP_NOP7: case OP_NOP8:
                 {
                     if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_NOPS)
                         return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_NOPS);
@@ -1835,6 +1869,19 @@ bool GenericTransactionSignatureChecker<T>::CheckSequence(const CScriptNum& nSeq
     return true;
 }
 
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckClaimer(const std::vector<unsigned char>& claim_hash, const std::vector<unsigned char>& factor_hash) const
+{
+    if (claim_hash.size() != 32 || factor_hash.size() != 32 || txTo->vout.size() != 1) return false;
+    valtype output_script_hash(32);
+    const CScript& output_script = txTo->vout[0].scriptPubKey;
+    CSHA256().Write(output_script.data(), output_script.size()).Finalize(output_script_hash.data());
+    valtype computed_hash(32);
+    CSHA256().Write(factor_hash.data(), factor_hash.size())
+        .Write(output_script_hash.data(), output_script_hash.size()).Finalize(computed_hash.data());
+    return computed_hash == claim_hash;
+}
+
 // explicit instantiation
 template class GenericTransactionSignatureChecker<CTransaction>;
 template class GenericTransactionSignatureChecker<CMutableTransaction>;
@@ -2200,6 +2247,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
+        FLAG_NAME(DEADPOOL),
     };
 #undef FLAG_NAME
     return g_names_to_enum;
