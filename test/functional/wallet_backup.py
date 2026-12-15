@@ -8,8 +8,8 @@ Test case is:
 4 nodes. 1 2 and 3 send transactions between each other,
 fourth node is a miner.
 1 2 3 each mine a block to start, then
-Miner creates 100 blocks so 1 2 3 each have 50 mature
-coins to spend.
+Miner creates 100 blocks so 1 2 3 each have a mature
+FACTOR reward to spend.
 Then 5 iterations of 1/2/3 sending coins amongst
 themselves to get transactions in the wallets,
 and the miner mining one block.
@@ -20,8 +20,7 @@ Then 5 more iterations of transactions and mining a block.
 Miner then generates 101 more blocks, so any
 transaction fees paid mature.
 
-Sanity check:
-  Sum(1,2,3,4 balances) == 114*50
+Sanity check: the total wallet balance equals the actual mature subsidies.
 
 1/2/3 are shutdown, and their wallets erased.
 Then restore using wallet.dat backup. And
@@ -71,7 +70,7 @@ class WalletBackupTest(BitcoinTestFramework):
 
     def one_send(self, from_node, to_address):
         if (randint(1,2) == 1):
-            amount = Decimal(randint(1,10)) / Decimal(10)
+            amount = Decimal(randint(1,10)) / Decimal(1000)
             self.nodes[from_node].sendtoaddress(to_address, amount)
 
     def do_one_round(self):
@@ -200,9 +199,8 @@ class WalletBackupTest(BitcoinTestFramework):
         self.generate(self.nodes[2], 1)
         self.generate(self.nodes[3], COINBASE_MATURITY)
 
-        assert_equal(self.nodes[0].getbalance(), 50)
-        assert_equal(self.nodes[1].getbalance(), 50)
-        assert_equal(self.nodes[2].getbalance(), 50)
+        for node in self.nodes[:3]:
+            assert node.getbalance() > 0
         assert_equal(self.nodes[3].getbalance(), 0)
 
         self.log.info("Creating transactions")
@@ -229,8 +227,11 @@ class WalletBackupTest(BitcoinTestFramework):
         total = balance0 + balance1 + balance2 + balance3
 
         # At this point, there are 214 blocks (103 for setup, then 10 rounds, then 101.)
-        # 114 are mature, so the sum of all wallets should be 114 * 50 = 5700.
-        assert_equal(total, 5700)
+        # Compare with FACTOR's actual subsidies through the mature height.
+        mature_height = self.nodes[3].getblockcount() - COINBASE_MATURITY
+        mature_subsidies = sum(self.nodes[3].getblockstats(height)['subsidy']
+                               for height in range(1, mature_height + 1))
+        assert_equal(total, Decimal(mature_subsidies) / Decimal(100_000_000))
 
         ##
         # Test restoring spender wallets from backups

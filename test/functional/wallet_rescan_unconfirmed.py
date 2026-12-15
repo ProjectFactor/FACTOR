@@ -35,7 +35,7 @@ class WalletRescanUnconfirmed(BitcoinTestFramework):
         tx_parent_to_reorg = tester_wallet.send_to(
             from_node=node,
             scriptPubKey=address_to_scriptpubkey(parent_address),
-            amount=COIN,
+            amount=COIN // 100,
         )
         assert tx_parent_to_reorg["txid"] in node.getrawmempool()
         block_to_reorg = self.generate(tester_wallet, 1)[0]

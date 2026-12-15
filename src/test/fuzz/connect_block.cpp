@@ -195,18 +195,29 @@ void AddExtraTxsToMempool(TestingSetup& setup)
         // coinbases are mature.
         ctx.vin[0] = g_spend_candidate_txins[i];
         ctx.vout.resize(4);
+        // FACTOR's coinbase reward is far below Bitcoin's 50-coin reward.
+        // Divide the actual spendable coin among the four script types.
+        CAmount input_value;
+        {
+            LOCK(::cs_main);
+            const auto coin{setup.m_node.chainman->ActiveChainstate().CoinsTip().GetCoin(ctx.vin[0].prevout)};
+            Assert(coin);
+            input_value = coin->out.nValue;
+        }
+        Assert(input_value > 1000);
+        const CAmount quarter{(input_value - 1000) / 4};
         // Arbitrarily create various outputs of different kinds in the same tx.
         // P2WSH
-        ctx.vout[0].nValue = CAmount(15 * COIN);
+        ctx.vout[0].nValue = quarter;
         ctx.vout[0].scriptPubKey = P2WSH_OP_TRUE;
         // P2SH
-        ctx.vout[1].nValue = CAmount(15 * COIN);
+        ctx.vout[1].nValue = quarter;
         ctx.vout[1].scriptPubKey = P2SH_OP_TRUE;
         // Taproot
-        ctx.vout[2].nValue = CAmount(10 * COIN);
+        ctx.vout[2].nValue = quarter;
         ctx.vout[2].scriptPubKey = TAPROOT_OP_TRUE;
         // Empty script
-        ctx.vout[3].nValue = CAmount(10 * COIN);
+        ctx.vout[3].nValue = input_value - 1000 - 3 * quarter;
         ctx.vout[3].scriptPubKey = CScript();
 
         LOCK(::cs_main);

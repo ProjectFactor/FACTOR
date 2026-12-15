@@ -42,7 +42,7 @@ FUZZ_TARGET(p2p_handshake, .init = ::initialize)
     auto& connman{static_cast<ConnmanTestMsg&>(*node.connman)};
     connman.Reset();
     auto& chainman{static_cast<TestChainstateManager&>(*node.chainman)};
-    FakeNodeClock clock{1610000000s}; // 2021-01-07, arbitrary
+    FakeNodeClock clock{chainman.GetParams().GenesisBlock().Time() + 1h};
     FakeSteadyClock steady_clock;
     chainman.ResetIbd();
 

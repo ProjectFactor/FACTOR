@@ -45,7 +45,7 @@ class WalletMigrationTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 2
         self.supports_cli = False
-        self.extra_args = [[], ["-deprecatedrpc=create_bdb"]]
+        self.extra_args = [[], []]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -57,9 +57,14 @@ class WalletMigrationTest(BitcoinTestFramework):
             extra_args=self.extra_args,
             versions=[
                 None,
-                280200,
+                220000,
             ],
         )
+        # FACTOR v22 predates these v32-only test configuration options.
+        self.nodes[1].replace_in_config([
+            ("rpcdoccheck=1\n", ""),
+            ("prevoutfetchthreads=1\n", ""),
+        ])
         self.start_nodes()
         self.init_wallet(node=0)
 
@@ -96,13 +101,21 @@ class WalletMigrationTest(BitcoinTestFramework):
         assert_equal(addr_info["hdmasterfingerprint"], addr_info_old["hdmasterfingerprint"])
 
     def assert_list_txs_equal(self, received_list_txs, expected_list_txs):
-        for d in received_list_txs:
-            if "parent_descs" in d:
-                del d["parent_descs"]
-        for d in expected_list_txs:
-            if "parent_descs" in d:
-                del d["parent_descs"]
-        assert_equal(received_list_txs, expected_list_txs)
+        # v32 adds transaction metadata absent from the FACTOR v22 RPC. Keep
+        # the identity, value, position, confirmation, and timestamp checks.
+        stable_fields = {
+            "address", "category", "amount", "label", "vout", "fee",
+            "confirmations", "blockhash", "blockheight", "blockindex",
+            "blocktime", "txid", "walletconflicts", "time", "timereceived",
+        }
+        def stable(txs):
+            return [{k: v for k, v in tx.items() if k in stable_fields} for tx in txs]
+        assert_equal(stable(received_list_txs), stable(expected_list_txs))
+
+    def assert_balances_equal(self, old_balances, migrated_balances):
+        # lastprocessedblock was added to getbalances after FACTOR v22.
+        assert_equal({k: v for k, v in old_balances.items() if k != "lastprocessedblock"},
+                     {k: v for k, v in migrated_balances.items() if k != "lastprocessedblock"})
 
     def check_address(self, wallet, addr, is_mine, is_change, label):
         addr_info = wallet.getaddressinfo(addr)
@@ -251,7 +264,12 @@ class WalletMigrationTest(BitcoinTestFramework):
         self.assert_list_txs_equal(basic1.listtransactions(), listtransactions_compatibility(txs))
 
         self.log.info("Test backup file can be successfully restored")
-        self.old_node.restorewallet("basic1_restored", basic1_migrate['backup_path'])
+        # FACTOR v22 has loadwallet but predates the restorewallet RPC. Restore
+        # the BDB backup to a new wallet directory, then load that copy.
+        restored_path = self.old_node.wallets_path / "basic1_restored"
+        restored_path.mkdir()
+        shutil.copyfile(basic1_migrate['backup_path'], restored_path / "wallet.dat")
+        self.old_node.loadwallet("basic1_restored")
         basic1_restored = self.old_node.get_wallet_rpc("basic1_restored")
         basic1_restored_wi = basic1_restored.getwalletinfo()
         assert_equal(basic1_restored_wi['balance'], bal)
@@ -311,7 +329,10 @@ class WalletMigrationTest(BitcoinTestFramework):
         _, multisig0 = self.migrate_and_get_rpc("multisig0")
         ms_addr_info = multisig0.getaddressinfo(ms_info["address"])
         assert_equal(ms_addr_info["ismine"], True)
-        assert_equal(ms_addr_info["desc"], ms_info["descriptor"])
+        # v22 spells hardened derivation with apostrophes; v32 emits "h".
+        # Recompute the checksum after normalizing that spelling.
+        old_descriptor = ms_info["descriptor"].split("#")[0].replace("'", "h")
+        assert_equal(ms_addr_info["desc"], descsum_create(old_descriptor))
         assert_equal("multisig0_watchonly" in self.master_node.listwallets(), False)
         assert_equal("multisig0_solvables" in self.master_node.listwallets(), False)
 
@@ -541,7 +562,7 @@ class WalletMigrationTest(BitcoinTestFramework):
 
         _, wallet = self.migrate_and_get_rpc("pkcb")
 
-        assert_equal(bals, wallet.getbalances())
+        self.assert_balances_equal(bals, wallet.getbalances())
 
     def test_encrypted(self):
         self.log.info("Test migration of an encrypted wallet")
@@ -576,7 +597,7 @@ class WalletMigrationTest(BitcoinTestFramework):
         assert_equal(info["unlocked_until"], 0)
         wallet.gettransaction(txid)
 
-        assert_equal(bals, wallet.getbalances())
+        self.assert_balances_equal(bals, wallet.getbalances())
 
     def test_nonexistent(self):
         self.log.info("Check migratewallet errors for nonexistent wallets")
@@ -609,7 +630,7 @@ class WalletMigrationTest(BitcoinTestFramework):
         assert_equal(info["format"], "sqlite")
         wallet.gettransaction(txid)
 
-        assert_equal(bals, wallet.getbalances())
+        self.assert_balances_equal(bals, wallet.getbalances())
 
     def test_wallet_with_path(self, wallet_path):
         self.log.info("Test migrating a wallet with the following path/name: %s", wallet_path)
@@ -627,7 +648,7 @@ class WalletMigrationTest(BitcoinTestFramework):
 
         assert wallet.gettransaction(txid)
 
-        assert_equal(bals, wallet.getbalances())
+        self.assert_balances_equal(bals, wallet.getbalances())
 
     def clear_default_wallet(self, backup_file):
         # Test cleanup: Clear unnamed default wallet for subsequent tests
@@ -1086,7 +1107,9 @@ class WalletMigrationTest(BitcoinTestFramework):
     def test_blank(self):
         self.log.info("Test that a blank wallet is migrated")
         wallet = self.create_legacy_wallet("blank", blank=True)
-        assert_equal(wallet.getwalletinfo()["blank"], True)
+        # v22 getwalletinfo does not expose the blank flag. An empty keypool
+        # confirms the legacy wallet started without generated keys.
+        assert_equal(wallet.getwalletinfo()["keypoolsize"], 0)
         _, wallet = self.migrate_and_get_rpc("blank")
         assert_equal(wallet.getwalletinfo()["blank"], True)
 
@@ -1110,7 +1133,9 @@ class WalletMigrationTest(BitcoinTestFramework):
         self.generate(self.master_node, 1)
 
         # Send funds from the test wallet with both its own and the imported
-        wallet.sendall([def_wallet.getnewaddress()])
+        # The legacy FACTOR node predates sendall. Spend its full balance and
+        # subtract the fee from that amount to consume the reused input.
+        wallet.sendtoaddress(def_wallet.getnewaddress(), wallet.getbalance(), "", "", True)
         def_wallet.sendall(recipients=[def_wallet.getnewaddress()], inputs=imported_utxos)
         self.generate(self.master_node, 1)
         balances = wallet.getbalances()
@@ -1158,7 +1183,8 @@ class WalletMigrationTest(BitcoinTestFramework):
         # Create tx and bump it to store 'replaced_by_txid' and 'replaces_txid' data within the transactions.
         # Additionally, store an extra comment within the original tx.
         extra_comment = "don't discard me"
-        original_tx_id = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, comment=extra_comment)
+        original_tx_id = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1,
+                                               comment=extra_comment, replaceable=True)
         bumped_tx = wallet.bumpfee(txid=original_tx_id)
 
         def check_comments():
@@ -1183,12 +1209,16 @@ class WalletMigrationTest(BitcoinTestFramework):
         wallet = self.create_legacy_wallet("bare_p2pk", blank=True)
         _, pubkey = generate_keypair()
         p2pk_script = key_to_p2pk_script(pubkey)
-        wallet.importaddress(address=p2pk_script.hex())
+        legacy_alias = key_to_p2pkh(pubkey)
+        wallet.importaddress(address=p2pk_script.hex(), label="legacy p2pk")
+        assert_equal(wallet.getaddressesbylabel("legacy p2pk")[legacy_alias]["purpose"], "receive")
         # Migrate wallet in the latest node
         res, _ = self.migrate_and_get_rpc("bare_p2pk")
         wo_wallet = self.master_node.get_wallet_rpc(res['wallet_name'])
         assert_equal(wo_wallet.listdescriptors()['descriptors'][0]['desc'], descsum_create(f'pk({pubkey.hex()})'))
         assert_equal(wo_wallet.getwalletinfo()["private_keys_enabled"], False)
+        assert_equal(wo_wallet.getaddressesbylabel("legacy p2pk")[legacy_alias]["purpose"], "receive")
+        assert_equal(wo_wallet.getaddressinfo(legacy_alias)["ismine"], False)
 
         # Ensure that migrating a wallet with watch-only scripts does not create a spendable wallet.
         assert_equal('bare_p2pk_watchonly', res['wallet_name'])
@@ -1421,6 +1451,11 @@ class WalletMigrationTest(BitcoinTestFramework):
                 "timestamp": "now",
             }
         ])
+        if self.old_node.version == 220000:
+            # FACTOR v22's descriptor parser predates Miniscript, so it cannot
+            # create this legacy fixture. Keep its rejection explicit.
+            assert_equal([result["success"] for result in imp], [False, False])
+            return
         assert_equal(imp[0]["success"], True)
         assert_equal(imp[1]["success"], True)
 
@@ -1479,20 +1514,34 @@ class WalletMigrationTest(BitcoinTestFramework):
         assert_equal(wallet.getbalances()["watchonly"]["trusted"], 6)
 
         # Check that the rawtr can be spent by the legacy wallet
-        send_res = wallet.send(outputs=[{rawtr_addr: 0.5}], include_watching=True, change_address=def_wallet.getnewaddress(), inputs=[{"txid": txid, "vout": rawtr_vout}])
-        assert_equal(send_res["complete"], True)
-        self.generate(self.old_node, 6)
-        assert_equal(wallet.getbalances()["watchonly"]["trusted"], 5.5)
+        send_res = wallet.send(outputs=[{rawtr_addr: 0.5}], options={
+            "include_watching": True,
+            "change_address": def_wallet.getnewaddress(),
+            "inputs": [{"txid": txid, "vout": rawtr_vout}],
+        })
+        # FACTOR v22's legacy signer cannot sign rawtr(), although later
+        # Bitcoin legacy wallets could. The imported output must still migrate.
+        old_wallet_can_sign_rawtr = self.old_node.version != 220000
+        assert_equal(send_res["complete"], old_wallet_can_sign_rawtr)
+        # Keep the migration fixture on the master chain. FACTOR v22-generated
+        # blocks are not needed to test imported Taproot wallet records here.
+        self.generate(self.master_node, 6)
+        assert_equal(wallet.getbalances()["watchonly"]["trusted"],
+                     5.5 if old_wallet_can_sign_rawtr else 6)
         assert_equal(wallet.getbalances()["mine"]["trusted"], 0)
 
         # Check that the tr() cannot be spent by the legacy wallet
-        send_res = wallet.send(outputs=[{def_wallet.getnewaddress(): 4}], include_watching=True, inputs=[{"txid": txid, "vout": tr_vout}, {"txid": txid, "vout": tr_script_vout}])
+        send_res = wallet.send(outputs=[{def_wallet.getnewaddress(): 4}], options={
+            "include_watching": True,
+            "inputs": [{"txid": txid, "vout": tr_vout}, {"txid": txid, "vout": tr_script_vout}],
+        })
         assert_equal(send_res["complete"], False)
 
         res, wallet = self.migrate_and_get_rpc("taproot")
 
         # The rawtr should be migrated
-        assert_equal(wallet.getbalances()["mine"], {"trusted": 0.5, "untrusted_pending": 0, "immature": 0, "nonmempool": 0})
+        assert_equal(wallet.getbalances()["mine"], {"trusted": 0.5 if old_wallet_can_sign_rawtr else 1,
+                                                     "untrusted_pending": 0, "immature": 0, "nonmempool": 0})
         assert_equal(wallet.getaddressinfo(rawtr_addr)["ismine"], True)
         assert_equal(wallet.getaddressinfo(tr_addr)["ismine"], False)
         assert_equal(wallet.getaddressinfo(tr_script_addr)["ismine"], False)
@@ -1500,7 +1549,8 @@ class WalletMigrationTest(BitcoinTestFramework):
         # The tr() with some keys should be in the watchonly wallet
         assert "taproot_watchonly" in self.master_node.listwallets()
         watchonly = self.master_node.get_wallet_rpc("taproot_watchonly")
-        assert_equal(watchonly.getbalances()["mine"], {"trusted": 5, "untrusted_pending": 0, "immature": 0, "nonmempool": 0})
+        assert_equal(watchonly.getbalances()["mine"], {"trusted": 5, "untrusted_pending": 0,
+                                                        "immature": 0, "nonmempool": 0})
         assert_equal(watchonly.getaddressinfo(rawtr_addr)["ismine"], False)
         assert_equal(watchonly.getaddressinfo(tr_addr)["ismine"], True)
         assert_equal(watchonly.getaddressinfo(tr_script_addr)["ismine"], True)
@@ -1665,8 +1715,11 @@ class WalletMigrationTest(BitcoinTestFramework):
     def test_loading_failure_after_migration(self):
         self.log.info("Test that a failed loading of the wallet at the end of migration restores the backup")
         self.stop_node(self.old_node.index)
-        self.old_node.chain = "signet"
-        self.old_node.replace_in_config([("regtest=", "signet="), ("[regtest]", "[signet]")])
+        # FACTOR testnet and regtest share a genesis hash. Use mainnet for a
+        # distinct existing FACTOR chain without requiring Signet support.
+        self.old_node.chain = ""
+        self.old_node.replace_in_config([("regtest=1\n", ""), ("[regtest]", "[main]")])
+        self.old_node.wallets_path.mkdir(exist_ok=True)
         # Disable network sync and prevent disk space warning on small (tmp)fs
         self.start_node(self.old_node.index, extra_args=self.old_node.extra_args + ["-maxconnections=0", "-prune=550"])
 
@@ -1679,14 +1732,16 @@ class WalletMigrationTest(BitcoinTestFramework):
 
         self.stop_node(self.old_node.index)
         self.old_node.chain = "regtest"
-        self.old_node.replace_in_config([("signet=", "regtest="), ("[signet]", "[regtest]")])
+        self.old_node.replace_in_config([("[main]", "regtest=1\n[regtest]")])
         self.start_node(self.old_node.index)
         self.connect_nodes(1, 0)
 
     def unsynced_wallet_on_pruned_node_fails(self):
         self.log.info("Test migration of an unsynced wallet on a pruned node fails gracefully if loadwallet is set")
         wallet = self.create_legacy_wallet("", load_on_startup=False)
-        last_wallet_synced_block = wallet.getwalletinfo()['lastprocessedblock']['height']
+        # The v22 getwalletinfo RPC predates lastprocessedblock. The connected
+        # node and its loaded wallet are at the same tip here.
+        last_wallet_synced_block = self.old_node.getblockcount()
         wallet.unloadwallet()
 
         shutil.copyfile(self.old_node.wallets_path / "wallet.dat", self.master_node.wallets_path / "wallet.dat")
@@ -1694,8 +1749,10 @@ class WalletMigrationTest(BitcoinTestFramework):
         # Generate blocks just so the wallet best block is pruned
         self.restart_node(0, ["-fastprune", "-prune=1", "-nowallet"])
         self.connect_nodes(0, 1)
-        self.generate(self.master_node, 450, sync_fun=self.no_op)
-        self.master_node.pruneblockchain(250)
+        self.generate(self.master_node, 1000, sync_fun=self.no_op)
+        # Pruning removes whole block files and retains a recent-block window.
+        # Leave enough distance to prune the file containing the old wallet tip.
+        self.master_node.pruneblockchain(last_wallet_synced_block + 500)
         # Ensure next block to sync is unavailable
         assert_raises_rpc_error(-1, "Block not available (pruned data)", self.master_node.getblock, self.master_node.getblockhash(last_wallet_synced_block + 1))
 
@@ -1755,7 +1812,9 @@ class WalletMigrationTest(BitcoinTestFramework):
         self.master_node = self.nodes[0]
         self.old_node = self.nodes[1]
 
-        self.generate(self.master_node, 101)
+        # FACTOR's block subsidy is much smaller than Bitcoin's. Mine enough
+        # matured outputs to fund the inherited wallet migration scenarios.
+        self.generate(self.master_node, 1000)
 
         # TODO: Test the actual records in the wallet for these tests too. The behavior may be correct, but the data written may not be what we actually want
         self.test_basic()

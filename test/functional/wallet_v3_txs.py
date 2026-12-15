@@ -80,7 +80,7 @@ class WalletV3Test(BitcoinTestFramework):
         return txid
 
     def bulk_tx(self, tx, amount, target_vsize):
-        tx.vout.append(CTxOut(nValue=(amount * COIN), scriptPubKey=CScript([OP_RETURN])))
+        tx.vout.append(CTxOut(nValue=int(amount * COIN), scriptPubKey=CScript([OP_RETURN])))
         bulk_vout(tx, target_vsize)
 
     def run_test_with_swapped_versions(self, test_func):
@@ -135,13 +135,13 @@ class WalletV3Test(BitcoinTestFramework):
     def tx_spends_unconfirmed_tx_with_wrong_version(self, version_a, version_b):
         self.log.info(f"Test unavailable funds when v{version_b} tx spends unconfirmed v{version_a} tx")
 
-        outputs = {self.bob.getnewaddress() : 2.0}
+        outputs = {self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, version_a)
 
         assert_equal(self.bob.getbalances()["mine"]["trusted"], 0)
         assert_greater_than(self.bob.getbalances()["mine"]["untrusted_pending"], 0)
 
-        outputs = {self.alice.getnewaddress() : 1.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.01")}
 
         raw_tx_v2 = self.bob.createrawtransaction(inputs=[], outputs=outputs, version=version_b)
 
@@ -156,13 +156,13 @@ class WalletV3Test(BitcoinTestFramework):
     def va_tx_spends_confirmed_vb_tx(self, version_a, version_b):
         self.log.info(f"Test available funds when v{version_b} tx spends confirmed v{version_a} tx")
 
-        outputs = {self.bob.getnewaddress() : 2.0}
+        outputs = {self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, version_a)
 
         assert_equal(self.bob.getbalances()["mine"]["trusted"], 0)
         assert_greater_than(self.bob.getbalances()["mine"]["untrusted_pending"], 0)
 
-        outputs = {self.alice.getnewaddress() : 1.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.01")}
 
         self.generate(self.nodes[0], 1)
 
@@ -172,7 +172,7 @@ class WalletV3Test(BitcoinTestFramework):
     def v3_utxos_appear_in_listunspent(self):
         self.log.info("Test that unconfirmed v3 utxos still appear in listunspent")
 
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         parent_txid = self.send_tx(self.charlie, [], outputs, 3)
         assert_equal(self.alice.listunspent(minconf=0)[0]["txid"], parent_txid)
 
@@ -181,7 +181,7 @@ class WalletV3Test(BitcoinTestFramework):
         self.log.info("Test v3 transaction with conflicting sibling")
 
         # unconfirmed v3 tx to alice & bob
-        outputs = {self.alice.getnewaddress() : 2.0, self.bob.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02"), self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         # alice spends her output with a v3 transaction
@@ -190,7 +190,7 @@ class WalletV3Test(BitcoinTestFramework):
         self.send_tx(self.alice, [alice_unspent], outputs, 3)
 
         # bob tries to spend money
-        outputs = {self.bob.getnewaddress() : 1.999}
+        outputs = {self.bob.getnewaddress() : Decimal("0.01999")}
         bob_tx = self.bob.createrawtransaction(inputs=[], outputs=outputs, version=3)
 
         assert_raises_rpc_error(
@@ -204,13 +204,13 @@ class WalletV3Test(BitcoinTestFramework):
     def truc_tx_with_conflicting_sibling_change(self):
         self.log.info("Test v3 transaction with conflicting sibling change")
 
-        outputs = {self.alice.getnewaddress() : 8.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.08")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         self.generate(self.nodes[0], 1)
 
         # unconfirmed v3 tx to alice & bob
-        outputs = {self.alice.getnewaddress() : 2.0, self.bob.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02"), self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.alice, [], outputs, 3)
 
         # bob spends his output with a v3 transaction
@@ -219,7 +219,7 @@ class WalletV3Test(BitcoinTestFramework):
         self.send_tx(self.bob, [bob_unspent], outputs, 3)
 
         # alice tries to spend money
-        outputs = {self.alice.getnewaddress() : 1.999}
+        outputs = {self.alice.getnewaddress() : Decimal("0.01999")}
         alice_tx = self.alice.createrawtransaction(inputs=[], outputs=outputs, version=3)
 
         assert_raises_rpc_error(
@@ -233,7 +233,7 @@ class WalletV3Test(BitcoinTestFramework):
     def spend_inputs_with_different_versions(self, version_a, version_b):
         self.log.info(f"Test spending a pre-selected v{version_a} input with a v{version_b} transaction")
 
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, version_a)
 
         # alice spends her output
@@ -252,7 +252,7 @@ class WalletV3Test(BitcoinTestFramework):
     def spend_inputs_with_different_versions_default_version(self):
         self.log.info("Test spending a pre-selected v3 input with the default version of transaction")
 
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         # alice spends her output
@@ -272,7 +272,7 @@ class WalletV3Test(BitcoinTestFramework):
         self.log.info("Test v3 transaction evicted because of conflicting sibling")
 
         # unconfirmed v3 tx to alice & bob
-        outputs = {self.alice.getnewaddress() : 2.0, self.bob.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02"), self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         # alice spends her output with a v3 transaction
@@ -302,7 +302,7 @@ class WalletV3Test(BitcoinTestFramework):
         assert_equal(self.charlie.gettransaction(txid, verbose=True)["decoded"]["version"], 2)
         self.generate(self.nodes[0], 1)
         # create a v3 tx to alice and bob
-        outputs = {self.alice.getnewaddress() : 2.0, self.bob.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02"), self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         alice_v2_unspent = self.alice.listunspent(minconf=1)[0]
@@ -312,7 +312,7 @@ class WalletV3Test(BitcoinTestFramework):
         outputs = {self.charlie.getnewaddress() : alice_v2_unspent['amount'] + alice_unspent['amount'] - Decimal(0.00005120)}
         self.send_tx(self.alice, [alice_v2_unspent, alice_unspent], outputs, 3)
         # bob can't create a transaction
-        outputs = {self.bob.getnewaddress() : 1.999}
+        outputs = {self.bob.getnewaddress() : Decimal("0.01999")}
         bob_tx = self.bob.createrawtransaction(inputs=[], outputs=outputs, version=3)
 
         assert_raises_rpc_error(
@@ -325,7 +325,7 @@ class WalletV3Test(BitcoinTestFramework):
         outputs = {self.charlie.getnewaddress() : alice_v2_unspent['amount'] - Decimal(0.00015120)}
         self.send_tx(self.alice, [alice_v2_unspent], outputs, 2)
         # bob can now create a transaction
-        outputs = {self.bob.getnewaddress() : 1.999}
+        outputs = {self.bob.getnewaddress() : Decimal("0.01999")}
         self.send_tx(self.bob, [], outputs, 3)
 
     @cleanup
@@ -336,14 +336,14 @@ class WalletV3Test(BitcoinTestFramework):
         assert_equal(self.charlie.gettransaction(txid, verbose=True)["decoded"]["version"], 2)
         self.generate(self.nodes[0], 1)
         # create a v3 tx to alice and bob
-        outputs = {self.alice.getnewaddress() : 2.0, self.bob.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02"), self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         alice_v2_unspent = self.alice.listunspent(minconf=1)[0]
         alice_unspent = self.alice.listunspent(minconf=0, maxconf=0)[0]
         # bob spends his utxo
         inputs=[]
-        outputs = {self.bob.getnewaddress() : 1.999}
+        outputs = {self.bob.getnewaddress() : Decimal("0.01999")}
         bob_txid = self.send_tx(self.bob, inputs, outputs, 3)
         # alice spends both of her utxos, replacing bob's tx
         outputs = {self.charlie.getnewaddress() : alice_v2_unspent['amount'] + alice_unspent['amount'] - Decimal(0.00005120)}
@@ -365,7 +365,7 @@ class WalletV3Test(BitcoinTestFramework):
         tx = CTransaction()
         tx.version = 3 # make this a truc tx
         # increase tx weight almost to the max truc size
-        self.bulk_tx(tx, 5, TRUC_MAX_VSIZE - 100)
+        self.bulk_tx(tx, Decimal("0.05"), TRUC_MAX_VSIZE - 100)
 
         assert_raises_rpc_error(
             -4,
@@ -382,13 +382,13 @@ class WalletV3Test(BitcoinTestFramework):
     def max_tx_child_weight(self):
         self.log.info("Test max v3 transaction child weight.")
 
-        outputs = {self.alice.getnewaddress() : 10}
+        outputs = {self.alice.getnewaddress() : Decimal("0.1")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         tx = CTransaction()
         tx.version = 3
 
-        self.bulk_tx(tx, 5, TRUC_CHILD_MAX_VSIZE - 100)
+        self.bulk_tx(tx, Decimal("0.05"), TRUC_CHILD_MAX_VSIZE - 100)
 
         assert_raises_rpc_error(
             -4,
@@ -408,7 +408,7 @@ class WalletV3Test(BitcoinTestFramework):
         tx = CTransaction()
         tx.version = 3
 
-        self.bulk_tx(tx, 5, int(TRUC_MAX_VSIZE/2))
+        self.bulk_tx(tx, Decimal("0.05"), int(TRUC_MAX_VSIZE/2))
 
         assert_raises_rpc_error(
             -4,
@@ -422,13 +422,13 @@ class WalletV3Test(BitcoinTestFramework):
     def user_input_weight_not_overwritten_v3_child(self):
         self.log.info("Test that the user-input tx weight is not overwritten by the truc child maximum")
 
-        outputs = {self.alice.getnewaddress() : 10}
+        outputs = {self.alice.getnewaddress() : Decimal("0.1")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         tx = CTransaction()
         tx.version = 3
 
-        self.bulk_tx(tx, 5, int(TRUC_CHILD_MAX_VSIZE/2))
+        self.bulk_tx(tx, Decimal("0.05"), int(TRUC_CHILD_MAX_VSIZE/2))
 
         assert_raises_rpc_error(
             -4,
@@ -445,7 +445,7 @@ class WalletV3Test(BitcoinTestFramework):
     def createpsbt_v3(self):
         self.log.info("Test setting version to 3 with createpsbt")
 
-        outputs = {self.alice.getnewaddress() : 10}
+        outputs = {self.alice.getnewaddress() : Decimal("0.1")}
         psbt = self.charlie.createpsbt(inputs=[], outputs=outputs, version=3)
         assert_equal(self.charlie.decodepsbt(psbt)["tx_version"], 3)
 
@@ -453,7 +453,7 @@ class WalletV3Test(BitcoinTestFramework):
     def send_v3(self):
         self.log.info("Test setting version to 3 with send")
 
-        outputs = {self.alice.getnewaddress() : 10}
+        outputs = {self.alice.getnewaddress() : Decimal("0.1")}
         tx_hex = self.charlie.send(outputs=outputs, add_to_wallet=False, version=3)["hex"]
         assert_equal(self.charlie.decoderawtransaction(tx_hex)["version"], 3)
 
@@ -468,7 +468,7 @@ class WalletV3Test(BitcoinTestFramework):
     def sendall_with_unconfirmed_v3(self):
         self.log.info("Test setting version to 3 with sendall + unconfirmed inputs")
 
-        outputs = {self.alice.getnewaddress(): 2.00001 for _ in range(4)}
+        outputs = {self.alice.getnewaddress(): Decimal("0.02001") for _ in range(4)}
 
         self.send_tx(self.charlie, [], outputs, 2)
         self.generate(self.nodes[0], 1)
@@ -476,21 +476,21 @@ class WalletV3Test(BitcoinTestFramework):
         unspents = self.alice.listunspent()
 
         # confirmed v2 utxos
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         confirmed_v2 = self.send_tx(self.alice, [unspents[0]], outputs, 2)
 
         # confirmed v3 utxos
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         confirmed_v3 = self.send_tx(self.alice, [unspents[1]], outputs, 3)
 
         self.generate(self.nodes[0], 1)
 
         # unconfirmed v2 utxos
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         unconfirmed_v2 = self.send_tx(self.alice, [unspents[2]], outputs, 2)
 
         # unconfirmed v3 utxos
-        outputs = {self.alice.getnewaddress() : 2.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.02")}
         unconfirmed_v3 = self.send_tx(self.alice, [unspents[3]], outputs, 3)
 
         # Test that the only unconfirmed inputs this v3 tx spends are v3
@@ -523,7 +523,7 @@ class WalletV3Test(BitcoinTestFramework):
     def walletcreatefundedpsbt_v3(self):
         self.log.info("Test setting version to 3 with walletcreatefundedpsbt")
 
-        outputs = {self.alice.getnewaddress() : 10}
+        outputs = {self.alice.getnewaddress() : Decimal("0.1")}
         psbt = self.charlie.walletcreatefundedpsbt(inputs=[], outputs=outputs, version=3)["psbt"]
         assert_equal(self.charlie.decodepsbt(psbt)["tx_version"], 3)
 
@@ -544,7 +544,7 @@ class WalletV3Test(BitcoinTestFramework):
     @cleanup
     def sendall_truc_child_weight_limit(self):
         self.log.info("Test that sendall follows spending unconfirmed truc tx weight limit")
-        outputs = {self.charlie.getnewaddress() : 2.0}
+        outputs = {self.charlie.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 3)
 
         self.charlie.sendall([self.alice.getnewaddress() for _ in range(50)], add_to_wallet=False)
@@ -561,13 +561,13 @@ class WalletV3Test(BitcoinTestFramework):
     def mix_non_truc_versions(self):
         self.log.info("Test that we can mix non-truc versions when spending an unconfirmed output")
 
-        outputs = {self.bob.getnewaddress() : 2.0}
+        outputs = {self.bob.getnewaddress() : Decimal("0.02")}
         self.send_tx(self.charlie, [], outputs, 1)
 
         assert_equal(self.bob.getbalances()["mine"]["trusted"], 0)
         assert_greater_than(self.bob.getbalances()["mine"]["untrusted_pending"], 0)
 
-        outputs = {self.alice.getnewaddress() : 1.0}
+        outputs = {self.alice.getnewaddress() : Decimal("0.01")}
 
         raw_tx_v2 = self.bob.createrawtransaction(inputs=[], outputs=outputs, version=2)
 
@@ -578,13 +578,13 @@ class WalletV3Test(BitcoinTestFramework):
     def cant_spend_multiple_unconfirmed_truc_outputs(self):
         self.log.info("Test that we can't spend multiple unconfirmed truc outputs")
 
-        outputs = {self.alice.getnewaddress(): 2.00001}
+        outputs = {self.alice.getnewaddress(): Decimal("0.02001")}
         self.send_tx(self.charlie, [], outputs, 3)
         self.send_tx(self.charlie, [], outputs, 3)
 
         assert_equal(len(self.alice.listunspent(minconf=0)), 2)
 
-        outputs = {self.bob.getnewaddress() : 3.0}
+        outputs = {self.bob.getnewaddress() : Decimal("0.03")}
 
         raw_tx = self.alice.createrawtransaction(inputs=[], outputs=outputs, version=3)
 
@@ -612,7 +612,8 @@ class WalletV3Test(BitcoinTestFramework):
         total_amount = sum([utxo['amount'] for utxo in outputs2])
 
         # Generation 3: try to send half of total amount to Alice
-        outputs = {self.alice.getnewaddress(): total_amount / 2}
+        # FACTOR's subsidy can be odd in base units, so round down to a whole base unit.
+        outputs = {self.alice.getnewaddress(): Decimal(int(total_amount * COIN) // 2) / COIN}
         assert_raises_rpc_error(
                 -4,
                 "Insufficient funds",
@@ -648,15 +649,15 @@ class WalletV3Test(BitcoinTestFramework):
         fork_blocks = create_empty_fork(self.nodes[0])
 
         # Send funds to alice so she can create transactions
-        outputs = {self.alice.getnewaddress(): 5.0}
+        outputs = {self.alice.getnewaddress(): Decimal("0.05")}
         self.send_tx(self.charlie, [], outputs, 2)
         self.generate(self.nodes[0], 1)
 
         # Alice creates a v2 transaction with 2 outputs
         alice_unspent = self.alice.listunspent()[0]
         v2_outputs = [
-            {self.alice.getnewaddress(): 2.5},
-            {self.alice.getnewaddress(): 2.4999},
+            {self.alice.getnewaddress(): Decimal("0.025")},
+            {self.alice.getnewaddress(): Decimal("0.0249")},
         ]
         v2_txid = self.send_tx(self.alice, [alice_unspent], v2_outputs, 2)
 
@@ -708,7 +709,7 @@ class WalletV3Test(BitcoinTestFramework):
 
         total_unconfirmed_amount = sum([u["amount"] for u in self.alice.listunspent(minconf=0)])
         # We cannot create a transaction spending both outputs, regardless of version.
-        output_too_high = {self.bob.getnewaddress(): total_unconfirmed_amount - Decimal("1")}
+        output_too_high = {self.bob.getnewaddress(): total_unconfirmed_amount - Decimal("0.01")}
         for version in [2, 3]:
             raw_output_too_high = self.alice.createrawtransaction(inputs=[], outputs=output_too_high, version=version)
             assert_raises_rpc_error(
@@ -722,7 +723,7 @@ class WalletV3Test(BitcoinTestFramework):
         # Now try to create a v2 transaction - this triggers AvailableCoins with
         # check_version_trucness=true. The v2 parent has truc_child_in_mempool set
         # because the truc child is in mempool.
-        new_v2_outputs = {self.bob.getnewaddress(): 0.1}
+        new_v2_outputs = {self.bob.getnewaddress(): Decimal("0.001")}
         raw_v2_child = self.alice.createrawtransaction(inputs=[], outputs=new_v2_outputs, version=2)
         raw_v2_with_v3_sibling = self.alice.fundrawtransaction(raw_v2_child, {'include_unsafe': True})
 

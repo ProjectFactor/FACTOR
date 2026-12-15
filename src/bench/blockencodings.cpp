@@ -44,8 +44,9 @@ private:
         block.hashPrevBlock.SetNull();
         block.hashMerkleRoot.SetNull();
         block.nTime = 1231006505;
-        block.nBits = 0x1d00ffff;
-        block.nNonce = 2083236893;
+        block.nBits = 32;
+        block.nP1 = uint1024S("0x8000");
+        block.nNonce = 0;
         block.fChecked = false;
         CMutableTransaction tx;
         tx.vin.resize(1);

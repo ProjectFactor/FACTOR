@@ -19,6 +19,11 @@ from test_framework.wallet_util import generate_keypair
 
 from decimal import Decimal
 
+PAYMENT = Decimal("0.01")
+SECOND_PAYMENT = Decimal("0.02")
+LARGE_PAYMENT = Decimal("0.10")
+RAW_TX_FEE = Decimal("0.0003")
+
 class ListSinceBlockTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 4
@@ -50,11 +55,11 @@ class ListSinceBlockTest(BitcoinTestFramework):
 
     def test_no_blockhash(self):
         self.log.info("Test no blockhash")
-        txid = self.nodes[2].sendtoaddress(self.nodes[0].getnewaddress(), 1)
+        txid = self.nodes[2].sendtoaddress(self.nodes[0].getnewaddress(), PAYMENT)
         self.sync_all()
         assert_array_result(self.nodes[0].listtransactions(), {"txid": txid}, {
             "category": "receive",
-            "amount": 1,
+            "amount": PAYMENT,
             "confirmations": 0,
             "trusted": False,
         })
@@ -65,7 +70,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
         txs = self.nodes[0].listtransactions()
         assert_array_result(txs, {"txid": txid}, {
             "category": "receive",
-            "amount": 1,
+            "amount": PAYMENT,
             "blockhash": blockhash,
             "blockheight": blockheight,
             "confirmations": 1,
@@ -149,7 +154,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
         self.split_network()
 
         # send to nodes[0] from nodes[2]
-        senttx = self.nodes[2].sendtoaddress(self.nodes[0].getnewaddress(), 1)
+        senttx = self.nodes[2].sendtoaddress(self.nodes[0].getnewaddress(), PAYMENT)
 
         # generate on both sides
         nodes1_last_blockhash = self.generate(self.nodes[1], 6, sync_fun=lambda: self.sync_all(self.nodes[:2]))[-1]
@@ -207,8 +212,8 @@ class ListSinceBlockTest(BitcoinTestFramework):
 
         Problematic case:
 
-        1. User 1 receives BTC in tx1 from utxo1 in block aa1.
-        2. User 2 receives BTC in tx2 from utxo1 (same) in block bb1
+        1. User 1 receives FACT in tx1 from utxo1 in block aa1.
+        2. User 2 receives FACT in tx2 from utxo1 (same) in block bb1
         3. User 1 sees 2 confirmations at block aa3.
         4. Reorg into bb chain.
         5. User 1 asks `listsinceblock aa3` and does not see that tx1 is now
@@ -226,7 +231,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
         # share utxo between nodes[1] and nodes[2]
         privkey, pubkey = generate_keypair(wif=True)
         address = key_to_p2wpkh(pubkey)
-        self.nodes[2].sendtoaddress(address, 10)
+        self.nodes[2].sendtoaddress(address, LARGE_PAYMENT)
         self.generate(self.nodes[2], 6)
         wallet_importprivkey(self.nodes[2], privkey, "now")
         utxos = self.nodes[2].listunspent()
@@ -237,9 +242,9 @@ class ListSinceBlockTest(BitcoinTestFramework):
         self.split_network()
 
         # send from nodes[1] using utxo to nodes[0]
-        change = '%.8f' % (float(utxo['amount']) - 1.0003)
+        change = utxo['amount'] - PAYMENT - RAW_TX_FEE
         recipient_dict = {
-            self.nodes[0].getnewaddress(): 1,
+            self.nodes[0].getnewaddress(): PAYMENT,
             self.nodes[1].getnewaddress(): change,
         }
         utxo_dicts = [{
@@ -252,7 +257,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
 
         # send from nodes[2] using utxo to nodes[3]
         recipient_dict2 = {
-            self.nodes[3].getnewaddress(): 1,
+            self.nodes[3].getnewaddress(): PAYMENT,
             self.nodes[2].getnewaddress(): change,
         }
         self.nodes[2].sendrawtransaction(
@@ -313,9 +318,9 @@ class ListSinceBlockTest(BitcoinTestFramework):
         # create and sign a transaction
         utxos = self.nodes[2].listunspent()
         utxo = utxos[0]
-        change = '%.8f' % (float(utxo['amount']) - 1.0003)
+        change = utxo['amount'] - PAYMENT - RAW_TX_FEE
         recipient_dict = {
-            self.nodes[0].getnewaddress(): 1,
+            self.nodes[0].getnewaddress(): PAYMENT,
             self.nodes[2].getnewaddress(): change,
         }
         utxo_dicts = [{
@@ -440,16 +445,16 @@ class ListSinceBlockTest(BitcoinTestFramework):
         assert_equal(len(wo_wallet.listsinceblock()["transactions"]), 0)
         addr_a = self.nodes[0].deriveaddresses(multi_a, 0)[0]
         addr_b = self.nodes[0].deriveaddresses(multi_b, 0)[0]
-        self.nodes[2].sendtoaddress(addr_a, 1)
-        self.nodes[2].sendtoaddress(addr_b, 2)
+        self.nodes[2].sendtoaddress(addr_a, PAYMENT)
+        self.nodes[2].sendtoaddress(addr_b, SECOND_PAYMENT)
         self.generate(self.nodes[2], 1)
 
         # We can identify on which descriptor each coin was received.
         coins = wo_wallet.listsinceblock()["transactions"]
         assert_equal(len(coins), 2)
-        coin_a = next(c for c in coins if c["amount"] == 1)
+        coin_a = next(c for c in coins if c["amount"] == PAYMENT)
         assert_equal(coin_a["parent_descs"][0], multi_a)
-        coin_b = next(c for c in coins if c["amount"] == 2)
+        coin_b = next(c for c in coins if c["amount"] == SECOND_PAYMENT)
         assert_equal(coin_b["parent_descs"][0], multi_b)
 
     def test_send_to_self(self):
@@ -459,7 +464,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
         # Create a UTxO paying to one of our change addresses.
         block_hash = self.nodes[2].getbestblockhash()
         addr = self.nodes[2].getrawchangeaddress()
-        self.nodes[2].sendtoaddress(addr, 1)
+        self.nodes[2].sendtoaddress(addr, PAYMENT)
 
         # If we don't list change, we won't have an entry for it.
         coins = self.nodes[2].listsinceblock(blockhash=block_hash)["transactions"]

@@ -299,7 +299,14 @@ BOOST_AUTO_TEST_CASE(tx_invalid)
             CTransaction tx(deserialize, TX_WITH_WITNESS, stream);
 
             TxValidationState state;
-            if (!CheckTransaction(tx, state) || state.IsInvalid()) {
+            const bool valid_transaction{CheckTransaction(tx, state)};
+            // These two Bitcoin vectors exceed Bitcoin's MAX_MONEY, but their
+            // outputs are within FACTOR's consensus amount range.
+            if (idx == 26 || idx == 28) {
+                BOOST_CHECK_MESSAGE(valid_transaction && state.IsValid(), strTest);
+                continue;
+            }
+            if (!valid_transaction || state.IsInvalid()) {
                 BOOST_CHECK_MESSAGE(test[2].get_str() == "BADTX", strTest);
                 continue;
             }

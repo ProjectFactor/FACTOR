@@ -122,7 +122,7 @@ FUZZ_TARGET(cmpctblock, .init = initialize_cmpctblock)
     SeedRandomStateForTest(SeedRand::ZEROS);
     FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
 
-    FakeNodeClock node_clock{1610000000s}; // 2021-01-07, arbitrary
+    FakeNodeClock node_clock{g_setup->m_node.chainman->GetParams().GenesisBlock().Time() + 1h};
     FakeSteadyClock steady_clock;
 
     auto setup = g_setup;

@@ -260,6 +260,7 @@ BOOST_AUTO_TEST_CASE(MempoolFeeRateEstimator)
     }
     TestMemPoolEntryHelper entry;
     const auto tx_vsize = entry.FromTx(MakeRandomTx()).GetTxSize();
+    const uint64_t block_max_weight{DEFAULT_BLOCK_MAX_WEIGHT};
     const CAmount low_fee{CENT / 3000};
     const CAmount med_fee{CENT / 100};
     const CAmount high_fee{CENT / 10};
@@ -270,7 +271,7 @@ BOOST_AUTO_TEST_CASE(MempoolFeeRateEstimator)
         // Add high_fee transactions until mempool weight exceeds 25% of DEFAULT_BLOCK_MAX_WEIGHT.
         {
             LOCK2(cs_main, m_node.mempool->cs);
-            while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <= (DEFAULT_BLOCK_MAX_WEIGHT * 25 / 100)) {
+            while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <= (block_max_weight * 25 / 100)) {
                 TryAddToMempool(*m_node.mempool, entry.Fee(high_fee).FromTx(MakeRandomTx()));
             }
         }
@@ -286,7 +287,7 @@ BOOST_AUTO_TEST_CASE(MempoolFeeRateEstimator)
         // Add med_fee transactions until mempool weight exceeds 50% of DEFAULT_BLOCK_MAX_WEIGHT.
         {
             LOCK2(cs_main, m_node.mempool->cs);
-            while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <= (DEFAULT_BLOCK_MAX_WEIGHT * 50 / 100)) {
+            while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <= (block_max_weight * 50 / 100)) {
                 TryAddToMempool(*m_node.mempool, entry.Fee(med_fee).FromTx(MakeRandomTx()));
             }
         }
@@ -304,7 +305,7 @@ BOOST_AUTO_TEST_CASE(MempoolFeeRateEstimator)
         // is enough to reach the 75% coverage requirement
         {
             LOCK2(cs_main, m_node.mempool->cs);
-            while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <= (DEFAULT_BLOCK_MAX_WEIGHT * 75 / 100)) {
+            while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <= (block_max_weight * 75 / 100)) {
                 TryAddToMempool(*m_node.mempool, entry.Fee(low_fee).FromTx(MakeRandomTx()));
             }
         }
@@ -327,7 +328,7 @@ BOOST_AUTO_TEST_CASE(MempoolFeeRateEstimator)
         {
             LOCK2(cs_main, m_node.mempool->cs);
             while ((m_node.mempool->GetTotalTxSize() * WITNESS_SCALE_FACTOR) <=
-                   (DEFAULT_BLOCK_MAX_WEIGHT * 105 / 100)) {
+                   (block_max_weight * 105 / 100)) {
                 TryAddToMempool(*m_node.mempool, entry.Fee(very_high_fee).FromTx(MakeRandomTx()));
             }
         }

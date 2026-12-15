@@ -195,10 +195,11 @@ static void OrphanageEraseAll(benchmark::Bench& bench, bool block_or_disconnect)
 {
     FastRandomContext det_rand{true};
     const auto orphanage{node::MakeTxOrphanage(/*max_global_latency_score=*/node::DEFAULT_MAX_ORPHANAGE_LATENCY_SCORE, /*reserved_peer_usage=*/node::DEFAULT_RESERVED_ORPHAN_WEIGHT_PER_PEER)};
-    // This is an unrealistically large number of inputs for a block, as there is almost no room given to witness data,
-    // outputs, and overhead for individual transactions. The entire block is 1 transaction with 20,000 inputs.
-    constexpr unsigned int NUM_BLOCK_INPUTS{MAX_BLOCK_WEIGHT / APPROX_WEIGHT_PER_INPUT};
-    const auto block_tx{MakeTransactionBulkedTo(NUM_BLOCK_INPUTS, MAX_BLOCK_WEIGHT - 4000, det_rand)};
+    // This benchmark models a fixed 4 MB workload so the orphanage peer
+    // allocation stays meaningful when FACTOR's 80 MB block limit is used.
+    constexpr unsigned int BENCH_BLOCK_WEIGHT{4'000'000};
+    constexpr unsigned int NUM_BLOCK_INPUTS{BENCH_BLOCK_WEIGHT / APPROX_WEIGHT_PER_INPUT};
+    const auto block_tx{MakeTransactionBulkedTo(NUM_BLOCK_INPUTS, BENCH_BLOCK_WEIGHT - 4000, det_rand)};
     CBlock block;
     block.vtx.push_back(block_tx);
 

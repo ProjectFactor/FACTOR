@@ -137,7 +137,7 @@ class ImportPrunedFundsTest(BitcoinTestFramework):
         # Create a transaction
         utxo = node.listunspent()[0]
         addr = node.getnewaddress()
-        tx1_id = node.send(outputs=[{addr: 1}], inputs=[utxo])["txid"]
+        tx1_id = node.send(outputs=[{addr: Decimal("0.1")}], inputs=[utxo])["txid"]
         tx1_fee = node.gettransaction(tx1_id)["fee"]
 
         # Create a conflicting tx with a larger fee (tx1_fee is negative)

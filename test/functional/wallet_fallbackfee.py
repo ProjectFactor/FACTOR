@@ -11,6 +11,7 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
 HIGH_TX_FEE_PER_KB = Decimal('0.01')
+PAYMENT = Decimal('0.01')
 
 
 class WalletFallbackFeeTest(BitcoinTestFramework):
@@ -24,19 +25,19 @@ class WalletFallbackFeeTest(BitcoinTestFramework):
     def sending_succeeds(self, node):
         # Check that fallback fee is being used as a test-of-the-test.
         assert_equal(
-            node.sendtoaddress(node.getnewaddress(), 1, verbose=True)['fee_reason'],
+            node.sendtoaddress(node.getnewaddress(), PAYMENT, verbose=True)['fee_reason'],
             "Fallback fee"
         )
-        node.fundrawtransaction(node.createrawtransaction([], {node.getnewaddress(): 1}))
+        node.fundrawtransaction(node.createrawtransaction([], {node.getnewaddress(): PAYMENT}))
         assert_equal(
-            node.sendmany("", {node.getnewaddress(): 1}, verbose=True)["fee_reason"],
+            node.sendmany("", {node.getnewaddress(): PAYMENT}, verbose=True)["fee_reason"],
             "Fallback fee"
         )
 
     def sending_fails(self, node):
-        assert_raises_rpc_error(-6, "Fee estimation failed", lambda: node.sendtoaddress(node.getnewaddress(), 1))
-        assert_raises_rpc_error(-4, "Fee estimation failed", lambda: node.fundrawtransaction(node.createrawtransaction([], {node.getnewaddress(): 1})))
-        assert_raises_rpc_error(-6, "Fee estimation failed", lambda: node.sendmany("", {node.getnewaddress(): 1}))
+        assert_raises_rpc_error(-6, "Fee estimation failed", lambda: node.sendtoaddress(node.getnewaddress(), PAYMENT))
+        assert_raises_rpc_error(-4, "Fee estimation failed", lambda: node.fundrawtransaction(node.createrawtransaction([], {node.getnewaddress(): PAYMENT})))
+        assert_raises_rpc_error(-6, "Fee estimation failed", lambda: node.sendmany("", {node.getnewaddress(): PAYMENT}))
 
     def run_test(self):
         node = self.nodes[0]

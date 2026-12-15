@@ -37,7 +37,10 @@ struct TestBlockAndIndex {
 
         blockHash = block.GetHash();
         blockindex.phashBlock = &blockHash;
-        blockindex.nBits = 403014710;
+        // The fixture is FACTOR mainnet block 185196 from the fixed Dec 9
+        // chain copy. The inherited filename remains for CMake data loading.
+        blockindex.nBits = block.nBits;
+        blockindex.nHeight = 185196;
     }
 };
 

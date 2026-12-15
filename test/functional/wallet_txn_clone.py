@@ -4,6 +4,8 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test the wallet accounts properly when there are cloned transactions with malleated scriptsigs."""
 
+from decimal import Decimal
+
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -48,18 +50,19 @@ class TxnMallTest(BitcoinTestFramework):
         else:
             output_type = "legacy"
 
-        # All nodes should start with 1,250 BTC:
-        starting_balance = 1250
+        # The cached FACTOR regtest chain gives each node 25 mature rewards.
+        starting_balance = self.nodes[0].getbalance()
+        subsidy = Decimal(self.nodes[0].getblockstats(1)["subsidy"]) / COIN
         for i in range(3):
             assert_equal(self.nodes[i].getbalance(), starting_balance)
 
         node0_address1 = self.nodes[0].getnewaddress(address_type=output_type)
-        node0_utxo1 = self.create_outpoints(self.nodes[0], outputs=[{node0_address1: 1219}])[0]
+        node0_utxo1 = self.create_outpoints(self.nodes[0], outputs=[{node0_address1: Decimal("3")}])[0]
         node0_tx1 = self.nodes[0].gettransaction(node0_utxo1['txid'])
         self.nodes[0].lockunspent(False, [node0_utxo1])
 
         node0_address2 = self.nodes[0].getnewaddress(address_type=output_type)
-        node0_utxo2 = self.create_outpoints(self.nodes[0], outputs=[{node0_address2: 29}])[0]
+        node0_utxo2 = self.create_outpoints(self.nodes[0], outputs=[{node0_address2: Decimal("0.2")}])[0]
         node0_tx2 = self.nodes[0].gettransaction(node0_utxo2['txid'])
 
         assert_equal(self.nodes[0].getbalance(),
@@ -69,8 +72,8 @@ class TxnMallTest(BitcoinTestFramework):
         node1_address = self.nodes[1].getnewaddress()
 
         # Send tx1, and another transaction tx2 that won't be cloned
-        txid1 = self.spend_utxo(node0_utxo1, {node1_address: 40})
-        txid2 = self.spend_utxo(node0_utxo2, {node1_address: 20})
+        txid1 = self.spend_utxo(node0_utxo1, {node1_address: Decimal("0.4")})
+        txid2 = self.spend_utxo(node0_utxo2, {node1_address: Decimal("0.1")})
 
         # Construct a clone of tx1, to be malleated
         rawtx1 = self.nodes[0].getrawtransaction(txid1, 1)
@@ -82,7 +85,7 @@ class TxnMallTest(BitcoinTestFramework):
 
         # createrawtransaction randomizes the order of its outputs, so swap them if necessary.
         clone_tx = tx_from_hex(clone_raw)
-        if (rawtx1["vout"][0]["value"] == 40 and clone_tx.vout[0].nValue != 40*COIN or rawtx1["vout"][0]["value"] != 40 and clone_tx.vout[0].nValue == 40*COIN):
+        if (rawtx1["vout"][0]["value"] == Decimal("0.4") and clone_tx.vout[0].nValue != 4*COIN//10 or rawtx1["vout"][0]["value"] != Decimal("0.4") and clone_tx.vout[0].nValue == 4*COIN//10):
             (clone_tx.vout[0], clone_tx.vout[1]) = (clone_tx.vout[1], clone_tx.vout[0])
 
         # Use a different signature hash type to sign.  This creates an equivalent but malleated clone.
@@ -97,11 +100,11 @@ class TxnMallTest(BitcoinTestFramework):
         tx1 = self.nodes[0].gettransaction(txid1)
         tx2 = self.nodes[0].gettransaction(txid2)
 
-        # Node0's balance should be starting balance, plus 50BTC for another
+        # Node0's balance should be starting balance, plus one FACTOR subsidy for another
         # matured block, minus tx1 and tx2 amounts, and minus transaction fees:
         expected = starting_balance + node0_tx1["fee"] + node0_tx2["fee"]
         if self.options.mine_block:
-            expected += 50
+            expected += subsidy
         expected += tx1["amount"] + tx1["fee"]
         expected += tx2["amount"] + tx2["fee"]
         assert_equal(self.nodes[0].getbalance(), expected)
@@ -139,11 +142,11 @@ class TxnMallTest(BitcoinTestFramework):
         assert_equal(tx1_clone["confirmations"], 2)
         assert_equal(tx2["confirmations"], 1)
 
-        # Check node0's total balance; should be same as before the clone, + 100 BTC for 2 matured,
+        # Check node0's total balance; should be same as before the clone, + 2 matured subsidies,
         # less possible orphaned matured subsidy
-        expected += 100
+        expected += 2 * subsidy
         if (self.options.mine_block):
-            expected -= 50
+            expected -= subsidy
         assert_equal(self.nodes[0].getbalance(), expected)
 
         self.test_malleated_metadata_synced()
@@ -174,13 +177,13 @@ class TxnMallTest(BitcoinTestFramework):
         # Make non-segwit UTXOs that can be malleated. Smaller than the spending amount
         # to create multiple inputs.
         for _ in range(6):
-            def_wallet.sendtoaddress(wallet.getnewaddress(address_type="legacy"), 0.5)
+            def_wallet.sendtoaddress(wallet.getnewaddress(address_type="legacy"), Decimal("0.05"))
 
         self.generate(self.nodes[0], 1)
 
         # Bumping either should prevent the other from being bumped as well
         for bump_malleated in [False, True]:
-            original_txid = wallet.sendtoaddress(def_wallet.getnewaddress(), 0.9, comment="testing", fee_rate=1)
+            original_txid = wallet.sendtoaddress(def_wallet.getnewaddress(), Decimal("0.09"), comment="testing", fee_rate=1)
             malleated_tx, malleated_txid = self.malleate_tx(wallet, original_txid)
 
             blockhash = self.generateblock(self.nodes[0], def_wallet.getnewaddress(), [malleated_tx])["hash"]
@@ -228,11 +231,11 @@ class TxnMallTest(BitcoinTestFramework):
         wallet = self.nodes[0].get_wallet_rpc("rbf_metadata_clone")
         def_wallet = self.nodes[0].get_wallet_rpc(self.default_wallet_name)
 
-        def_wallet.sendtoaddress(wallet.getnewaddress(address_type="legacy"), 1)
+        def_wallet.sendtoaddress(wallet.getnewaddress(address_type="legacy"), Decimal("0.1"))
 
         self.generate(self.nodes[0], 1)
 
-        orig_txid = wallet.sendtoaddress(def_wallet.getnewaddress(), 0.9999, comment="testing")
+        orig_txid = wallet.sendtoaddress(def_wallet.getnewaddress(), Decimal("0.0999"), comment="testing")
         txid = wallet.bumpfee(orig_txid)["txid"]
         malleated_tx, malleated_txid = self.malleate_tx(wallet, txid)
 

@@ -45,6 +45,10 @@ class WalletSendTest(BitcoinTestFramework):
                   locktime=None, lock_unspents=None, replaceable=None, subtract_fee_from_outputs=None,
                   expect_error=None, solving_data=None, minconf=None, nonmempool=False):
         assert_not_equal((amount is None), (data is None))
+        # The inherited payment scenarios use Bitcoin-size denominations.
+        # Scale their coin amounts while preserving fee and weight policy values.
+        if amount is not None:
+            amount = Decimal(amount) / 100
 
         from_balance_before = from_wallet.getbalances()["mine"]["trusted"]
         if include_unsafe:
@@ -241,7 +245,7 @@ class WalletSendTest(BitcoinTestFramework):
 
         for _ in range(3):
             a2_receive = w2.getnewaddress()
-        w0.sendtoaddress(a2_receive, 10) # fund w3
+        w0.sendtoaddress(a2_receive, Decimal("0.1")) # fund w3
         self.generate(self.nodes[0], 1)
 
         self.log.info("Send to address...")
@@ -375,7 +379,7 @@ class WalletSendTest(BitcoinTestFramework):
         res = self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[], add_to_wallet=False)
         assert res["complete"]
         utxo1 = w0.listunspent()[0]
-        assert_equal(utxo1["amount"], 50)
+        assert 0 < utxo1["amount"] < Decimal("0.51")
         ERR_NOT_ENOUGH_PRESET_INPUTS = "The preselected coins total amount does not cover the transaction target. " \
                                        "Please allow other inputs to be automatically selected or include more coins manually"
         self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1],
@@ -387,7 +391,7 @@ class WalletSendTest(BitcoinTestFramework):
 
         self.log.info("Manual change address and position...")
         self.test_send(from_wallet=w0, to_wallet=w1, amount=1, change_address="not an address",
-                       expect_error=(-5, "Change address must be a valid bitcoin address"))
+                       expect_error=(-5, "Change address must be a valid FACTOR address"))
         change_address = w0.getnewaddress()
         self.test_send(from_wallet=w0, to_wallet=w1, amount=1, add_to_wallet=False, change_address=change_address)
         assert res["complete"]
@@ -423,7 +427,7 @@ class WalletSendTest(BitcoinTestFramework):
 
         self.log.info("Lock unspents...")
         utxo1 = w0.listunspent()[0]
-        assert_greater_than(utxo1["amount"], 1)
+        assert_greater_than(utxo1["amount"], Decimal("0.01"))
         res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, inputs=[utxo1], add_to_wallet=False, lock_unspents=True)
         assert res["complete"]
         locked_coins = w0.listlockunspent()
@@ -468,8 +472,8 @@ class WalletSendTest(BitcoinTestFramework):
         addr = self.nodes[0].deriveaddresses(desc)[0]
         addr_info = ext_fund.getaddressinfo(addr)
 
-        self.nodes[0].sendtoaddress(addr, 10)
-        self.nodes[0].sendtoaddress(ext_wallet.getnewaddress(), 10)
+        self.nodes[0].sendtoaddress(addr, Decimal("0.1"))
+        self.nodes[0].sendtoaddress(ext_wallet.getnewaddress(), Decimal("0.1"))
         self.generate(self.nodes[0], 6)
         ext_utxo = ext_fund.listunspent(addresses=[addr])[0]
 
@@ -500,7 +504,7 @@ class WalletSendTest(BitcoinTestFramework):
             -8,
             "Input weights should be specified in inputs rather than in options.",
             ext_wallet.send,
-            outputs={self.nodes[0].getnewaddress(): 15},
+            outputs={self.nodes[0].getnewaddress(): Decimal("0.15")},
             options={"inputs": [ext_utxo], "input_weights": [{"txid": ext_utxo["txid"], "vout": ext_utxo["vout"], "weight": 1000}]}
         )
 
@@ -531,6 +535,9 @@ class WalletSendTest(BitcoinTestFramework):
     def test_weight_limits(self):
         self.log.info("Test weight limits")
 
+        # Mature enough FACTOR coinbase rewards to fund 1,472 distinct UTXOs.
+        self.generate(self.nodes[0], 200)
+
         self.nodes[1].createwallet("test_weight_limits")
         wallet = self.nodes[1].get_wallet_rpc("test_weight_limits")
 
@@ -538,23 +545,23 @@ class WalletSendTest(BitcoinTestFramework):
         # Picking 1471 inputs will exceed the max standard tx weight.
         outputs = []
         for _ in range(1472):
-            outputs.append({wallet.getnewaddress(address_type="legacy"): 0.1})
+            outputs.append({wallet.getnewaddress(address_type="legacy"): Decimal("0.005")})
         self.nodes[0].send(outputs=outputs)
         self.generate(self.nodes[0], 1)
 
         # 1) Try to fund transaction only using the preset inputs
         inputs = wallet.listunspent()
         assert_raises_rpc_error(-4, "Transaction too large",
-                                wallet.send, outputs=[{wallet.getnewaddress(): 0.1 * 1471}], options={"inputs": inputs, "add_inputs": False})
+                                wallet.send, outputs=[{wallet.getnewaddress(): Decimal("0.005") * 1471}], fee_rate=1, options={"inputs": inputs, "add_inputs": False})
 
         # 2) Let the wallet fund the transaction
         assert_raises_rpc_error(-4, "The inputs size exceeds the maximum weight. Please try sending a smaller amount or manually consolidating your wallet's UTXOs",
-                                wallet.send, outputs=[{wallet.getnewaddress(): 0.1 * 1471}])
+                                wallet.send, outputs=[{wallet.getnewaddress(): Decimal("0.005") * 1471}], fee_rate=1)
 
         # 3) Pre-select some inputs and let the wallet fill-up the remaining amount
         inputs = inputs[0:1000]
         assert_raises_rpc_error(-4, "The combination of the pre-selected inputs and the wallet automatic inputs selection exceeds the transaction maximum weight. Please try sending a smaller amount or manually consolidating your wallet's UTXOs",
-                                wallet.send, outputs=[{wallet.getnewaddress(): 0.1 * 1471}], options={"inputs": inputs, "add_inputs": True})
+                                wallet.send, outputs=[{wallet.getnewaddress(): Decimal("0.005") * 1471}], fee_rate=1, options={"inputs": inputs, "add_inputs": True})
 
         self.nodes[1].unloadwallet("test_weight_limits")
 

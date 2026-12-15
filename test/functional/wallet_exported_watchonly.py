@@ -4,6 +4,7 @@
 # file COPYING or https://www.opensource.org/licenses/mit-license.php.
 
 import os
+from decimal import Decimal
 
 from test_framework.descriptors import descsum_create
 from test_framework.key import H_POINT
@@ -18,6 +19,10 @@ from test_framework.wallet_util import generate_keypair
 KEYPOOL_SIZE = 10
 
 class WalletExportedWatchOnly(BitcoinTestFramework):
+    def reward_amount(self, nominal):
+        """Scale inherited payments to the observed mature FACTOR reward."""
+        return (Decimal(str(nominal)) * self.reward_scale).quantize(Decimal("0.00000001"))
+
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 2
@@ -61,12 +66,12 @@ class WalletExportedWatchOnly(BitcoinTestFramework):
         assert_equal(offline_wallet.listdescriptors()["descriptors"], online_wallet2.listdescriptors()["descriptors"])
 
         # Verify that online wallet cannot spend, but offline can
-        self.funder.sendtoaddress(online_wallet.getnewaddress(), 10)
+        self.funder.sendtoaddress(online_wallet.getnewaddress(), self.reward_amount(10))
         self.generate(self.online, 1, sync_fun=self.no_op)
-        assert_equal(online_wallet.getbalances()["mine"]["trusted"], 10)
+        assert_equal(online_wallet.getbalances()["mine"]["trusted"], self.reward_amount(10))
         assert_equal(offline_wallet.getbalances()["mine"]["trusted"], 0)
         funds_addr = self.funder.getnewaddress()
-        send_res = online_wallet.send([{funds_addr: 5}])
+        send_res = online_wallet.send([{funds_addr: self.reward_amount(5)}])
         assert_equal(send_res["complete"], False)
         assert "psbt" in send_res
         signed_psbt = offline_wallet.walletprocesspsbt(send_res["psbt"])["psbt"]
@@ -123,7 +128,7 @@ class WalletExportedWatchOnly(BitcoinTestFramework):
 
         # In order to make transactions in the offline wallet, briefly connect offline to online
         self.connect_nodes(self.offline.index, self.online.index)
-        txids = [self.funder.sendtoaddress(offline_wallet.getnewaddress("funds"), i) for i in range(1, 4)]
+        txids = [self.funder.sendtoaddress(offline_wallet.getnewaddress("funds"), self.reward_amount(i)) for i in range(1, 4)]
         self.generate(self.online, 1)
         self.disconnect_nodes(self.offline.index, self.online.index)
 
@@ -147,7 +152,7 @@ class WalletExportedWatchOnly(BitcoinTestFramework):
         assert_equal(online_wallet.listtransactions(), offline_wallet.listtransactions())
 
         # New transactions should be the newest (last) transaction in listtransactions
-        new_txid = self.funder.sendtoaddress(online_wallet.getnewaddress(), 1)
+        new_txid = self.funder.sendtoaddress(online_wallet.getnewaddress(), self.reward_amount(1))
         online_wallet.syncwithvalidationinterfacequeue()
         assert_equal(online_wallet.listtransactions()[-1]["txid"], new_txid)
 
@@ -194,7 +199,7 @@ class WalletExportedWatchOnly(BitcoinTestFramework):
                 else:
                     addr = offline_wallet.getnewaddress(address_type=address_type)
                     assert_equal(addr, online_wallet.getnewaddress(address_type=address_type))
-                self.funder.sendtoaddress(addr, 1)
+                self.funder.sendtoaddress(addr, self.reward_amount(1))
         self.generate(self.online, 1, sync_fun=self.no_op)
 
         # The hardened derivation should have KEYPOOL_SIZE - 1 remaining addresses
@@ -224,11 +229,11 @@ class WalletExportedWatchOnly(BitcoinTestFramework):
         # In order for these to be set, a few transactions need to be made, so briefly connect offline to online
         self.connect_nodes(self.offline.index, self.online.index)
         addr = offline_wallet.getnewaddress()
-        self.funder.sendtoaddress(addr, 1)
+        self.funder.sendtoaddress(addr, self.reward_amount(1))
         self.generate(self.online, 1)
         # Spend funds in order to mark addr as previously spent
         offline_wallet.sendall([self.funder.getnewaddress()])
-        self.funder.sendtoaddress(addr, 1)
+        self.funder.sendtoaddress(addr, self.reward_amount(1))
         self.generate(self.online, 1)
         assert_equal(offline_wallet.listunspent(addresses=[addr])[0]["reused"], True)
         self.disconnect_nodes(self.offline.index, self.online.index)
@@ -290,6 +295,8 @@ class WalletExportedWatchOnly(BitcoinTestFramework):
         assert_not_equal(self.online.getbestblockhash(), self.offline.getbestblockhash())
         assert_equal(self.online.getblockcount(), 101)
         assert_equal(self.offline.getblockcount(), 0)
+        self.reward_scale = self.funder.getbalance() / Decimal(50)
+        assert self.reward_scale > 0
 
         self.test_basic_export()
         self.test_export_with_address_book()

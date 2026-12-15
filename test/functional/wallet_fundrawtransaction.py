@@ -95,6 +95,16 @@ class RawTransactionsTest(BitcoinTestFramework):
         wallet.lockunspent(True)
         wallet.lockunspent(False, to_keep)
 
+    def assert_fees_at_rate(self, wallet, funded_tx, sent_txid):
+        """Check both funding paths against their own signed transaction sizes."""
+        signed = wallet.signrawtransactionwithwallet(funded_tx['hex'])
+        assert signed['complete']
+        funded_vsize = wallet.decoderawtransaction(signed['hex'])['vsize']
+        sent_vsize = wallet.decoderawtransaction(wallet.getrawtransaction(sent_txid))['vsize']
+        sent_fee = wallet.getmempoolentry(sent_txid)['fees']['base']
+        assert_fee_amount(funded_tx['fee'], funded_vsize, self.min_relay_tx_fee)
+        assert_fee_amount(sent_fee, sent_vsize, self.min_relay_tx_fee)
+
     def run_test(self):
         self.watchonly_utxo = None
         self.log.info("Connect nodes, set fees, generate blocks, and sync")
@@ -112,7 +122,11 @@ class RawTransactionsTest(BitcoinTestFramework):
         self.fee_tolerance = 2 * self.min_relay_tx_fee / 1000
 
         self.generate(self.nodes[2], 1)
-        self.generate(self.nodes[0], 121)
+        self.coinbase_reward = self.nodes[2].getblock(self.nodes[2].getbestblockhash(), 2)['tx'][0]['vout'][0]['value']
+        # FACTOR's 32-bit challenge pays far less than Bitcoin's early subsidy.
+        # Mature enough coinbases to retain the inherited multi-input funding
+        # cases without changing their requested amounts.
+        self.generatetoaddress(self.nodes[0], 1000, self.nodes[0].getnewaddress(address_type="bech32"))
 
         self.test_add_inputs_default_value()
         self.test_preset_inputs_selection()
@@ -187,14 +201,14 @@ class RawTransactionsTest(BitcoinTestFramework):
     def test_change_position(self):
         """Ensure setting changePosition in fundraw with an exact match is handled properly."""
         self.log.info("Test fundrawtxn changePosition option")
-        rawmatch = self.nodes[2].createrawtransaction([], {self.nodes[2].getnewaddress():50})
+        rawmatch = self.nodes[2].createrawtransaction([], {self.nodes[2].getnewaddress():self.coinbase_reward})
         rawmatch = self.nodes[2].fundrawtransaction(rawmatch, changePosition=1, subtractFeeFromOutputs=[0], fee_rate=self.fee_rate_sats_per_vb)
         assert_equal(rawmatch["changepos"], -1)
 
         self.nodes[3].createwallet(wallet_name="wwatch", disable_private_keys=True)
         wwatch = self.nodes[3].get_wallet_rpc('wwatch')
         watchonly_address = self.nodes[0].getnewaddress()
-        self.watchonly_amount = Decimal(200)
+        self.watchonly_amount = Decimal(2)
         import_res = wwatch.importdescriptors([{"desc": self.nodes[0].getaddressinfo(watchonly_address)["desc"], "timestamp": "now"}])
         assert_equal(import_res[0]["success"], True)
         self.watchonly_utxo = self.create_outpoints(self.nodes[0], outputs=[{watchonly_address: self.watchonly_amount}])[0]
@@ -310,7 +324,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         dec_tx  = self.nodes[2].decoderawtransaction(rawtx)
         assert_equal(utx['txid'], dec_tx['vin'][0]['txid'])
 
-        assert_raises_rpc_error(-5, "Change address must be a valid bitcoin address", self.nodes[2].fundrawtransaction, rawtx, changeAddress='foobar')
+        assert_raises_rpc_error(-5, "Change address must be a valid FACTOR address", self.nodes[2].fundrawtransaction, rawtx, changeAddress='foobar')
 
     def test_valid_change_address(self):
         self.log.info("Test fundrawtxn with a provided change address")
@@ -451,11 +465,7 @@ class RawTransactionsTest(BitcoinTestFramework):
 
         # Create same transaction over sendtoaddress.
         txId = self.nodes[0].sendtoaddress(self.nodes[1].getnewaddress(), 1.1, fee_rate=self.fee_rate_sats_per_vb)
-        signedFee = self.nodes[0].getmempoolentry(txId)['fees']['base']
-
-        # Compare fee.
-        feeDelta = Decimal(fundedTx['fee']) - Decimal(signedFee)
-        assert feeDelta >= 0 and feeDelta <= self.fee_tolerance
+        self.assert_fees_at_rate(self.nodes[0], fundedTx, txId)
 
         self.unlock_utxos(self.nodes[0])
 
@@ -477,11 +487,7 @@ class RawTransactionsTest(BitcoinTestFramework):
 
         # Create same transaction over sendtoaddress.
         txId = self.nodes[0].sendmany("", outputs, fee_rate=self.fee_rate_sats_per_vb)
-        signedFee = self.nodes[0].getmempoolentry(txId)['fees']['base']
-
-        # Compare fee.
-        feeDelta = Decimal(fundedTx['fee']) - Decimal(signedFee)
-        assert feeDelta >= 0 and feeDelta <= self.fee_tolerance
+        self.assert_fees_at_rate(self.nodes[0], fundedTx, txId)
 
         self.unlock_utxos(self.nodes[0])
 
@@ -504,11 +510,7 @@ class RawTransactionsTest(BitcoinTestFramework):
 
         # Create same transaction over sendtoaddress.
         txId = self.nodes[0].sendtoaddress(mSigObj, 1.1, fee_rate=self.fee_rate_sats_per_vb)
-        signedFee = self.nodes[0].getmempoolentry(txId)['fees']['base']
-
-        # Compare fee.
-        feeDelta = Decimal(fundedTx['fee']) - Decimal(signedFee)
-        assert feeDelta >= 0 and feeDelta <= self.fee_tolerance
+        self.assert_fees_at_rate(self.nodes[0], fundedTx, txId)
 
         self.unlock_utxos(self.nodes[0])
 
@@ -548,11 +550,7 @@ class RawTransactionsTest(BitcoinTestFramework):
 
         # Create same transaction over sendtoaddress.
         txId = self.nodes[0].sendtoaddress(mSigObj, 1.1, fee_rate=self.fee_rate_sats_per_vb)
-        signedFee = self.nodes[0].getmempoolentry(txId)['fees']['base']
-
-        # Compare fee.
-        feeDelta = Decimal(fundedTx['fee']) - Decimal(signedFee)
-        assert feeDelta >= 0 and feeDelta <= self.fee_tolerance
+        self.assert_fees_at_rate(self.nodes[0], fundedTx, txId)
 
         self.unlock_utxos(self.nodes[0])
 
@@ -580,7 +578,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         import_res = wmulti.importdescriptors([{"desc": mSigObj["descriptor"], "timestamp": "now"}])
         assert_equal(import_res[0]["success"], True)
 
-        # Send 1.2 BTC to msig addr.
+        # Send 1.2 FACT to msig addr.
         self.nodes[0].sendtoaddress(mSigObj["address"], 1.2, fee_rate=self.fee_rate_sats_per_vb)
         self.generate(self.nodes[0], 1)
 
@@ -670,7 +668,7 @@ class RawTransactionsTest(BitcoinTestFramework):
             self.generate(self.nodes[1], 1)
 
             # Make sure funds are received at node1.
-            assert_equal(oldBalance+Decimal('51.10000000'), self.nodes[0].getbalance())
+            assert_equal(oldBalance + Decimal('1.10000000') + self.coinbase_reward, self.nodes[0].getbalance())
 
             # Restore pre-test wallet state
             wallet.sendall(recipients=[df_wallet.getnewaddress(), df_wallet.getnewaddress(), df_wallet.getnewaddress()], fee_rate=self.fee_rate_sats_per_vb)
@@ -697,11 +695,7 @@ class RawTransactionsTest(BitcoinTestFramework):
 
         # Create same transaction over sendtoaddress.
         txId = self.nodes[1].sendmany("", outputs, fee_rate=self.fee_rate_sats_per_vb)
-        signedFee = self.nodes[1].getmempoolentry(txId)['fees']['base']
-
-        # Compare fee.
-        feeDelta = Decimal(fundedTx['fee']) - Decimal(signedFee)
-        assert feeDelta >= 0 and feeDelta <= self.fee_tolerance * 19  #~19 inputs
+        self.assert_fees_at_rate(self.nodes[1], fundedTx, txId)
 
     def test_many_inputs_send(self):
         """Multiple (~19) inputs tx test | sign/send."""
@@ -725,7 +719,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         fundedAndSignedTx = self.nodes[1].signrawtransactionwithwallet(fundedTx['hex'])
         self.nodes[1].sendrawtransaction(fundedAndSignedTx['hex'])
         self.generate(self.nodes[1], 1)
-        assert_equal(oldBalance+Decimal('50.19000000'), self.nodes[0].getbalance()) #0.19+block reward
+        assert_equal(oldBalance + Decimal('0.19000000') + self.coinbase_reward, self.nodes[0].getbalance())
 
     def test_op_return(self):
         self.log.info("Test fundrawtxn with OP_RETURN and no vin")
@@ -802,19 +796,19 @@ class RawTransactionsTest(BitcoinTestFramework):
         wwatch.unloadwallet()
 
     def test_option_feerate(self):
-        self.log.info("Test fundrawtxn with explicit fee rates (fee_rate sat/vB and feeRate BTC/kvB)")
+        self.log.info("Test fundrawtxn with explicit fee rates (fee_rate sat/vB and feeRate FACT/kvB)")
         node = self.nodes[3]
         # Make sure there is exactly one input so coin selection can't skew the result.
         assert_equal(len(self.nodes[3].listunspent(1)), 1)
         inputs = []
-        outputs = {node.getnewaddress() : 1}
+        outputs = {node.getnewaddress() : Decimal('0.1')}
         rawtx = node.createrawtransaction(inputs, outputs)
 
         result = node.fundrawtransaction(rawtx, fee_rate=self.fee_rate_sats_per_vb)  # uses self.min_relay_tx_fee (set by fee_rate in sat/vB)
-        btc_kvb_to_sat_vb = 100000  # (1e5)
-        result1 = node.fundrawtransaction(rawtx, fee_rate=str(2 * btc_kvb_to_sat_vb * self.min_relay_tx_fee))
+        fact_kvb_to_sat_vb = 100000  # 1 FACT = 100,000,000 base units
+        result1 = node.fundrawtransaction(rawtx, fee_rate=str(2 * fact_kvb_to_sat_vb * self.min_relay_tx_fee))
         result2 = node.fundrawtransaction(rawtx, feeRate=2 * self.min_relay_tx_fee)
-        result3 = node.fundrawtransaction(rawtx, fee_rate=10 * btc_kvb_to_sat_vb * self.min_relay_tx_fee)
+        result3 = node.fundrawtransaction(rawtx, fee_rate=10 * fact_kvb_to_sat_vb * self.min_relay_tx_fee)
         result4 = node.fundrawtransaction(rawtx, feeRate=str(10 * self.min_relay_tx_fee))
 
         result_fee_rate = result['fee'] * 1000 / count_bytes(result['hex'])
@@ -852,9 +846,11 @@ class RawTransactionsTest(BitcoinTestFramework):
                     node.fundrawtransaction, rawtx, estimate_mode=mode, conf_target=n, add_inputs=True)
 
         self.log.info("Test invalid fee rate settings")
+        # Keep enough input value available to reach the max-fee check.
+        high_fee_rawtx = node.createrawtransaction([], {node.getnewaddress(): Decimal('0.0001')})
         for param, value in {("fee_rate", 100000), ("feeRate", 1.000)}:
             assert_raises_rpc_error(-4, "Fee exceeds maximum configured by user (e.g. -maxtxfee, maxfeerate)",
-                node.fundrawtransaction, rawtx, add_inputs=True, **{param: value})
+                node.fundrawtransaction, high_fee_rawtx, add_inputs=True, **{param: value})
             assert_raises_rpc_error(-3, "Amount out of range",
                 node.fundrawtransaction, rawtx, add_inputs=True, **{param: -1})
             assert_raises_rpc_error(-3, "Amount is not a number or string",
@@ -872,7 +868,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         node.fundrawtransaction(rawtx, feeRate=0.00000999, add_inputs=True)
 
         self.log.info("- raises RPC error if both feeRate and fee_rate are passed")
-        assert_raises_rpc_error(-8, "Cannot specify both fee_rate (sat/vB) and feeRate (BTC/kvB)",
+        assert_raises_rpc_error(-8, "Cannot specify both fee_rate (sat/vB) and feeRate (FACT/kvB)",
             node.fundrawtransaction, rawtx, fee_rate=0.1, feeRate=0.1, add_inputs=True)
 
         self.log.info("- raises RPC error if both feeRate and estimate_mode passed")
@@ -893,12 +889,12 @@ class RawTransactionsTest(BitcoinTestFramework):
         """Test no address reuse occurs."""
         self.log.info("Test fundrawtxn does not reuse addresses")
 
-        rawtx = self.nodes[3].createrawtransaction(inputs=[], outputs={self.nodes[3].getnewaddress(): 1})
+        rawtx = self.nodes[3].createrawtransaction(inputs=[], outputs={self.nodes[3].getnewaddress(): Decimal('0.05')})
         result3 = self.nodes[3].fundrawtransaction(rawtx)
         res_dec = self.nodes[0].decoderawtransaction(result3["hex"])
         changeaddress = ""
         for out in res_dec['vout']:
-            if out['value'] > 1.0:
+            if out['value'] > Decimal('0.05'):
                 changeaddress += out['scriptPubKey']['address']
         assert_not_equal(changeaddress, "")
         nextaddr = self.nodes[3].getnewaddress()
@@ -912,10 +908,10 @@ class RawTransactionsTest(BitcoinTestFramework):
         assert_equal(len(self.nodes[3].listunspent(1)), 1)
 
         inputs = []
-        outputs = {self.nodes[2].getnewaddress(): 1}
+        outputs = {self.nodes[2].getnewaddress(): Decimal('0.1')}
         rawtx = self.nodes[3].createrawtransaction(inputs, outputs)
 
-        # Test subtract fee from outputs with feeRate (BTC/kvB)
+        # Test subtract fee from outputs with feeRate (FACT/kvB)
         result = [self.nodes[3].fundrawtransaction(rawtx, fee_rate=self.fee_rate_sats_per_vb),
             self.nodes[3].fundrawtransaction(rawtx, subtractFeeFromOutputs=[], fee_rate=self.fee_rate_sats_per_vb),  # empty subtraction list
             self.nodes[3].fundrawtransaction(rawtx, subtractFeeFromOutputs=[0], fee_rate=self.fee_rate_sats_per_vb), # uses self.min_relay_tx_fee (set by fee_rate in sat/vB)
@@ -935,12 +931,12 @@ class RawTransactionsTest(BitcoinTestFramework):
         assert_equal(change[3] + result[3]['fee'], change[4])
 
         # Test subtract fee from outputs with fee_rate (sat/vB)
-        btc_kvb_to_sat_vb = 100000  # (1e5)
+        fact_kvb_to_sat_vb = 100000  # 1 FACT = 100,000,000 base units
         result = [self.nodes[3].fundrawtransaction(rawtx, fee_rate=self.fee_rate_sats_per_vb),  # uses self.min_relay_tx_fee (set by fee_rate in sat/vB)
             self.nodes[3].fundrawtransaction(rawtx, subtractFeeFromOutputs=[], fee_rate=self.fee_rate_sats_per_vb),  # empty subtraction list
             self.nodes[3].fundrawtransaction(rawtx, subtractFeeFromOutputs=[0], fee_rate=self.fee_rate_sats_per_vb),  # uses self.min_relay_tx_fee (set by fee_rate in sat/vB)
-            self.nodes[3].fundrawtransaction(rawtx, fee_rate=2 * btc_kvb_to_sat_vb * self.min_relay_tx_fee),
-            self.nodes[3].fundrawtransaction(rawtx, fee_rate=2 * btc_kvb_to_sat_vb * self.min_relay_tx_fee, subtractFeeFromOutputs=[0]),]
+            self.nodes[3].fundrawtransaction(rawtx, fee_rate=2 * fact_kvb_to_sat_vb * self.min_relay_tx_fee),
+            self.nodes[3].fundrawtransaction(rawtx, fee_rate=2 * fact_kvb_to_sat_vb * self.min_relay_tx_fee, subtractFeeFromOutputs=[0]),]
         dec_tx = [self.nodes[3].decoderawtransaction(tx_['hex']) for tx_ in result]
         output = [d['vout'][1 - r['changepos']]['value'] for d, r in zip(dec_tx, result)]
         change = [d['vout'][r['changepos']]['value'] for d, r in zip(dec_tx, result)]
@@ -955,7 +951,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         assert_equal(change[3] + result[3]['fee'], change[4])
 
         inputs = []
-        outputs = {self.nodes[2].getnewaddress(): value for value in (1.0, 1.1, 1.2, 1.3)}
+        outputs = {self.nodes[2].getnewaddress(): value for value in (Decimal('0.01'), Decimal('0.011'), Decimal('0.012'), Decimal('0.013'))}
         rawtx = self.nodes[3].createrawtransaction(inputs, outputs)
 
         result = [self.nodes[3].fundrawtransaction(rawtx),
@@ -1011,9 +1007,9 @@ class RawTransactionsTest(BitcoinTestFramework):
         wallet = self.nodes[0].get_wallet_rpc(self.default_wallet_name)
         recipient = self.nodes[0].get_wallet_rpc("large")
         outputs = {}
-        rawtx = recipient.createrawtransaction([], {wallet.getnewaddress(): 147.99899260})
+        rawtx = recipient.createrawtransaction([], {wallet.getnewaddress(): Decimal('14.79989926')})
 
-        # Make 1500 0.1 BTC outputs. The amount that we target for funding is in
+        # Make 1500 0.01 FACT outputs. The amount that we target for funding is in
         # the BnB range when these outputs are used.  However if these outputs
         # are selected, the transaction will end up being too large, so it
         # shouldn't use BnB and instead fall back to Knapsack but that behavior
@@ -1021,7 +1017,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         # First, force the wallet to bulk-generate the addresses we'll need.
         recipient.keypoolrefill(1500)
         for _ in range(1500):
-            outputs[recipient.getnewaddress()] = 0.1
+            outputs[recipient.getnewaddress()] = 0.01
         wallet.sendmany("", outputs, fee_rate=self.fee_rate_sats_per_vb)
         self.generate(self.nodes[0], 10)
         assert_raises_rpc_error(-4, "The inputs size exceeds the maximum weight. "
@@ -1115,7 +1111,7 @@ class RawTransactionsTest(BitcoinTestFramework):
     def test_add_inputs_default_value(self):
         self.log.info("Test 'add_inputs' default value")
 
-        # Create and fund the wallet with 5 BTC
+        # Create and fund the wallet with 5 FACT
         self.nodes[2].createwallet("test_preset_inputs")
         wallet = self.nodes[2].get_wallet_rpc("test_preset_inputs")
         addr1 = wallet.getnewaddress(address_type="bech32")
@@ -1146,7 +1142,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         # Select an input manually, which doesn't cover the entire output amount and
         # verify that the dynamically set 'add_inputs=false' value works.
 
-        # Fund wallet with 2 outputs, 5 BTC each.
+        # Fund wallet with 2 outputs, 5 FACT each.
         addr2 = wallet.getnewaddress(address_type="bech32")
         source_tx = self.nodes[0].send(outputs=[{addr1: 5}, {addr2: 5}], change_position=0, fee_rate=self.fee_rate_sats_per_vb)
         self.generate(self.nodes[0], 1)
@@ -1240,7 +1236,7 @@ class RawTransactionsTest(BitcoinTestFramework):
     def test_preset_inputs_selection(self):
         self.log.info('Test wallet preset inputs are not double-counted or reused in coin selection')
 
-        # Create and fund the wallet with 4 UTXO of 5 BTC each (20 BTC total)
+        # Create and fund the wallet with 4 UTXO of 5 FACT each (20 FACT total)
         self.nodes[2].createwallet("test_preset_inputs_selection")
         wallet = self.nodes[2].get_wallet_rpc("test_preset_inputs_selection")
         outputs = {}
@@ -1262,16 +1258,16 @@ class RawTransactionsTest(BitcoinTestFramework):
             "fee_rate": self.fee_rate_sats_per_vb
         }
 
-        # Attempt to send 29 BTC from a wallet that only has 20 BTC. The wallet should exclude
+        # Attempt to send 29 FACT from a wallet that only has 20 FACT. The wallet should exclude
         # the preset inputs from the pool of available coins, realize that there is not enough
-        # money to fund the 29 BTC payment, and fail with "Insufficient funds".
+        # money to fund the 29 FACT payment, and fail with "Insufficient funds".
         #
-        # Even with SFFO, the wallet can only afford to send 20 BTC.
+        # Even with SFFO, the wallet can only afford to send 20 FACT.
         # If the wallet does not properly exclude preset inputs from the pool of available coins
         # prior to coin selection, it may create a transaction that does not fund the full payment
         # amount or, through SFFO, incorrectly reduce the recipient's amount by the difference
-        # between the original target and the wrongly counted inputs (in this case 9 BTC)
-        # so that the recipient's amount is no longer equal to the user's selected target of 29 BTC.
+        # between the original target and the wrongly counted inputs (in this case 9 FACT)
+        # so that the recipient's amount is no longer equal to the user's selected target of 29 FACT.
 
         # First case, use 'subtract_fee_from_outputs = true'
         assert_raises_rpc_error(-4, "Insufficient funds", wallet.send, outputs=[{wallet.getnewaddress(address_type="bech32"): 29}], options=options)
@@ -1320,27 +1316,34 @@ class RawTransactionsTest(BitcoinTestFramework):
 
         outputs = []
         for _ in range(1472):
-            outputs.append({wallet.getnewaddress(address_type="legacy"): 0.1})
+            outputs.append({wallet.getnewaddress(address_type="legacy"): 0.01})
         txid = self.nodes[0].send(outputs=outputs, change_position=0, fee_rate=self.fee_rate_sats_per_vb)["txid"]
         self.generate(self.nodes[0], 1)
+        assert_equal(len(wallet.listunspent()), 1472)
+        assert_equal(sum(utxo['amount'] for utxo in wallet.listunspent()), Decimal('14.72'))
 
         # 272 WU per input (273 when high-s); picking 1471 inputs will exceed the max standard tx weight.
-        rawtx = wallet.createrawtransaction([], [{wallet.getnewaddress(): 0.1 * 1471}])
+        recipient = wallet.getnewaddress()
+        rawtx = wallet.createrawtransaction([], [{recipient: Decimal('14.70')}])
 
         # 1) Try to fund transaction only using the preset inputs (pick all 1472 inputs to cover the fee)
+        preset_inputs = []
         input_weights = []
         for i in range(1, 1473):  # skip first output as it is the parent tx change output
+            preset_inputs.append({"txid": txid, "vout": i})
             input_weights.append({"txid": txid, "vout": i, "weight": 273})
-        assert_raises_rpc_error(-4, "Transaction too large", wallet.fundrawtransaction, hexstring=rawtx, input_weights=input_weights)
+        preset_rawtx = wallet.createrawtransaction(preset_inputs, [{recipient: Decimal('14.70')}])
+        assert_raises_rpc_error(-4, "Transaction too large", wallet.fundrawtransaction, hexstring=preset_rawtx, input_weights=input_weights, add_inputs=False, fee_rate=self.fee_rate_sats_per_vb)
 
         # 2) Let the wallet fund the transaction
         assert_raises_rpc_error(-4, "The inputs size exceeds the maximum weight. Please try sending a smaller amount or manually consolidating your wallet's UTXOs",
-                                wallet.fundrawtransaction, hexstring=rawtx)
+                                wallet.fundrawtransaction, hexstring=rawtx, fee_rate=self.fee_rate_sats_per_vb)
 
         # 3) Pre-select some inputs and let the wallet fill-up the remaining amount
-        inputs = input_weights[0:1000]
+        inputs = preset_inputs[:1000]
+        partial_rawtx = wallet.createrawtransaction(inputs, [{recipient: Decimal('14.70')}])
         assert_raises_rpc_error(-4, "The combination of the pre-selected inputs and the wallet automatic inputs selection exceeds the transaction maximum weight. Please try sending a smaller amount or manually consolidating your wallet's UTXOs",
-                                wallet.fundrawtransaction, hexstring=rawtx, input_weights=inputs)
+                                wallet.fundrawtransaction, hexstring=partial_rawtx, input_weights=input_weights[:1000], add_inputs=True, fee_rate=self.fee_rate_sats_per_vb)
 
         self.nodes[2].unloadwallet("test_weight_limits")
 
@@ -1354,12 +1357,12 @@ class RawTransactionsTest(BitcoinTestFramework):
         addr = wallet.getnewaddress()
         inputs = []
         for i in range(0, 2):
-            utxo = self.create_outpoints(self.nodes[2], outputs=[{addr: 5}])[0]
+            utxo = self.create_outpoints(self.nodes[2], outputs=[{addr: 3}])[0]
             inputs.append((utxo['txid'], utxo['vout']))
         self.sync_mempools()
 
         # Unsafe inputs are ignored by default.
-        rawtx = wallet.createrawtransaction([], [{self.nodes[2].getnewaddress(): 7.5}])
+        rawtx = wallet.createrawtransaction([], [{self.nodes[2].getnewaddress(): Decimal('4.5')}])
         assert_raises_rpc_error(-4, "Insufficient funds", wallet.fundrawtransaction, rawtx)
 
         # But we can opt-in to use them for funding.
@@ -1383,9 +1386,9 @@ class RawTransactionsTest(BitcoinTestFramework):
         # choose enough value to cover the target amount but not enough to cover the transaction fees.
         # This leads to a transaction whose actual transaction feerate is lower than expected.
         # However at normal feerates, the difference between the effective value and the real value
-        # that this bug is not detected because the transaction fee must be at least 0.01 BTC (the minimum change value).
+        # that this bug is not detected because the transaction fee must be at least 0.01 FACT (the minimum change value).
         # Otherwise the targeted minimum change value will be enough to cover the transaction fees that were not
-        # being accounted for. So the minimum relay fee is set to 0.1 BTC/kvB in this test.
+        # being accounted for. So the minimum relay fee is set to 0.1 FACT/kvB in this test.
         self.log.info("Test issue 22670 ApproximateBestSubset bug")
         # Make sure the default wallet will not be loaded when restarted with a high minrelaytxfee
         self.nodes[0].unloadwallet(self.default_wallet_name, False)
@@ -1465,6 +1468,10 @@ class RawTransactionsTest(BitcoinTestFramework):
         self.nodes[0].createwallet("minconf")
         wallet = self.nodes[0].get_wallet_rpc("minconf")
 
+        # Earlier tests spend node 2's small FACTOR coinbase balance.
+        self.nodes[0].get_wallet_rpc(self.default_wallet_name).sendtoaddress(self.nodes[2].getnewaddress(), 5, fee_rate=self.fee_rate_sats_per_vb)
+        self.generate(self.nodes[0], 1)
+
         # Fund the wallet with different chain heights
         for _ in range(2):
             self.nodes[2].sendmany("", {wallet.getnewaddress():1, wallet.getnewaddress():1}, fee_rate=self.fee_rate_sats_per_vb)
@@ -1491,13 +1498,13 @@ class RawTransactionsTest(BitcoinTestFramework):
         assert txid1 in mempool
 
         self.log.info("Fail to craft a new TX with minconf above highest one")
-        # Create a replacement tx to 'final_tx1' that has 1 BTC target instead of 0.1.
+        # Create a replacement tx to 'final_tx1' that has 1 FACT target instead of 0.1.
         raw_tx2 = wallet.createrawtransaction([{'txid': utxo1['txid'], 'vout': utxo1['vout']}], {target_address: 1})
         assert_raises_rpc_error(-4, "Insufficient funds", wallet.fundrawtransaction, raw_tx2, {'add_inputs': True, 'minconf': 3, 'fee_rate': 10})
 
         self.log.info("Fail to broadcast a new TX with maxconf 0 due to BIP125 rules to verify it actually chose unconfirmed outputs")
-        # Now fund 'raw_tx2' to fulfill the total target (1 BTC) by using all the wallet unconfirmed outputs.
-        # As it was created with the first unconfirmed output, 'raw_tx2' only has 0.1 BTC covered (need to fund 0.9 BTC more).
+        # Now fund 'raw_tx2' to fulfill the total target (1 FACT) by using all the wallet unconfirmed outputs.
+        # As it was created with the first unconfirmed output, 'raw_tx2' only has 0.1 FACT covered (need to fund 0.9 FACT more).
         # So, the selection process, to cover the amount, will pick up the 'final_tx1' output as well, which is an output of the tx that this
         # new tx is replacing!. So, once we send it to the mempool, it will return a "bad-txns-spends-conflicting-tx"
         # because the input will no longer exist once the first tx gets replaced by this new one).
@@ -1552,7 +1559,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         self.nodes[1].createwallet("cannot_cover_fees")
         wallet = self.nodes[1].get_wallet_rpc("cannot_cover_fees")
 
-        # Set up wallet with 2 utxos: 0.3 BTC and 0.15 BTC
+        # Set up wallet with 2 utxos: 0.3 FACT and 0.15 FACT
         default_wallet.sendtoaddress(wallet.getnewaddress(), 0.3)
         txid2 = default_wallet.sendtoaddress(wallet.getnewaddress(), 0.15)
         self.generate(self.nodes[0], 1)
@@ -1560,28 +1567,28 @@ class RawTransactionsTest(BitcoinTestFramework):
         amount_with_fee_err_msg = "The total exceeds your balance when the {} transaction fee is included."
 
         self.log.info("Test without preselected inputs")
-        self.log.info("Attempt to send 0.45 BTC without SFFO")
+        self.log.info("Attempt to send 0.45 FACT without SFFO")
         rawtx = wallet.createrawtransaction(inputs=[], outputs=[{default_wallet.getnewaddress(): 0.45}])
         assert_raises_rpc_error(-4, amount_with_fee_err_msg.format("0.00000042"), wallet.fundrawtransaction, rawtx, options={"fee_rate":1})
 
-        self.log.info("Send 0.45 BTC with SFFO")
+        self.log.info("Send 0.45 FACT with SFFO")
         wallet.fundrawtransaction(rawtx, options={"subtractFeeFromOutputs":[0]})
 
-        self.log.info("Attempt to send 0.45 BTC by restricting coin selection with minconf=6")
+        self.log.info("Attempt to send 0.45 FACT by restricting coin selection with minconf=6")
         assert_raises_rpc_error(-4, "Insufficient funds", wallet.fundrawtransaction, rawtx, options={"minconf":6})
 
         self.log.info("Test with preselected inputs")
-        self.log.info("Attempt to send 0.45 BTC preselecting 0.15 BTC utxo")
+        self.log.info("Attempt to send 0.45 FACT preselecting 0.15 FACT utxo")
         rawtx = wallet.createrawtransaction(inputs=[{"txid": txid2, "vout": vout2}], outputs=[{default_wallet.getnewaddress(): 0.45}])
         assert_raises_rpc_error(-4, amount_with_fee_err_msg.format("0.00000042"), wallet.fundrawtransaction, rawtx, options={"fee_rate":1})
 
-        self.log.info("Send 0.45 BTC preselecting 0.15 BTC utxo with SFFO")
+        self.log.info("Send 0.45 FACT preselecting 0.15 FACT utxo with SFFO")
         wallet.fundrawtransaction(hexstring=rawtx, options={"subtractFeeFromOutputs":[0]})
 
-        self.log.info("Attempt to send 0.15 BTC using only the 0.15 BTC preselected utxo")
+        self.log.info("Attempt to send 0.15 FACT using only the 0.15 FACT preselected utxo")
         rawtx = wallet.createrawtransaction(inputs=[{"txid": txid2, "vout": vout2}], outputs=[{default_wallet.getnewaddress(): 0.15}])
         assert_raises_rpc_error(-4, ERR_NOT_ENOUGH_PRESET_INPUTS, wallet.fundrawtransaction, rawtx, options={"fee_rate":1, "add_inputs":False})
-        self.log.info("Send 0.15 BTC using only the 0.15 BTC preselected utxo with SFFO")
+        self.log.info("Send 0.15 FACT using only the 0.15 FACT preselected utxo with SFFO")
         wallet.fundrawtransaction(hexstring=rawtx, options={"subtractFeeFromOutputs":[0], "add_inputs":False})
 
 

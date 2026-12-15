@@ -21,6 +21,7 @@
 #include <validation.h>
 
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -78,7 +79,7 @@ CBlock CreateTestBlock(
  * Creates key pairs and corresponding outputs for the benchmark transactions.
  * - For Schnorr signatures: Creates simple key path spendable outputs
  * - For Ecdsa signatures: Creates P2WPKH (native SegWit v0) outputs
- * - All outputs have value of 1 BTC
+ * - All outputs have value of 0.01 FACT, within a regtest coinbase reward
  */
 std::pair<std::vector<CKey>, std::vector<CTxOut>> CreateKeysAndOutputs(const CKey& coinbaseKey, size_t num_schnorr, size_t num_ecdsa)
 {
@@ -90,12 +91,12 @@ std::pair<std::vector<CKey>, std::vector<CTxOut>> CreateKeysAndOutputs(const CKe
 
     for (size_t i{0}; i < num_ecdsa; ++i) {
         keys.emplace_back(GenerateRandomKey());
-        outputs.emplace_back(COIN, GetScriptForDestination(WitnessV0KeyHash{keys.back().GetPubKey()}));
+        outputs.emplace_back(COIN / 100, GetScriptForDestination(WitnessV0KeyHash{keys.back().GetPubKey()}));
     }
 
     for (size_t i{0}; i < num_schnorr; ++i) {
         keys.emplace_back(GenerateRandomKey());
-        outputs.emplace_back(COIN, GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey(keys.back().GetPubKey())}));
+        outputs.emplace_back(COIN / 100, GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey(keys.back().GetPubKey())}));
     }
 
     return {keys, outputs};
@@ -112,7 +113,9 @@ void BenchmarkConnectBlock(benchmark::Bench& bench, std::vector<CKey>& keys, std
         auto* pindex{chainman->m_blockman.AddToBlockIndex(test_block, chainman->m_best_header)}; // Doing this here doesn't impact the benchmark
         CCoinsViewCache viewNew{&chainstate.CoinsTip()};
 
-        assert(chainstate.ConnectBlock(test_block, test_block_state, pindex, viewNew));
+        const bool connected = chainstate.ConnectBlock(test_block, test_block_state, pindex, viewNew);
+        if (!connected) std::fprintf(stderr, "ConnectBlock benchmark fixture: %s\n", test_block_state.ToString().c_str());
+        assert(connected);
     });
 }
 

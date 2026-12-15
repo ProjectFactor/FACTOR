@@ -4,6 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test that the wallet resends transactions periodically."""
 import time
+from decimal import Decimal
 
 from test_framework.blocktools import (
     create_block,
@@ -18,6 +19,7 @@ from test_framework.util import (
 
 # 36 hours is the upper limit of the resend timer, see CWallet::SetNextResend()
 RESEND_TIMER_LIMIT = 36 * 60 * 60
+PAYMENT = Decimal("0.01")
 
 
 class ResendWalletTransactionsTest(BitcoinTestFramework):
@@ -39,7 +41,7 @@ class ResendWalletTransactionsTest(BitcoinTestFramework):
         self.log.info("Create a new transaction and wait until it's broadcast")
         parent_utxo, indep_utxo = node.listunspent()[:2]
         addr = node.getnewaddress()
-        txid = node.send(outputs=[{addr: 1}], inputs=[parent_utxo])["txid"]
+        txid = node.send(outputs=[{addr: PAYMENT}], inputs=[parent_utxo])["txid"]
 
         # Can take a few seconds due to transaction trickling
         peer_first.wait_for_broadcast([txid])
@@ -104,7 +106,7 @@ class ResendWalletTransactionsTest(BitcoinTestFramework):
                 node.mockscheduler(60)
 
             # Evict these txs from the mempool
-            indep_send = node.send(outputs=[{node.getnewaddress(): 1}], inputs=[indep_utxo])
+            indep_send = node.send(outputs=[{node.getnewaddress(): PAYMENT}], inputs=[indep_utxo])
             node.getmempoolentry(indep_send["txid"])
             assert_raises_rpc_error(-5, "Transaction not in mempool", node.getmempoolentry, txid)
             assert_raises_rpc_error(-5, "Transaction not in mempool", node.getmempoolentry, child_txid)
@@ -119,7 +121,7 @@ class ResendWalletTransactionsTest(BitcoinTestFramework):
             # clear mempool
             self.generate(node, 1, sync_fun=self.no_op)
             parent_utxo, indep_utxo = node.listunspent()[:2]
-            txid = node.send(outputs=[{addr: 1}], inputs=[parent_utxo])["txid"]
+            txid = node.send(outputs=[{addr: PAYMENT}], inputs=[parent_utxo])["txid"]
 
         self.log.info("Test rebroadcast of transactions received by others")
         # clear mempool
@@ -132,7 +134,7 @@ class ResendWalletTransactionsTest(BitcoinTestFramework):
 
         self.log.info("node0 sends a tx to node1 and disconnects")
         recv_addr = node1.getnewaddress()
-        recv_txid = node.sendtoaddress(recv_addr, 1)
+        recv_txid = node.sendtoaddress(recv_addr, PAYMENT)
         self.sync_mempools()
         node1.syncwithvalidationinterfacequeue()
 

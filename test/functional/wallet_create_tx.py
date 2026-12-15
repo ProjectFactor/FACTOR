@@ -92,7 +92,8 @@ class CreateTxWalletTest(BitcoinTestFramework):
         self.nodes[0].createwallet("too_long")
         test_wallet = self.nodes[0].get_wallet_rpc("too_long")
 
-        tx_data = df_wallet.send(outputs=[{test_wallet.getnewaddress(): 25}], options={"change_position": 0})
+        # Keep each chained payment within FACTOR's mined balance.
+        tx_data = df_wallet.send(outputs=[{test_wallet.getnewaddress(): Decimal('0.5')}], options={"change_position": 0})
         txid = tx_data['txid']
         vout = 1
 
@@ -100,13 +101,13 @@ class CreateTxWalletTest(BitcoinTestFramework):
         options = {"change_position": 0, "add_inputs": False}
         for i in range(1, 25):
             options['inputs'] = [{'txid': txid, 'vout': vout}]
-            tx_data = test_wallet.send(outputs=[{test_wallet.getnewaddress(): 25 - i}], options=options)
+            tx_data = test_wallet.send(outputs=[{test_wallet.getnewaddress(): Decimal('0.5') - Decimal('0.01') * i}], options=options)
             txid = tx_data['txid']
 
         # Sending one more chained transaction will fail
         options = {"minconf": 0, "include_unsafe": True, 'add_inputs': True}
         assert_raises_rpc_error(-4, "Unconfirmed UTXOs are available, but spending them creates a chain of transactions that will be rejected by the mempool",
-                                test_wallet.send, outputs=[{test_wallet.getnewaddress(): 0.3}], options=options)
+                                test_wallet.send, outputs=[{test_wallet.getnewaddress(): Decimal('0.03')}], options=options)
 
         test_wallet.unloadwallet()
 
@@ -117,7 +118,7 @@ class CreateTxWalletTest(BitcoinTestFramework):
         self.nodes[0].createwallet("version3")
         wallet_v3 = self.nodes[0].get_wallet_rpc("version3")
 
-        tx_data = wallet_rpc.send(outputs=[{wallet_v3.getnewaddress(): 25}], options={"change_position": 0})
+        tx_data = wallet_rpc.send(outputs=[{wallet_v3.getnewaddress(): Decimal('0.25')}], options={"change_position": 0})
         wallet_tx_data = wallet_rpc.gettransaction(tx_data["txid"])
         tx_current_version = tx_from_hex(wallet_tx_data["hex"])
 

@@ -6,6 +6,7 @@
 """Test wallet-reindex interaction"""
 
 import time
+from decimal import Decimal
 
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.test_framework import BitcoinTestFramework
@@ -33,7 +34,7 @@ class WalletReindexTest(BitcoinTestFramework):
         self.log.info("Test birth time update during tx scanning")
         # Fund address to test
         wallet_addr = miner_wallet.getnewaddress()
-        tx_id = miner_wallet.sendtoaddress(wallet_addr, 2)
+        tx_id = miner_wallet.sendtoaddress(wallet_addr, Decimal("0.1"))
 
         # Generate 50 blocks, one every 10 min to surpass the 2 hours rescan window the wallet has
         for _ in range(50):
@@ -58,7 +59,7 @@ class WalletReindexTest(BitcoinTestFramework):
         # Rescan the wallet to detect the missing transaction
         wallet_watch_only.rescanblockchain()
         assert_equal(wallet_watch_only.gettransaction(tx_id)['confirmations'], 50)
-        assert_equal(wallet_watch_only.getbalances()['mine']['trusted'], 2)
+        assert_equal(wallet_watch_only.getbalances()['mine']['trusted'], Decimal("0.1"))
 
         self.log.info("Reindex ...")  # restart_node waits for it to finish
         self.restart_node(0, extra_args=[ f'-mocktime={self.node_time}'])

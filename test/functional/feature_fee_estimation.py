@@ -12,6 +12,7 @@ import time
 
 from test_framework.messages import (
     COIN,
+    DEFAULT_BLOCK_MAX_WEIGHT,
     DEFAULT_BLOCK_RESERVED_WEIGHT,
     MAX_BLOCK_WEIGHT,
     WITNESS_SCALE_FACTOR,
@@ -88,8 +89,14 @@ def check_raw_estimates(node, fees_seen):
     """Call estimaterawfee and verify that the estimates meet certain invariants."""
 
     delta = 1.0e-6  # account for rounding error
+    estimates_found = 0
     for i in range(1, 26):
         for _, e in node.estimaterawfee(i).items():
+            # A horizon reports an error until it has enough confirmed data.
+            if "feerate" not in e:
+                assert e.get("errors")
+                continue
+            estimates_found += 1
             feerate = float(e["feerate"])
             assert_greater_than(feerate, 0)
 
@@ -97,6 +104,7 @@ def check_raw_estimates(node, fees_seen):
                 raise AssertionError(
                     f"Estimated fee ({feerate}) out of range ({min(fees_seen)},{max(fees_seen)})"
                 )
+    assert_greater_than(estimates_found, 0)
 
 
 def check_smart_estimates(node, fees_seen):
@@ -212,7 +220,11 @@ class EstimateFeeTest(BitcoinTestFramework):
                     self.nodes[from_index],
                     self.confutxo,
                     self.memutxo,
-                    Decimal("0.005"),
+                    # Two FACTOR coinbases split 2,048 ways leave about
+                    # 15,400 FACT base units per input. Keep each payment small
+                    # enough that the fee sample consists mostly of one-input
+                    # transactions, as this congestion test requires.
+                    Decimal("0.00002"),
                     min_fee,
                     min_fee,
                     batch_sendtx_reqs,
@@ -279,7 +291,7 @@ class EstimateFeeTest(BitcoinTestFramework):
         # The broadcaster and block producer
         node = self.nodes[0]
         miner = self.nodes[1]
-        # In sat/vb
+        # In FACT base units/vB
         low_feerate = 1
         high_feerate = 10
         # Cache the utxos of which to replace the spender after it failed to get
@@ -287,19 +299,28 @@ class EstimateFeeTest(BitcoinTestFramework):
         utxos_to_respend = []
         txids_to_replace = []
 
+        # FACTOR's split coinbases yield much smaller outputs than Bitcoin's.
+        # Select inputs that can pay both the 10 sat/vB replacement fee and a
+        # spendable change output.
+        min_rbf_value = Decimal("0.00002")
+        assert_greater_than_or_equal(sum(u["value"] >= min_rbf_value for u in self.confutxo), 250)
+
+        def take_funded_utxo():
+            return self.confutxo.pop(next(i for i, u in enumerate(self.confutxo) if u["value"] >= min_rbf_value))
+
         assert_greater_than_or_equal(len(self.confutxo), 250)
         for _ in range(5):
             # Broadcast 45 low fee transactions that will need to be RBF'd
             txs = []
             for _ in range(45):
-                u = self.confutxo.pop(0)
+                u = take_funded_utxo()
                 tx = make_tx(self.wallet, u, low_feerate)
                 utxos_to_respend.append(u)
                 txids_to_replace.append(tx["txid"])
                 txs.append(tx)
             # Broadcast 5 low fee transaction which don't need to
             for _ in range(5):
-                tx = make_tx(self.wallet, self.confutxo.pop(0), low_feerate)
+                tx = make_tx(self.wallet, take_funded_utxo(), low_feerate)
                 self.memutxo.append(tx["new_utxo"])
                 txs.append(tx)
             batch_send_tx = [node.sendrawtransaction.get_request(tx["hex"]) for tx in txs]
@@ -489,7 +510,10 @@ class EstimateFeeTest(BitcoinTestFramework):
         for _ in range(blocks):
             tx_batch = []
             for _ in range(txs):
-                tx = self.wallet.create_self_transfer(fee_rate=feerate, utxo_to_spend=self.confutxo.pop(0))
+                # Earlier congestion tests leave many small change outputs.
+                # Use funded outputs so fee comparisons exercise the estimator.
+                utxo_index = next(i for i, u in enumerate(self.confutxo) if u["value"] >= Decimal("0.00002"))
+                tx = self.wallet.create_self_transfer(fee_rate=feerate, utxo_to_spend=self.confutxo.pop(utxo_index))
                 self.memutxo.append(tx["new_utxo"])
                 tx_batch.append(tx)
             # To speed up the test, submit the transactions in batches to the nodes directly
@@ -512,8 +536,8 @@ class EstimateFeeTest(BitcoinTestFramework):
             )
 
     def test_estimation_modes(self):
-        low_feerate = Decimal("0.001")
-        high_feerate = Decimal("0.005")
+        low_feerate = Decimal("0.00001")
+        high_feerate = Decimal("0.00005")
         # Broadcast and mine high fee transactions for the first 12 blocks.
         self.broadcast_and_maybe_mine(self.nodes[1], high_feerate, TXS_COUNT, 12, self.nodes[2])
         check_fee_estimates_btw_modes(self.nodes[0], high_feerate, high_feerate)
@@ -543,14 +567,15 @@ class EstimateFeeTest(BitcoinTestFramework):
         verify_estimate_response(estimate_after_restart, None, [BLOCK_POLICY_ESTIMATOR_ERROR])
         self.log.info("Populate block policy estimator with high-feerate history")
         # Generate high-feerate transactions and mine them over 6 blocks to give block policy data.
-        high_feerate = Decimal("0.004")
+        high_feerate = Decimal("0.00005")
         self.broadcast_and_maybe_mine(node0, high_feerate, TXS_COUNT, 6, miner)
         self.log.info("Test estimatesmartfee returns block policy estimator estimate when mempool is higher")
-        # Add 10 large insane-feerate transactions enough to generate a block template
-        num_txs = 10
-        target_vsize = int(((MAX_BLOCK_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT) / WITNESS_SCALE_FACTOR) / num_txs)
+        # Fill one FACTOR default 20M-weight mining template.
+        # Keep each padded transaction below the 400k standard weight limit.
+        num_txs = 250
+        target_vsize = int(((DEFAULT_BLOCK_MAX_WEIGHT - DEFAULT_BLOCK_RESERVED_WEIGHT) / WITNESS_SCALE_FACTOR) / num_txs)
         utxos = [self.wallet.get_utxo(confirmed_only=True) for _ in range(num_txs)]
-        insane_feerate = Decimal("0.01")
+        insane_feerate = Decimal("0.001")
         self.send_transactions(utxos, insane_feerate, target_vsize)
         estimate_after_spike = node0.estimatesmartfee(1, "economical", {"verbosity": 2, "fee_rate_estimator": "auto"})
         assert_equal(len(estimate_after_spike["mempool_health_statistics"]), 6)
@@ -568,8 +593,9 @@ class EstimateFeeTest(BitcoinTestFramework):
         # keeps the mempool representation healthy. Then broadcast fresh low-feerate
         # transactions so the mempool estimate is now the lower of the two.
         self.generate(node0, 1, sync_fun=lambda: None)
+        self.wallet.rescan_utxos()
         assert_equal(node0.getmempoolinfo()['size'], 0)
-        low_feerate = Decimal("0.00004")
+        low_feerate = Decimal("0.00001")
         low_utxos = [self.wallet.get_utxo(confirmed_only=True) for _ in range(num_txs)]
         self.send_transactions(low_utxos, low_feerate, target_vsize)
         lower_estimate = node0.estimatesmartfee(1, "economical", {"fee_rate_estimator": "auto"})
@@ -584,6 +610,7 @@ class EstimateFeeTest(BitcoinTestFramework):
 
         self.log.info("Test estimatesmartfee returns the fee rate floor when the mempool is empty but healthy")
         self.generate(node0, 1, sync_fun=lambda: None)
+        self.wallet.rescan_utxos()
         assert_equal(node0.getmempoolinfo()['size'], 0)
         block_policy_estimate = node0.estimatesmartfee(1, "economical", {"fee_rate_estimator": "block_policy"})
         assert "feerate" in block_policy_estimate
@@ -598,14 +625,14 @@ class EstimateFeeTest(BitcoinTestFramework):
 
     def test_fallback_to_block_policy_on_low_coverage(self):
         self.clear_estimates()
-        self.broadcast_and_maybe_mine(self.nodes[0], Decimal("0.004"), TXS_COUNT, MEMPOOL_HEALTH_WINDOW, self.nodes[1])
+        self.broadcast_and_maybe_mine(self.nodes[0], Decimal("0.00005"), TXS_COUNT, MEMPOOL_HEALTH_WINDOW, self.nodes[1])
         assert "feerate" in self.nodes[0].estimatesmartfee(1, "economical", {"fee_rate_estimator": "block_policy"})
         assert_equal(self.nodes[0].estimatesmartfee(1, "economical", {"fee_rate_estimator": "auto"})["estimator"], "mempool_policy")
         anyone_can_spend_script = CScript([OP_TRUE]).hex()
         quarter_block_vsize = int(MAX_BLOCK_WEIGHT / WITNESS_SCALE_FACTOR / 4)
         expected_stats = []
         for _ in range(MEMPOOL_HEALTH_WINDOW):
-            unseen_txs = [make_tx(self.wallet, self.wallet.get_utxo(confirmed_only=True), 10, quarter_block_vsize) for _ in range(3)]
+            unseen_txs = [make_tx(self.wallet, self.wallet.get_utxo(confirmed_only=True), 1, quarter_block_vsize) for _ in range(3)]
             mempool_txs = [self.wallet.send_self_transfer(from_node=self.nodes[1]) for _ in range(3)]
             self.sync_mempools([self.nodes[0], self.nodes[1]])
             self.generateblock(self.nodes[1], output=f"raw({anyone_can_spend_script})",
@@ -664,7 +691,7 @@ class EstimateFeeTest(BitcoinTestFramework):
         node0 = self.nodes[0]
         miner = self.nodes[1]
         mempool_policy_dat = node0.chain_path / "fees/mempool_policy_estimator.dat"
-        healthy_feerate = Decimal("0.004")
+        healthy_feerate = Decimal("0.00005")
         self.connect_nodes(0, 1)
         self.connect_nodes(0, 2)
         self.sync_all()
@@ -740,6 +767,10 @@ class EstimateFeeTest(BitcoinTestFramework):
         self.log.info("Test reading old block policy estimator file")
         self.test_old_fee_estimate_file()
 
+        # Earlier congestion leaves a variable number of adequately funded
+        # outputs. Split two mature FACTOR rewards again so RBF always has
+        # enough inputs, then reset estimator history for this independent case.
+        self.initial_split(self.nodes[0])
         self.clear_estimates()
 
         self.log.info("Testing estimates with RBF.")
@@ -754,6 +785,10 @@ class EstimateFeeTest(BitcoinTestFramework):
         self.test_sub_1s_per_vb_estimates()
 
         self.log.info("Test that estimatesmartfee returns mempool estimates when lower")
+        # Fund the 250 standard-sized transactions needed to fill FACTOR's
+        # 20M-weight template. The earliest 250 coinbases are mature afterward.
+        self.generatetodescriptor(self.nodes[0], 350, self.wallet.get_descriptor())
+        self.wallet.rescan_utxos()
         self.clear_estimates()
         self.test_estimatesmartfee_return_mempool_estimates()
 

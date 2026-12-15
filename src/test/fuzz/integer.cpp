@@ -16,7 +16,6 @@
 #include <netbase.h>
 #include <policy/policy.h>
 #include <policy/settings.h>
-#include <pow.h>
 #include <protocol.h>
 #include <pubkey.h>
 #include <script/script.h>
@@ -69,21 +68,22 @@ FUZZ_TARGET(integer, .init = initialize_integer)
     const bool b = fuzzed_data_provider.ConsumeBool();
     const uint64_t u64_2{fuzzed_data_provider.ConsumeIntegral<uint64_t>()};
 
-    const Consensus::Params& consensus_params = Params().GetConsensus();
-    (void)CheckProofOfWorkImpl(u256, u32, consensus_params);
-    if (u64 <= MAX_MONEY) {
-        const uint64_t compressed_money_amount = CompressAmount(u64);
+    // FACTOR proof of work consumes the full header and is fuzzed in pow.cpp.
+    uint64_t compressed_money_amount;
+    if (TryCompressAmount(u64, compressed_money_amount)) {
         assert(u64 == DecompressAmount(compressed_money_amount));
-        static const uint64_t compressed_money_amount_max = CompressAmount(MAX_MONEY - 1);
-        assert(compressed_money_amount <= compressed_money_amount_max);
-    } else {
-        (void)CompressAmount(u64);
+        assert(compressed_money_amount == CompressAmount(u64));
+    }
+    uint64_t decompressed_money_amount;
+    if (TryDecompressAmount(u64, decompressed_money_amount)) {
+        uint64_t roundtrip_code;
+        assert(TryCompressAmount(decompressed_money_amount, roundtrip_code));
+        assert(roundtrip_code == u64);
     }
     constexpr uint256 u256_min{"0000000000000000000000000000000000000000000000000000000000000000"};
     constexpr uint256 u256_max{"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
     std::vector v256{u256, u256_min, u256_max};
     (void)ComputeMerkleRoot(std::move(v256));
-    (void)DecompressAmount(u64);
     {
         if (std::optional<CAmount> parsed = ParseMoney(FormatMoney(i64))) {
             assert(parsed.value() == i64);

@@ -5,6 +5,7 @@
 """Test Hierarchical Deterministic wallet function."""
 
 import shutil
+from decimal import Decimal
 
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.descriptors import descsum_create
@@ -105,9 +106,9 @@ class WalletHDTest(BitcoinTestFramework):
             hd_info = self.nodes[1].getaddressinfo(hd_add)
             assert_equal(hd_info["hdkeypath"], "m/84h/1h/0h/0/" + str(i))
             assert_equal(hd_info["hdmasterfingerprint"], hd_fingerprint)
-            self.nodes[0].sendtoaddress(hd_add, 1)
+            self.nodes[0].sendtoaddress(hd_add, Decimal("0.01"))
             self.generate(self.nodes[0], 1)
-        self.nodes[0].sendtoaddress(non_hd_add, 1)
+        self.nodes[0].sendtoaddress(non_hd_add, Decimal("0.01"))
         self.generate(self.nodes[0], 1)
 
         # create an internal key (again)
@@ -116,7 +117,7 @@ class WalletHDTest(BitcoinTestFramework):
         assert_equal(change_addrV["hdkeypath"], "m/84h/1h/0h/1/1")
 
         self.sync_all()
-        assert_equal(self.nodes[1].getbalance(), NUM_HD_ADDS + 1)
+        assert_equal(self.nodes[1].getbalance(), (NUM_HD_ADDS + 1) * Decimal("0.01"))
 
         self.log.info("Restore backup ...")
         self.stop_node(1)
@@ -143,7 +144,7 @@ class WalletHDTest(BitcoinTestFramework):
 
         # Needs rescan
         self.nodes[1].rescanblockchain()
-        assert_equal(self.nodes[1].getbalance(), NUM_HD_ADDS + 1)
+        assert_equal(self.nodes[1].getbalance(), (NUM_HD_ADDS + 1) * Decimal("0.01"))
 
         # Try a RPC based rescan
         self.stop_node(1)
@@ -157,21 +158,21 @@ class WalletHDTest(BitcoinTestFramework):
         self.connect_nodes(0, 1)
         self.sync_all()
         # Wallet automatically scans blocks older than key on startup
-        assert_equal(self.nodes[1].getbalance(), NUM_HD_ADDS + 1)
+        assert_equal(self.nodes[1].getbalance(), (NUM_HD_ADDS + 1) * Decimal("0.01"))
         out = self.nodes[1].rescanblockchain(0, 1)
         assert_equal(out['start_height'], 0)
         assert_equal(out['stop_height'], 1)
         out = self.nodes[1].rescanblockchain()
         assert_equal(out['start_height'], 0)
         assert_equal(out['stop_height'], self.nodes[1].getblockcount())
-        assert_equal(self.nodes[1].getbalance(), NUM_HD_ADDS + 1)
+        assert_equal(self.nodes[1].getbalance(), (NUM_HD_ADDS + 1) * Decimal("0.01"))
 
         # send a tx and make sure its using the internal chain for the changeoutput
-        txid = self.nodes[1].sendtoaddress(self.nodes[0].getnewaddress(), 1)
+        txid = self.nodes[1].sendtoaddress(self.nodes[0].getnewaddress(), Decimal("0.01"))
         outs = self.nodes[1].gettransaction(txid=txid, verbose=True)['decoded']['vout']
         keypath = ""
         for out in outs:
-            if out['value'] != 1:
+            if out['value'] != Decimal("0.01"):
                 keypath = self.nodes[1].getaddressinfo(out['scriptPubKey']['address'])['hdkeypath']
 
         assert_equal(keypath[0:14], "m/84h/1h/0h/1/")

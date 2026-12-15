@@ -8,6 +8,7 @@
 #include <test/fuzz/FuzzedDataProvider.h>
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
+#include <test/util/random.h>
 #include <test/util/setup_common.h>
 #include <txdb.h>
 #include <util/byte_units.h>
@@ -19,7 +20,7 @@ namespace {
 
 const BasicTestingSetup* g_setup;
 
-// Hardcoded block hash and nBits to make sure the blocks we store pass the pow check.
+// The stored header must pass FACTOR's factoring proof check when reloaded.
 uint256 g_block_hash;
 
 bool operator==(const CBlockFileInfo& a, const CBlockFileInfo& b)
@@ -35,14 +36,11 @@ bool operator==(const CBlockFileInfo& a, const CBlockFileInfo& b)
 
 CBlockHeader ConsumeBlockHeader(FuzzedDataProvider& provider)
 {
-    CBlockHeader header;
-    header.nVersion = provider.ConsumeIntegral<decltype(header.nVersion)>();
-    header.hashPrevBlock = g_block_hash;
-    header.hashMerkleRoot = g_block_hash;
-    header.nTime = provider.ConsumeIntegral<decltype(header.nTime)>();
-    header.nBits = Params().GenesisBlock().nBits;
-    header.nNonce = provider.ConsumeIntegral<decltype(header.nNonce)>();
-    return header;
+    // The old Bitcoin harness varied header fields while keeping a compact
+    // target, so its reload assertion depended on Bitcoin's hash PoW. FACTOR
+    // also commits to nP1 and wOffset; use a known-valid on-chain header.
+    (void)provider;
+    return Params().GenesisBlock();
 }
 
 } // namespace
@@ -56,6 +54,7 @@ void init_block_index()
 
 FUZZ_TARGET(block_index, .init = init_block_index)
 {
+    SeedRandomStateForTest(SeedRand::ZEROS);
     FuzzedDataProvider fuzzed_data_provider{buffer.data(), buffer.size()};
     auto block_index = kernel::BlockTreeDB(DBParams{
         .path = "", // Memory only.

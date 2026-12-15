@@ -10,6 +10,7 @@ except ImportError:
     pass
 
 import re
+from decimal import Decimal, ROUND_DOWN
 
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.descriptors import descsum_create
@@ -152,7 +153,10 @@ class WalletDescriptorTest(BitcoinTestFramework):
         # Make transactions
         self.log.info("Test sending and receiving")
         addr = recv_wrpc.getnewaddress()
-        send_wrpc.sendtoaddress(addr, 10)
+        # Only the first coinbase from this wallet is mature here. Spend a
+        # portion of its actual FACTOR reward, which is factor-dependent.
+        payment = (send_wrpc.getbalance() / 2).quantize(Decimal("0.00000001"), rounding=ROUND_DOWN)
+        send_wrpc.sendtoaddress(addr, payment)
 
         self.log.info("Test encryption")
         # Get the master fingerprint before encrypt

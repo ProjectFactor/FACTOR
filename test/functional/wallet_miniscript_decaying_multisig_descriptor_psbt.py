@@ -8,6 +8,7 @@ Spending policy: `thresh(4,pk(key_1),pk(key_2),pk(key_3),pk(key_4),after(t1),aft
 This is similar to `test/functional/wallet_multisig_descriptor_psbt.py`.
 """
 
+from decimal import Decimal
 import random
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -77,13 +78,13 @@ class WalletMiniscriptDecayingMultisigDescriptorPSBTTest(BitcoinTestFramework):
         self.generatetoaddress(self.node, 101, coordinator_wallet.getnewaddress())
 
         self.log.info("Send funds to the multisig's receiving address...")
-        deposit_amount = 6.15
+        deposit_amount = Decimal("0.1")
         coordinator_wallet.sendtoaddress(multisig.getnewaddress(), deposit_amount)
         self.generate(self.node, 1)
         assert_approx(multisig.getbalance(), deposit_amount, vspan=0.001)
 
         self.log.info("Send transactions from the multisig as required signers decay...")
-        amount = 1.5
+        amount = Decimal("0.02")
         receiver = signers[0]
         sent = 0
         for locktime in [0] + self.locktimes:

@@ -2,16 +2,17 @@
 # Copyright (c) 2017-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test that mempool.dat is both backward and forward compatible between versions
+"""Test mempool.dat compatibility between FACTOR v22 and v32.
 
-NOTE: The test is designed to prevent cases when compatibility is broken accidentally.
-In case we need to break mempool compatibility we can continue to use the test by just bumping the version number.
-
-Previous releases are required by this test, see test/README.md.
+Both versions support the unencrypted version-1 mempool format. A local v22
+daemon is provided through FACTOR_V22_BIN.
 """
 
+import os
+from pathlib import Path
+
 from test_framework.blocktools import COINBASE_MATURITY
-from test_framework.test_framework import BitcoinTestFramework
+from test_framework.test_framework import BitcoinTestFramework, SkipTest
 from test_framework.wallet import (
     MiniWallet,
     MiniWalletMode,
@@ -24,11 +25,19 @@ class MempoolCompatibilityTest(BitcoinTestFramework):
         self.setup_clean_chain = True
 
     def skip_test_if_missing_module(self):
-        self.skip_if_no_previous_releases()
+        legacy = os.getenv("FACTOR_V22_BIN")
+        if not legacy or not Path(legacy).is_file():
+            raise SkipTest("Set FACTOR_V22_BIN to a built FACTOR v22 daemon")
+        self.legacy_binary = Path(legacy).resolve()
 
     def setup_network(self):
+        release_root = Path(self.options.tmpdir) / "previous_releases"
+        legacy_dir = release_root / "v22.0" / "bin"
+        legacy_dir.mkdir(parents=True)
+        (legacy_dir / Path(self.binary_paths.bitcoind).name).symlink_to(self.legacy_binary)
+        self.options.previous_releases_path = str(release_root)
         self.add_nodes(self.num_nodes, versions=[
-            200100,  # Last release without unbroadcast serialization and without XOR
+            220000,
             None,
         ])
         self.start_nodes()
@@ -37,7 +46,6 @@ class MempoolCompatibilityTest(BitcoinTestFramework):
         self.log.info("Test that mempool.dat is compatible between versions")
 
         old_node, new_node = self.nodes
-        assert "unbroadcastcount" not in old_node.getmempoolinfo()
         new_wallet = MiniWallet(new_node, mode=MiniWalletMode.RAW_P2PK)
         self.generate(new_wallet, 1, sync_fun=self.no_op)
         self.generate(new_node, COINBASE_MATURITY, sync_fun=self.no_op)
@@ -56,6 +64,7 @@ class MempoolCompatibilityTest(BitcoinTestFramework):
         self.log.info("Move mempool.dat from old to new node")
         old_node_mempool = old_node.chain_path / "mempool.dat"
         new_node_mempool = new_node.chain_path / "mempool.dat"
+        assert int.from_bytes(old_node_mempool.read_bytes()[:8], "little") == 1
         new_node_mempool.unlink()
         old_node_mempool.rename(new_node_mempool)
 
@@ -70,6 +79,7 @@ class MempoolCompatibilityTest(BitcoinTestFramework):
         self.stop_node(1)
 
         self.log.info("Move mempool.dat from new to old node")
+        assert int.from_bytes(new_node_mempool.read_bytes()[:8], "little") == 1
         new_node_mempool.rename(old_node_mempool)
 
         self.log.info("Start old node again and verify mempool contains both txs")

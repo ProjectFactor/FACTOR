@@ -60,7 +60,10 @@ static void BlockAssemblerAddPackageTxns(benchmark::Bench& bench)
 {
     FastRandomContext det_rand{true};
     auto testing_setup{MakeNoLogFileContext<TestChain100Setup>()};
-    testing_setup->PopulateMempool(det_rand, /*num_transactions=*/1000, /*submit=*/true);
+    // FACTOR's smaller coinbase outputs exhaust this generated graph sooner.
+    // Keep enough entries to exercise package selection without retrying an
+    // impossible 1,000-transaction target indefinitely.
+    testing_setup->PopulateMempool(det_rand, /*num_transactions=*/100, /*submit=*/true);
 
     bench.run([&] {
         PrepareBlock(testing_setup->m_node, {

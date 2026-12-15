@@ -42,10 +42,21 @@ add_executable(test_factorn
   crypto_tests.cpp
   cuckoocache_tests.cpp
   dbwrapper_tests.cpp
+  deadpool_index_tests.cpp
+  deadpool_tests.cpp
   denialofservice_tests.cpp
   descriptor_tests.cpp
   disconnected_transactions.cpp
   fees_util_tests.cpp
+  factor_amount_tests.cpp
+  factor_chainparams_tests.cpp
+  factor_deployment_flags_tests.cpp
+  factor_daa_tests.cpp
+  factor_header_tests.cpp
+  factor_index_tests.cpp
+  factor_pow_tests.cpp
+  factor_subsidy_tests.cpp
+  factor_testnet_miner_tests.cpp
   feefrac_tests.cpp
   feerounder_tests.cpp
   flatfile_tests.cpp
@@ -111,7 +122,6 @@ add_executable(test_factorn
   sync_tests.cpp
   system_ram_tests.cpp
   system_tests.cpp
-  factor_testnet_miner_tests.cpp
   threadpool_tests.cpp
   timeoffsets_tests.cpp
   torcontrol_tests.cpp
@@ -146,7 +156,7 @@ include(TargetDataSources)
 target_json_data_sources(test_factorn
   data/base58_encode_decode.json
   data/bip341_wallet_vectors.json
-  data/blockfilters.json
+  data/factor_header_vectors.json
   data/key_io_invalid.json
   data/key_io_valid.json
   data/script_tests.json

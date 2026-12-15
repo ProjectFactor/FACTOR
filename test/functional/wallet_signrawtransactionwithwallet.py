@@ -149,7 +149,7 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         self.log.info("Test signing a fully signed transaction does nothing")
         self.nodes[0].walletpassphrase("password", 9999)
         self.generate(self.nodes[0], COINBASE_MATURITY + 1)
-        rawtx = self.nodes[0].createrawtransaction([], [{self.nodes[0].getnewaddress(): 10}])
+        rawtx = self.nodes[0].createrawtransaction([], [{self.nodes[0].getnewaddress(): 0.1}])
         fundedtx = self.nodes[0].fundrawtransaction(rawtx)
         signedtx = self.nodes[0].signrawtransactionwithwallet(fundedtx["hex"])
         assert_equal(signedtx["complete"], True)
@@ -190,10 +190,10 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         address = script_to_p2wsh(script)
 
         # Fund that address and make the spend
-        utxo1 = self.create_outpoints(self.nodes[0], outputs=[{address: 1}])[0]
+        utxo1 = self.create_outpoints(self.nodes[0], outputs=[{address: Decimal("0.1")}])[0]
         self.generate(self.nodes[0], 1)
         utxo2 = self.nodes[0].listunspent()[0]
-        amt = Decimal(1) + utxo2["amount"] - Decimal(0.00001)
+        amt = Decimal("0.1") + utxo2["amount"] - Decimal("0.00001")
         tx = self.nodes[0].createrawtransaction(
             [{**utxo1, "sequence": 1},{"txid": utxo2["txid"], "vout": utxo2["vout"]}],
             [{self.nodes[0].getnewaddress(): amt}],
@@ -210,6 +210,8 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         signed = self.nodes[0].signrawtransactionwithwallet(tx)
         assert_equal(signed["complete"], True)
         self.nodes[0].sendrawtransaction(signed["hex"])
+        # Confirm the spend and mature another FACTOR coinbase for the CLTV case.
+        self.generate(self.nodes[0], 1)
 
     def test_signing_with_cltv(self):
         self.log.info("Test signing a transaction containing a fully signed CLTV input")
@@ -224,10 +226,10 @@ class SignRawTransactionWithWalletTest(BitcoinTestFramework):
         address = script_to_p2wsh(script)
 
         # Fund that address and make the spend
-        utxo1 = self.create_outpoints(self.nodes[0], outputs=[{address: 1}])[0]
+        utxo1 = self.create_outpoints(self.nodes[0], outputs=[{address: Decimal("0.1")}])[0]
         self.generate(self.nodes[0], 1)
         utxo2 = self.nodes[0].listunspent()[0]
-        amt = Decimal(1) + utxo2["amount"] - Decimal(0.00001)
+        amt = Decimal("0.1") + utxo2["amount"] - Decimal("0.00001")
         tx = self.nodes[0].createrawtransaction(
             [utxo1, {"txid": utxo2["txid"], "vout": utxo2["vout"]}],
             [{self.nodes[0].getnewaddress(): amt}],

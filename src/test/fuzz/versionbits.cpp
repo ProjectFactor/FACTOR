@@ -49,10 +49,11 @@ private:
     const uint32_t m_interval;
     const int32_t m_signal;
     const int32_t m_no_signal;
+    const uint32_t m_bits;
 
 public:
-    Blocks(uint32_t start_time, uint32_t interval, int32_t signal, int32_t no_signal)
-        : m_start_time{start_time}, m_interval{interval}, m_signal{signal}, m_no_signal{no_signal} {}
+    Blocks(uint32_t start_time, uint32_t interval, int32_t signal, int32_t no_signal, uint32_t bits)
+        : m_start_time{start_time}, m_interval{interval}, m_signal{signal}, m_no_signal{no_signal}, m_bits{bits} {}
 
     size_t size() const { return m_blocks.size(); }
 
@@ -66,7 +67,8 @@ public:
         CBlockHeader header;
         header.nVersion = signal ? m_signal : m_no_signal;
         header.nTime = m_start_time + m_blocks.size() * m_interval;
-        header.nBits = 0x1d00ffff;
+        // No PoW check occurs here, but retain FACTOR's integer bit-length.
+        header.nBits = m_bits;
 
         auto current_block = std::make_unique<CBlockIndex>(header);
         current_block->pprev = tip();
@@ -114,7 +116,7 @@ FUZZ_TARGET(versionbits, .init = initialize)
     if (ver_nosignal < 0) return; // negative values are uninteresting
 
     // Now that we have chosen time and versions, setup to mine blocks
-    Blocks blocks(block_start_time, interval, ver_signal, ver_nosignal);
+    Blocks blocks(block_start_time, interval, ver_signal, ver_nosignal, params.GenesisBlock().nBits);
 
     const bool always_active_test = fuzzed_data_provider.ConsumeBool();
     const bool never_active_test = !always_active_test && fuzzed_data_provider.ConsumeBool();

@@ -17,6 +17,7 @@
 #include <txgraph.h>
 #include <util/log.h>
 #include <util/moneystr.h>
+#include <util/chaintype.h>
 #include <util/translation.h>
 
 #include <chrono>
@@ -98,7 +99,10 @@ util::Result<void> ApplyArgsManOptions(const ArgsManager& argsman, const CChainP
         mempool_opts.max_datacarrier_bytes = std::nullopt;
     }
 
-    mempool_opts.require_standard = !argsman.GetBoolArg("-acceptnonstdtxn", DEFAULT_ACCEPT_NON_STD_TXN);
+    // FACTOR v22 testnet3 relays nonstandard transactions by default; regtest
+    // and mainnet retain their standardness defaults.
+    const bool default_accept_non_std = chainparams.GetChainType() == ChainType::TESTNET;
+    mempool_opts.require_standard = !argsman.GetBoolArg("-acceptnonstdtxn", default_accept_non_std);
     if (!chainparams.IsTestChain() && !mempool_opts.require_standard) {
         return util::Error{Untranslated(strprintf("acceptnonstdtxn is not currently supported for %s chain", chainparams.GetChainTypeString()))};
     }

@@ -147,13 +147,16 @@ class PackageRBFTest(BitcoinTestFramework):
         node.submitpackage(package_hex1)
         self.assert_mempool_contents(expected=package_txns1)
 
-        PACKAGE_FEE = DEFAULT_FEE + DEFAULT_CHILD_FEE
-        PACKAGE_FEE_MINUS_ONE = PACKAGE_FEE - Decimal("0.00000001")
+        # Equal-sized outputs can leave a few satoshis as change-free fee.
+        # Compare with the actual conflicting package fee, not the nominal one.
+        PACKAGE_FEE = sum(node.getmempoolentry(tx.txid_hex)["fees"]["base"] for tx in package_txns1)
+        fee_rounding = PACKAGE_FEE - (DEFAULT_FEE + DEFAULT_CHILD_FEE)
 
         # Package 2 has a higher feerate but lower absolute fee
         package_hex2, package_txns2 = self.create_simple_package(coin, parent_fee=DEFAULT_FEE, child_fee=DEFAULT_CHILD_FEE - Decimal("0.00000001"))
+        package_2_fee = coin["value"] - Decimal(sum(out.nValue for out in package_txns2[-1].vout)) / COIN
         pkg_results2 = node.submitpackage(package_hex2)
-        assert_equal(f"package RBF failed: insufficient anti-DoS fees, rejecting replacement {package_txns2[1].txid_hex}, less fees than conflicting txs; {PACKAGE_FEE_MINUS_ONE} < {PACKAGE_FEE}", pkg_results2["package_msg"])
+        assert_equal(f"package RBF failed: insufficient anti-DoS fees, rejecting replacement {package_txns2[1].txid_hex}, less fees than conflicting txs; {package_2_fee} < {PACKAGE_FEE}", pkg_results2["package_msg"])
         self.assert_mempool_contents(expected=package_txns1)
 
         self.log.info("Check replacement pays for incremental bandwidth")
@@ -162,13 +165,13 @@ class PackageRBFTest(BitcoinTestFramework):
         incremental_sats_required = (Decimal(package_3_size * 0.1) / COIN).quantize(Decimal("0.00000001"))
         incremental_sats_short = incremental_sats_required - Decimal("0.00000005")
         # Recreate the package with slightly higher fee once we know the size of the new package, but still short of required fee
-        failure_package_hex3, failure_package_txns3 = self.create_simple_package(coin, parent_fee=DEFAULT_FEE, child_fee=DEFAULT_CHILD_FEE + incremental_sats_short)
+        failure_package_hex3, failure_package_txns3 = self.create_simple_package(coin, parent_fee=DEFAULT_FEE, child_fee=DEFAULT_CHILD_FEE + fee_rounding + incremental_sats_short)
         assert_equal(package_3_size, sum([tx.get_vsize() for tx in failure_package_txns3]))
         pkg_results3 = node.submitpackage(failure_package_hex3)
         assert_equal(f"package RBF failed: insufficient anti-DoS fees, rejecting replacement {failure_package_txns3[1].txid_hex}, not enough additional fees to relay; {incremental_sats_short:.8f} < {incremental_sats_required:.8f}", pkg_results3["package_msg"])
         self.assert_mempool_contents(expected=package_txns1)
 
-        success_package_hex3, success_package_txns3 = self.create_simple_package(coin, parent_fee=DEFAULT_FEE, child_fee=DEFAULT_CHILD_FEE + incremental_sats_required)
+        success_package_hex3, success_package_txns3 = self.create_simple_package(coin, parent_fee=DEFAULT_FEE, child_fee=DEFAULT_CHILD_FEE + fee_rounding + incremental_sats_required)
         node.submitpackage(success_package_hex3)
         self.assert_mempool_contents(expected=success_package_txns3)
         self.generate(node, 1)

@@ -14,8 +14,8 @@ where output type is one of the following:
 This test verifies that mixing different output types is avoided unless
 absolutely necessary. Both wallets start with zero funds. Alice mines
 enough blocks to have spendable coinbase outputs. Alice sends three
-random value payments which sum to 10BTC for each output type to Bob,
-for a total of 40BTC in Bob's wallet.
+random value payments which sum to 0.01 FACT for each output type to Bob,
+for a total of 0.04 FACT in Bob's wallet.
 
 Bob then sends random valued payments back to Alice, some of which need
 unconfirmed change, and we verify that none of these payments contain mixed
@@ -28,6 +28,7 @@ but still know when to expect mixing due to the wallet being close to empty.
 """
 
 import random
+from decimal import Decimal
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.blocktools import COINBASE_MATURITY
 
@@ -126,7 +127,7 @@ class AddressInputTypeGrouping(BitcoinTestFramework):
 
     def make_payment(self, A, B, v, addr_type):
         fee_rate = random.randint(1, 20)
-        self.log.debug(f"Making payment of {v} BTC at fee_rate {fee_rate}")
+        self.log.debug(f"Making payment of {v} FACT at fee_rate {fee_rate}")
         tx = B.sendtoaddress(
             address=A.getnewaddress(address_type=addr_type),
             amount=v,
@@ -141,33 +142,33 @@ class AddressInputTypeGrouping(BitcoinTestFramework):
         self.generate(A, COINBASE_MATURITY + 5)
 
         self.log.info("Creating mixed UTXOs in B's wallet")
-        for v in generate_payment_values(3, 10):
-            self.log.debug(f"Making payment of {v} BTC to legacy")
-            A.sendtoaddress(B.getnewaddress(address_type="legacy"), v)
+        for v in generate_payment_values(3, 100):
+            self.log.debug(f"Making payment of {v} units to legacy")
+            A.sendtoaddress(B.getnewaddress(address_type="legacy"), Decimal(v) / 10000)
 
-        for v in generate_payment_values(3, 10):
-            self.log.debug(f"Making payment of {v} BTC to p2sh")
-            A.sendtoaddress(B.getnewaddress(address_type="p2sh-segwit"), v)
+        for v in generate_payment_values(3, 100):
+            self.log.debug(f"Making payment of {v} units to p2sh")
+            A.sendtoaddress(B.getnewaddress(address_type="p2sh-segwit"), Decimal(v) / 10000)
 
-        for v in generate_payment_values(3, 10):
-            self.log.debug(f"Making payment of {v} BTC to bech32")
-            A.sendtoaddress(B.getnewaddress(address_type="bech32"), v)
+        for v in generate_payment_values(3, 100):
+            self.log.debug(f"Making payment of {v} units to bech32")
+            A.sendtoaddress(B.getnewaddress(address_type="bech32"), Decimal(v) / 10000)
 
-        for v in generate_payment_values(3, 10):
-            self.log.debug(f"Making payment of {v} BTC to bech32m")
-            A.sendtoaddress(B.getnewaddress(address_type="bech32m"), v)
+        for v in generate_payment_values(3, 100):
+            self.log.debug(f"Making payment of {v} units to bech32m")
+            A.sendtoaddress(B.getnewaddress(address_type="bech32m"), Decimal(v) / 10000)
 
         self.generate(A, 1)
 
         self.log.info("Sending payments from B to A")
-        for v in generate_payment_values(5, 9):
+        for v in generate_payment_values(5, 90):
             tx = self.make_payment(
-                A, B, v, random.choice(ADDRESS_TYPES)
+                A, B, Decimal(v) / 10000, random.choice(ADDRESS_TYPES)
             )
             self.generate(A, 1)
             assert is_same_type(B, tx)
 
-        tx = self.make_payment(A, B, 30.99, random.choice(ADDRESS_TYPES))
+        tx = self.make_payment(A, B, B.getbalance() - Decimal("0.0005"), random.choice(ADDRESS_TYPES))
         assert not is_same_type(B, tx)
 
 

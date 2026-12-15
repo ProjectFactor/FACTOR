@@ -14,12 +14,14 @@
 #include <key.h>
 #include <merkleblock.h>
 #include <pow.h>
+#include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
 #include <serialize.h>
 #include <streams.h>
 #include <test/fuzz/FuzzedDataProvider.h>
 #include <test/fuzz/fuzz.h>
+#include <test/util/mining.h>
 #include <uint256.h>
 #include <validation.h>
 
@@ -366,9 +368,11 @@ void ReadFromStream(FuzzedDataProvider& fuzzed_data_provider, Stream& stream) no
 
 inline void FinalizeHeader(CBlockHeader& header, const ChainstateManager& chainman)
 {
-    while (!CheckProofOfWork(header.GetHash(), header.nBits, chainman.GetParams().GetConsensus())) {
-        ++(header.nNonce);
-    }
+    // FACTOR regtest headers carry a factor and offset, not a hash target.
+    // The shared low-difficulty solver verifies the resulting full header.
+    CBlock solved{header};
+    SolveBlock(solved, chainman.GetParams().GetConsensus());
+    header = static_cast<const CBlockHeader&>(solved);
 }
 
 #endif // BITCOIN_TEST_FUZZ_UTIL_H

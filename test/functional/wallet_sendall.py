@@ -15,6 +15,11 @@ from test_framework.util import (
     assert_raises_rpc_error,
 )
 
+# FACTOR's first mature coinbase is about 0.158 FACT. Keep the relative sizes
+# of Bitcoin's whole-coin payments without exhausting that reward. Dust values,
+# fee rates, and fee thresholds below remain in their original base units.
+PAYMENT_UNIT = Decimal("0.001")
+
 # Decorator to reset activewallet to zero utxos
 def cleanup(func):
     def wrapper(self):
@@ -69,7 +74,7 @@ class SendallTest(BitcoinTestFramework):
 
     @cleanup
     def gen_and_clean(self):
-        self.add_utxos([15, 2, 4])
+        self.add_utxos([15 * PAYMENT_UNIT, 2 * PAYMENT_UNIT, 4 * PAYMENT_UNIT])
 
     def test_cleanup(self):
         self.log.info("Test that cleanup wrapper empties wallet")
@@ -80,7 +85,7 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_two_utxos(self):
         self.log.info("Testing basic sendall case without specific amounts")
-        pre_sendall_balance = self.add_utxos([10,11])
+        pre_sendall_balance = self.add_utxos([10 * PAYMENT_UNIT, 11 * PAYMENT_UNIT])
         tx_from_wallet = self.test_sendall_success(sendall_args = [self.remainder_target])
 
         self.assert_tx_has_outputs(tx = tx_from_wallet,
@@ -93,7 +98,7 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_split(self):
         self.log.info("Testing sendall where two recipients have unspecified amount")
-        pre_sendall_balance = self.add_utxos([1, 2, 3, 15])
+        pre_sendall_balance = self.add_utxos([1 * PAYMENT_UNIT, 2 * PAYMENT_UNIT, 3 * PAYMENT_UNIT, 15 * PAYMENT_UNIT])
         tx_from_wallet = self.test_sendall_success([self.remainder_target, self.split_target])
 
         half = (pre_sendall_balance + tx_from_wallet["fee"]) / 2
@@ -108,13 +113,13 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_and_spend(self):
         self.log.info("Testing sendall in combination with paying specified amount to recipient")
-        pre_sendall_balance = self.add_utxos([8, 13])
-        tx_from_wallet = self.test_sendall_success([{self.recipient: 5}, self.remainder_target])
+        pre_sendall_balance = self.add_utxos([8 * PAYMENT_UNIT, 13 * PAYMENT_UNIT])
+        tx_from_wallet = self.test_sendall_success([{self.recipient: 5 * PAYMENT_UNIT}, self.remainder_target])
 
         self.assert_tx_has_outputs(tx_from_wallet,
             expected_outputs = [
-                { "address": self.recipient, "value": 5 },
-                { "address": self.remainder_target, "value": pre_sendall_balance - 5 + tx_from_wallet["fee"] }
+                { "address": self.recipient, "value": 5 * PAYMENT_UNIT },
+                { "address": self.remainder_target, "value": pre_sendall_balance - 5 * PAYMENT_UNIT + tx_from_wallet["fee"] }
             ]
         )
         self.assert_balance_swept_completely(tx_from_wallet, pre_sendall_balance)
@@ -122,19 +127,19 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_invalid_recipient_addresses(self):
         self.log.info("Test having only recipient with specified amount, missing recipient with unspecified amount")
-        self.add_utxos([12, 9])
+        self.add_utxos([12 * PAYMENT_UNIT, 9 * PAYMENT_UNIT])
 
         assert_raises_rpc_error(
                 -8,
                 "Must provide at least one address without a specified amount" ,
                 self.wallet.sendall,
-                [{self.recipient: 5}]
+                [{self.recipient: 5 * PAYMENT_UNIT}]
             )
 
     @cleanup
     def sendall_duplicate_recipient(self):
         self.log.info("Test duplicate destination")
-        self.add_utxos([1, 8, 3, 9])
+        self.add_utxos([1 * PAYMENT_UNIT, 8 * PAYMENT_UNIT, 3 * PAYMENT_UNIT, 9 * PAYMENT_UNIT])
 
         assert_raises_rpc_error(
                 -8,
@@ -146,14 +151,14 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_invalid_amounts(self):
         self.log.info("Test sending more than balance")
-        pre_sendall_balance = self.add_utxos([7, 14])
+        pre_sendall_balance = self.add_utxos([7 * PAYMENT_UNIT, 14 * PAYMENT_UNIT])
 
-        expected_tx = self.wallet.sendall(recipients=[{self.recipient: 5}, self.remainder_target], add_to_wallet=False)
+        expected_tx = self.wallet.sendall(recipients=[{self.recipient: 5 * PAYMENT_UNIT}, self.remainder_target], add_to_wallet=False)
         tx = self.wallet.decoderawtransaction(expected_tx['hex'])
-        fee = 21 - sum([o["value"] for o in tx["vout"]])
+        fee = pre_sendall_balance - sum([o["value"] for o in tx["vout"]])
 
         assert_raises_rpc_error(-6, "Assigned more value to outputs than available funds.", self.wallet.sendall,
-                [{self.recipient: pre_sendall_balance + 1}, self.remainder_target])
+                [{self.recipient: pre_sendall_balance + PAYMENT_UNIT}, self.remainder_target])
         assert_raises_rpc_error(-6, "Insufficient funds for fees after creating specified outputs.", self.wallet.sendall,
                 [{self.recipient: pre_sendall_balance}, self.remainder_target])
         assert_raises_rpc_error(-8, "Specified output amount to {} is below dust threshold".format(self.recipient),
@@ -184,23 +189,23 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_with_send_max(self):
         self.log.info("Check that `send_max` option causes negative value UTXOs to be left behind")
-        self.add_utxos([0.00000400, 0.00000300, 1])
+        self.add_utxos([0.00000400, 0.00000300, PAYMENT_UNIT])
 
         # sendall with send_max
         sendall_tx_receipt = self.wallet.sendall(recipients=[self.remainder_target], fee_rate=300, send_max=True)
         tx_from_wallet = self.wallet.gettransaction(txid = sendall_tx_receipt["txid"], verbose = True)
 
         assert_equal(len(tx_from_wallet["decoded"]["vin"]), 1)
-        self.assert_tx_has_outputs(tx_from_wallet, [{"address": self.remainder_target, "value": 1 + tx_from_wallet["fee"]}])
+        self.assert_tx_has_outputs(tx_from_wallet, [{"address": self.remainder_target, "value": PAYMENT_UNIT + tx_from_wallet["fee"]}])
         assert_equal(self.wallet.getbalances()["mine"]["trusted"], Decimal("0.00000700"))
 
-        self.def_wallet.sendtoaddress(self.wallet.getnewaddress(), 1)
+        self.def_wallet.sendtoaddress(self.wallet.getnewaddress(), PAYMENT_UNIT)
         self.generate(self.nodes[0], 1)
 
     @cleanup
     def sendall_specific_inputs(self):
         self.log.info("Test sendall with a subset of UTXO pool")
-        self.add_utxos([17, 4])
+        self.add_utxos([17 * PAYMENT_UNIT, 4 * PAYMENT_UNIT])
         utxo = self.wallet.listunspent()[0]
 
         sendall_tx_receipt = self.wallet.sendall(recipients=[self.remainder_target], inputs=[utxo])
@@ -218,7 +223,7 @@ class SendallTest(BitcoinTestFramework):
     def sendall_fails_on_missing_input(self):
         # fails because UTXO was previously spent, and wallet is empty
         self.log.info("Test sendall fails because specified UTXO is not available")
-        self.add_utxos([16, 5])
+        self.add_utxos([16 * PAYMENT_UNIT, 5 * PAYMENT_UNIT])
         spent_utxo = self.wallet.listunspent()[0]
 
         # fails on out of bounds vout
@@ -234,7 +239,7 @@ class SendallTest(BitcoinTestFramework):
 
         # fails on specific previously spent UTXO, while other UTXOs exist
         self.generate(self.nodes[0], 1)
-        self.add_utxos([19, 2])
+        self.add_utxos([19 * PAYMENT_UNIT, 2 * PAYMENT_UNIT])
         assert_raises_rpc_error(-8,
                 "Input not available. UTXO ({}:{}) was already spent.".format(spent_utxo["txid"], spent_utxo["vout"]),
                 self.wallet.sendall, recipients=[self.remainder_target], inputs=[spent_utxo])
@@ -248,7 +253,7 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_fails_on_no_address(self):
         self.log.info("Test sendall fails because no address is provided")
-        self.add_utxos([19, 2])
+        self.add_utxos([19 * PAYMENT_UNIT, 2 * PAYMENT_UNIT])
 
         assert_raises_rpc_error(
                 -8,
@@ -260,7 +265,7 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_fails_on_specific_inputs_with_send_max(self):
         self.log.info("Test sendall fails because send_max is used while specific inputs are provided")
-        self.add_utxos([15, 6])
+        self.add_utxos([15 * PAYMENT_UNIT, 6 * PAYMENT_UNIT])
         utxo = self.wallet.listunspent()[0]
 
         assert_raises_rpc_error(-8,
@@ -272,7 +277,8 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_fails_on_high_fee(self):
         self.log.info("Test sendall fails if the transaction fee exceeds the maxtxfee")
-        self.add_utxos([21])
+        # This case needs enough value to reach the configured max-fee check.
+        self.add_utxos([Decimal("0.25")])
 
         assert_raises_rpc_error(
                 -4,
@@ -290,7 +296,7 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_watchonly_specific_inputs(self):
         self.log.info("Test sendall with a subset of UTXO pool in a watchonly wallet")
-        self.add_utxos([17, 4])
+        self.add_utxos([17 * PAYMENT_UNIT, 4 * PAYMENT_UNIT])
         utxo = self.wallet.listunspent()[0]
 
         self.nodes[0].createwallet(wallet_name="watching", disable_private_keys=True)
@@ -314,9 +320,9 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_with_minconf(self):
         # utxo of 17 bicoin has 6 confirmations, utxo of 4 has 3
-        self.add_utxos([17])
+        self.add_utxos([17 * PAYMENT_UNIT])
         self.generate(self.nodes[0], 2)
-        self.add_utxos([4])
+        self.add_utxos([4 * PAYMENT_UNIT])
         self.generate(self.nodes[0], 2)
 
         self.log.info("Test sendall fails because minconf is negative")
@@ -356,9 +362,9 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_with_maxconf(self):
         # utxo of 17 bicoin has 6 confirmations, utxo of 4 has 3
-        self.add_utxos([17])
+        self.add_utxos([17 * PAYMENT_UNIT])
         self.generate(self.nodes[0], 2)
-        self.add_utxos([4])
+        self.add_utxos([4 * PAYMENT_UNIT])
         self.generate(self.nodes[0], 2)
 
         self.log.info("Test sendall fails because there are no utxos with enough confirmations specified by maxconf")
@@ -376,9 +382,9 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_spends_unconfirmed_change(self):
         self.log.info("Test that sendall spends unconfirmed change")
-        self.add_utxos([17])
-        self.wallet.sendtoaddress(self.remainder_target, 10)
-        assert_greater_than(self.wallet.getbalances()["mine"]["trusted"], 6)
+        self.add_utxos([17 * PAYMENT_UNIT])
+        self.wallet.sendtoaddress(self.remainder_target, 10 * PAYMENT_UNIT)
+        assert_greater_than(self.wallet.getbalances()["mine"]["trusted"], 6 * PAYMENT_UNIT)
         self.test_sendall_success(sendall_args = [self.remainder_target])
 
         assert_equal(self.wallet.getbalance(), 0)
@@ -386,9 +392,9 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_spends_unconfirmed_inputs_if_specified(self):
         self.log.info("Test that sendall spends specified unconfirmed inputs")
-        self.def_wallet.sendtoaddress(self.wallet.getnewaddress(), 17)
+        self.def_wallet.sendtoaddress(self.wallet.getnewaddress(), 17 * PAYMENT_UNIT)
         self.wallet.syncwithvalidationinterfacequeue()
-        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 17)
+        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 17 * PAYMENT_UNIT)
         unspent = self.wallet.listunspent(minconf=0)[0]
 
         self.wallet.sendall(recipients=[self.remainder_target], inputs=[unspent])
@@ -399,10 +405,10 @@ class SendallTest(BitcoinTestFramework):
         self.log.info("Test that sendall does ancestor aware funding for unconfirmed inputs")
 
         # higher parent feerate
-        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17, fee_rate=20)
+        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17 * PAYMENT_UNIT, fee_rate=20)
         self.wallet.syncwithvalidationinterfacequeue()
 
-        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 17)
+        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 17 * PAYMENT_UNIT)
         unspent = self.wallet.listunspent(minconf=0)[0]
 
         parent_txid = unspent["txid"]
@@ -415,9 +421,9 @@ class SendallTest(BitcoinTestFramework):
         higher_parent_feerate_amount = child_tx["vout"][0]["value"]
 
         # lower parent feerate
-        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17, fee_rate=10)
+        self.def_wallet.sendtoaddress(address=self.wallet.getnewaddress(), amount=17 * PAYMENT_UNIT, fee_rate=10)
         self.wallet.syncwithvalidationinterfacequeue()
-        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 34)
+        assert_equal(self.wallet.getbalances()["mine"]["untrusted_pending"], 34 * PAYMENT_UNIT)
         unspent = self.wallet.listunspent(minconf=0)[0]
 
         parent_txid = unspent["txid"]
@@ -434,7 +440,7 @@ class SendallTest(BitcoinTestFramework):
     @cleanup
     def sendall_anti_fee_sniping(self):
         self.log.info("Testing sendall does anti-fee-sniping when locktime is not specified")
-        self.add_utxos([10,11])
+        self.add_utxos([10 * PAYMENT_UNIT, 11 * PAYMENT_UNIT])
         tx_from_wallet = self.test_sendall_success(sendall_args = [self.remainder_target], options={"replaceable":False})
 
         # the locktime should be within 100 blocks of the
@@ -442,12 +448,12 @@ class SendallTest(BitcoinTestFramework):
         assert_greater_than_or_equal(tx_from_wallet["decoded"]["locktime"], tx_from_wallet["blockheight"] - 100)
 
         self.log.info("Testing sendall does not do anti-fee-sniping when locktime is specified")
-        self.add_utxos([10,11])
+        self.add_utxos([10 * PAYMENT_UNIT, 11 * PAYMENT_UNIT])
         txid = self.wallet.sendall(recipients=[self.remainder_target], options={"locktime":0})["txid"]
         assert_equal(self.wallet.gettransaction(txid=txid, verbose=True)["decoded"]["locktime"], 0)
 
         self.log.info("Testing sendall does not do anti-fee-sniping when even one of the sequences is final")
-        self.add_utxos([10, 11])
+        self.add_utxos([10 * PAYMENT_UNIT, 11 * PAYMENT_UNIT])
         utxos = self.wallet.listunspent()
         utxos[0]["sequence"] = SEQUENCE_FINAL
         txid = self.wallet.sendall(recipients=[self.remainder_target], inputs=utxos)["txid"]

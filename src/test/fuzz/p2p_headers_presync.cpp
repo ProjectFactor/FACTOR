@@ -99,36 +99,24 @@ void HeadersSyncSetup::SendMessage(FuzzedDataProvider& fuzzed_data_provider, CSe
     m_node.peerman->SendMessages(connection);
 }
 
-CBlockHeader ConsumeHeader(FuzzedDataProvider& fuzzed_data_provider, const uint256& prev_hash, uint32_t prev_nbits)
+CBlockHeader ConsumeHeader(FuzzedDataProvider& fuzzed_data_provider, const uint256& prev_hash, uint32_t prev_nbits, uint32_t prev_time)
 {
     CBlockHeader header;
     header.nNonce = 0;
-    // Either use the previous difficulty or let the fuzzer choose. The upper target in the
-    // range comes from the bits value of the genesis block, which is 0x1d00ffff. The lower
-    // target comes from the bits value of mainnet block 840000, which is 0x17034219.
-    // Calling lower_target.SetCompact(0x17034219) and upper_target.SetCompact(0x1d00ffff)
-    // should return the values below.
-    //
-    // RPC commands to verify:
-    // getblockheader 000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
-    // getblockheader 0000000000000000000320283a032748cef8227873ff4872689bf23f1cda83a5
-    if (fuzzed_data_provider.ConsumeBool()) {
-        header.nBits = prev_nbits;
-    } else {
-        arith_uint256 lower_target = UintToArith256(uint256{"0000000000000000000342190000000000000000000000000000000000000000"});
-        arith_uint256 upper_target = UintToArith256(uint256{"00000000ffff0000000000000000000000000000000000000000000000000000"});
-        arith_uint256 target = ConsumeArithUInt256InRange(fuzzed_data_provider, lower_target, upper_target);
-        header.nBits = target.GetCompact();
-    }
-    header.nTime = TicksSinceEpoch<std::chrono::seconds>(ConsumeTime(fuzzed_data_provider));
+    // FACTOR nBits is the challenge integer's bit length. Keep the regtest
+    // difficulty so FinalizeHeader can construct a real factoring proof.
+    header.nBits = prev_nbits;
+    header.nTime = fuzzed_data_provider.ConsumeBool() ?
+        prev_time + fuzzed_data_provider.ConsumeIntegralInRange<uint32_t>(1, 10) :
+        TicksSinceEpoch<std::chrono::seconds>(ConsumeTime(fuzzed_data_provider));
     header.hashPrevBlock = prev_hash;
-    header.nVersion = fuzzed_data_provider.ConsumeIntegral<int32_t>();
+    header.nVersion = fuzzed_data_provider.ConsumeBool() ? 0x20000000 : fuzzed_data_provider.ConsumeIntegral<int32_t>();
     return header;
 }
 
-CBlock ConsumeBlock(FuzzedDataProvider& fuzzed_data_provider, const uint256& prev_hash, uint32_t prev_nbits)
+CBlock ConsumeBlock(FuzzedDataProvider& fuzzed_data_provider, const uint256& prev_hash, uint32_t prev_nbits, uint32_t prev_time)
 {
-    auto header = ConsumeHeader(fuzzed_data_provider, prev_hash, prev_nbits);
+    auto header = ConsumeHeader(fuzzed_data_provider, prev_hash, prev_nbits, prev_time);
     // In order to reach the headers acceptance logic, the block is
     // constructed in a way that will pass the mutation checks.
     CBlock block{header};
@@ -149,9 +137,10 @@ HeadersSyncSetup* g_testing_setup;
 void initialize()
 {
     static auto setup{
-        MakeNoLogFileContext<HeadersSyncSetup>(ChainType::MAIN,
+        MakeNoLogFileContext<HeadersSyncSetup>(ChainType::REGTEST,
                                                {
                                                    .setup_validation_interface = false,
+                                                   .minimum_chain_work = arith_uint256{uint64_t{1} << 56},
                                                }),
     };
     g_testing_setup = setup.get();
@@ -182,7 +171,7 @@ FUZZ_TARGET(p2p_headers_presync, .init = initialize)
 
     LIMITED_WHILE (fuzzed_data_provider.ConsumeBool(), 100) {
         auto finalized_block = [&]() {
-            CBlock block = ConsumeBlock(fuzzed_data_provider, base.GetHash(), base.nBits);
+            CBlock block = ConsumeBlock(fuzzed_data_provider, base.GetHash(), base.nBits, base.nTime);
             FinalizeHeader(block, chainman);
             return block;
         };
@@ -195,7 +184,7 @@ FUZZ_TARGET(p2p_headers_presync, .init = initialize)
                 std::vector<CBlock> headers;
                 headers.resize(FUZZ_MAX_HEADERS_RESULTS);
                 for (CBlock& header : headers) {
-                    header = ConsumeHeader(fuzzed_data_provider, base.GetHash(), base.nBits);
+                    header = ConsumeHeader(fuzzed_data_provider, base.GetHash(), base.nBits, base.nTime);
                     FinalizeHeader(header, chainman);
                     base = header;
                 }

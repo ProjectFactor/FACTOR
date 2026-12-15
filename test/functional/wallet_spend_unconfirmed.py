@@ -12,6 +12,7 @@ from test_framework.util import (
     find_vout_for_address,
 )
 
+# Keep the ancestry and fee-rate scenarios while funding them at FACTOR's reward scale.
 class UnconfirmedInputTest(BitcoinTestFramework):
     def set_test_params(self):
         getcontext().prec=9
@@ -22,7 +23,7 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.nodes[0].createwallet(walletname)
         wallet = self.nodes[0].get_wallet_rpc(walletname)
 
-        self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=2)
+        self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.02'))
         self.generate(self.nodes[0], 1) # confirm funding tx
         return wallet
 
@@ -40,13 +41,13 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         return fees / vsizes
 
     def assert_spends_only_parents(self, tx, parent_txids):
-        parent_checklist = parent_txids.copy()
-        number_inputs = len(tx["decoded"]["vin"])
-        assert_equal(number_inputs, len(parent_txids))
-        for i in range(number_inputs):
-            txid_of_input = tx["decoded"]["vin"][i]["txid"]
-            assert txid_of_input in parent_checklist
-            parent_checklist.remove(txid_of_input)
+        # FACTOR-sized parent payments can leave more than one spendable output
+        # in a parent transaction. Verify ancestry without assuming one input
+        # per parent transaction.
+        input_txids = [vin["txid"] for vin in tx["decoded"]["vin"]]
+        assert_equal(set(input_txids), set(parent_txids))
+        for parent_txid in set(parent_txids):
+            assert_greater_than_or_equal(input_txids.count(parent_txid), parent_txids.count(parent_txid))
 
     def assert_undershoots_target(self, tx):
         resulting_fee_rate = self.calc_fee_rate(tx)
@@ -56,12 +57,25 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         resulting_fee_rate = self.calc_fee_rate(tx)
         assert_greater_than_or_equal(resulting_fee_rate, self.target_fee_rate)
 
+    def send_sibling_from_parent(self, wallet, parent_txid, amount, fee_rate):
+        # Keep one parent output unspent for the child whose ancestor fee rate
+        # is under test. With FACTOR-sized payments, automatic coin selection
+        # may combine both outputs in the sibling instead.
+        parent_utxos = [utxo for utxo in wallet.listunspent(minconf=0) if utxo["txid"] == parent_txid]
+        assert_equal(len(parent_utxos), 2)
+        sibling_input = min(parent_utxos, key=lambda utxo: utxo["amount"])
+        return wallet.send(
+            outputs=[{self.def_wallet.getnewaddress(): amount}],
+            fee_rate=fee_rate,
+            options={"inputs": [{"txid": parent_txid, "vout": sibling_input["vout"]}], "add_inputs": False},
+        )["txid"]
+
     # Meta-Test: try feerate testing function on confirmed UTXO
     def test_target_feerate_confirmed(self):
         self.log.info("Start test feerate with confirmed input")
         wallet = self.setup_and_fund_wallet("confirmed_wallet")
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_beats_target(ancestor_aware_tx)
 
@@ -73,11 +87,11 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         wallet = self.setup_and_fund_wallet("unconfirmed_high_wallet")
 
         # Send unconfirmed transaction with high feerate to testing wallet
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=3*self.target_fee_rate)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=3*self.target_fee_rate)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
         self.assert_beats_target(parent_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -92,12 +106,12 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test feerate with low feerate unconfirmed input")
         wallet = self.setup_and_fund_wallet("unconfirmed_low_wallet")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=1)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(parent_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -115,17 +129,17 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test with parent and grandparent tx")
         wallet = self.setup_and_fund_wallet("unconfirmed_low_chain_wallet")
 
-        grandparent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.8, fee_rate=1)
+        grandparent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.018'), fee_rate=1)
         gp_tx = wallet.gettransaction(txid=grandparent_txid, verbose=True)
 
         self.assert_undershoots_target(gp_tx)
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=2)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=2)
         p_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(p_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=1.3, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.013'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
 
@@ -142,18 +156,18 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         wallet = self.setup_and_fund_wallet("two_parents_wallet")
 
         # Add second UTXO to tested wallet
-        self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=2)
+        self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.02'))
         self.generate(self.nodes[0], 1) # confirm funding tx
 
-        parent_one_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=2)
+        parent_one_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=2)
         p_one_tx = wallet.gettransaction(txid=parent_one_txid, verbose=True)
         self.assert_undershoots_target(p_one_tx)
 
-        parent_two_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=1)
+        parent_two_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=1)
         p_two_tx = wallet.gettransaction(txid=parent_two_txid, verbose=True)
         self.assert_undershoots_target(p_two_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=2.8, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.028'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_one_txid, parent_two_txid])
 
@@ -170,20 +184,20 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         wallet = self.setup_and_fund_wallet("two_mixed_parents_wallet")
 
         # Add second UTXO to tested wallet
-        self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=2)
+        self.def_wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.02'))
         self.generate(self.nodes[0], 1) # confirm funding tx
 
-        high_parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=self.target_fee_rate*2)
+        high_parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=self.target_fee_rate*2)
         p_high_tx = wallet.gettransaction(txid=high_parent_txid, verbose=True)
         # This time the parent is greater than the child
         self.assert_beats_target(p_high_tx)
 
-        parent_low_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=1)
+        parent_low_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=1)
         p_low_tx = wallet.gettransaction(txid=parent_low_txid, verbose=True)
         # Other parent needs bump
         self.assert_undershoots_target(p_low_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=2.8, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.028'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_low_txid, high_parent_txid])
 
@@ -202,17 +216,17 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test with low parent and high grandparent tx")
         wallet = self.setup_and_fund_wallet("high_low_chain_wallet")
 
-        grandparent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.8, fee_rate=self.target_fee_rate * 10)
+        grandparent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.018'), fee_rate=self.target_fee_rate * 10)
         gp_tx = wallet.gettransaction(txid=grandparent_txid, verbose=True)
         # grandparent has higher feerate
         self.assert_beats_target(gp_tx)
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=1)
         # parent is low feerate
         p_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
         self.assert_undershoots_target(p_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=1.3, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.013'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
 
@@ -232,18 +246,18 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test with low parent and higher low grandparent tx")
         wallet = self.setup_and_fund_wallet("low_and_lower_chain_wallet")
 
-        grandparent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.8, fee_rate=5)
+        grandparent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.018'), fee_rate=5)
         gp_tx = wallet.gettransaction(txid=grandparent_txid, verbose=True)
 
         # grandparent has higher feerate, but below target
         self.assert_undershoots_target(gp_tx)
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1.5, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=1)
         p_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
         # parent even lower
         self.assert_undershoots_target(p_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=1.3, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.013'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
 
@@ -259,12 +273,12 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test feerate with low feerate unconfirmed input, while subtracting from output")
         wallet = self.setup_and_fund_wallet("unconfirmed_low_wallet_sffo")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=1)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(parent_tx)
 
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate, subtractfeefromamount=True)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate, subtractfeefromamount=True)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -281,7 +295,7 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test with preset input from low feerate unconfirmed transaction")
         wallet = self.setup_and_fund_wallet("preset_input")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=1)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(parent_tx)
@@ -290,7 +304,7 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         assert_equal(number_outputs, 2)
 
         # we don't care which of the two outputs we spent, they're both ours
-        ancestor_aware_txid = wallet.send(outputs=[{self.def_wallet.getnewaddress(): 0.5}], fee_rate=self.target_fee_rate, options={"add_inputs": True, "inputs": [{"txid": parent_txid, "vout": 0}]})["txid"]
+        ancestor_aware_txid = wallet.send(outputs=[{self.def_wallet.getnewaddress(): Decimal('0.005')}], fee_rate=self.target_fee_rate, options={"add_inputs": True, "inputs": [{"txid": parent_txid, "vout": 0}]})["txid"]
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -307,12 +321,12 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test to rbf a transaction unconfirmed input to bump it")
         wallet = self.setup_and_fund_wallet("bump")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=1)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(parent_tx)
 
-        to_be_rbfed_ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate)
+        to_be_rbfed_ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=to_be_rbfed_ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -339,13 +353,13 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test where two UTXOs have overlapping ancestry")
         wallet = self.setup_and_fund_wallet("overlapping_ancestry_wallet")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=1)
         two_output_parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(two_output_parent_tx)
 
         # spend both outputs from parent transaction
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=1.5, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.015'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid, parent_txid])
 
@@ -361,18 +375,18 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test where a low-fee sibling tx gets created and check that bumping ignores it")
         wallet = self.setup_and_fund_wallet("ignore-sibling")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=2)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=2)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(parent_tx)
 
         # create sibling tx
-        sibling_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.9, fee_rate=1)
+        sibling_txid = self.send_sibling_from_parent(wallet, parent_txid, Decimal('0.009'), 1)
         sibling_tx = wallet.gettransaction(txid=sibling_txid, verbose=True)
         self.assert_undershoots_target(sibling_tx)
 
         # spend both outputs from parent transaction
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -389,17 +403,17 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         self.log.info("Start test where a high-fee sibling tx bumps the parent")
         wallet = self.setup_and_fund_wallet("generous-sibling")
 
-        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=1)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
         self.assert_undershoots_target(parent_tx)
 
         # create sibling tx
-        sibling_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.9, fee_rate=3*self.target_fee_rate)
+        sibling_txid = self.send_sibling_from_parent(wallet, parent_txid, Decimal('0.009'), 3*self.target_fee_rate)
         sibling_tx = wallet.gettransaction(txid=sibling_txid, verbose=True)
         self.assert_beats_target(sibling_tx)
 
         # spend both outputs from parent transaction
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=0.5, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])
@@ -421,12 +435,12 @@ class UnconfirmedInputTest(BitcoinTestFramework):
     def test_confirmed_and_unconfirmed_parent(self):
         self.log.info("Start test with one unconfirmed and one confirmed input")
         wallet = self.setup_and_fund_wallet("confirmed_and_unconfirmed_wallet")
-        confirmed_parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=1, fee_rate=self.target_fee_rate)
+        confirmed_parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.01'), fee_rate=self.target_fee_rate)
         self.generate(self.nodes[0], 1) # Wallet has two confirmed UTXOs of ~1BTC each
-        unconfirmed_parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=0.5, fee_rate=0.5*self.target_fee_rate)
+        unconfirmed_parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=0.5*self.target_fee_rate)
 
         # wallet has one confirmed UTXO of 1BTC and two unconfirmed UTXOs of ~0.5BTC each
-        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=1.4, fee_rate=self.target_fee_rate)
+        ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.014'), fee_rate=self.target_fee_rate)
         ancestor_aware_tx = wallet.gettransaction(txid=ancestor_aware_txid, verbose=True)
         self.assert_spends_only_parents(ancestor_aware_tx, [confirmed_parent_txid, unconfirmed_parent_txid])
         resulting_fee_rate = self.calc_fee_rate(ancestor_aware_tx)
@@ -441,12 +455,12 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         external_address = self.def_wallet.getnewaddress()
         address_info = self.def_wallet.getaddressinfo(external_address)
         external_descriptor = address_info["desc"]
-        parent_txid = wallet.sendtoaddress(address=external_address, amount=1, fee_rate=1)
+        parent_txid = wallet.sendtoaddress(address=external_address, amount=Decimal('0.01'), fee_rate=1)
         parent_tx = wallet.gettransaction(txid=parent_txid, verbose=True)
 
         self.assert_undershoots_target(parent_tx)
 
-        spend_res = wallet.send(outputs=[{self.def_wallet.getnewaddress(): 0.5}], fee_rate=self.target_fee_rate, options={"inputs":[{"txid":parent_txid, "vout":find_vout_for_address(self.nodes[0], parent_txid, external_address)}], "solving_data":{"descriptors":[external_descriptor]}})
+        spend_res = wallet.send(outputs=[{self.def_wallet.getnewaddress(): Decimal('0.005')}], fee_rate=self.target_fee_rate, options={"inputs":[{"txid":parent_txid, "vout":find_vout_for_address(self.nodes[0], parent_txid, external_address)}], "solving_data":{"descriptors":[external_descriptor]}})
         signed_psbt = self.def_wallet.walletprocesspsbt(spend_res["psbt"])
         external_tx = self.def_wallet.finalizepsbt(signed_psbt["psbt"])
         ancestor_aware_txid = self.def_wallet.sendrawtransaction(external_tx["hex"])

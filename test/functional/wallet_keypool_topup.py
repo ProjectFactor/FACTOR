@@ -11,6 +11,7 @@ Two nodes. Node1 is under test. Node0 is providing transactions and generating b
 - Stop node1, clear the datadir, move wallet file back into the datadir and restart node1.
 - connect node1 to node0. Verify that they sync and node1 receives its funds."""
 import shutil
+from decimal import Decimal
 
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.test_framework import BitcoinTestFramework
@@ -63,9 +64,9 @@ class KeypoolRestoreTest(BitcoinTestFramework):
                 assert address_details["isscript"] and address_details["iswitness"]
 
             self.log.info("Send funds to wallet")
-            self.nodes[0].sendtoaddress(addr_oldpool, 10)
+            self.nodes[0].sendtoaddress(addr_oldpool, Decimal("0.01"))
             self.generate(self.nodes[0], 1)
-            self.nodes[0].sendtoaddress(addr_extpool, 5)
+            self.nodes[0].sendtoaddress(addr_extpool, Decimal("0.005"))
             self.generate(self.nodes[0], 1)
 
             self.log.info("Restart node with wallet backup")
@@ -76,7 +77,7 @@ class KeypoolRestoreTest(BitcoinTestFramework):
             self.sync_all()
 
             self.log.info("Verify keypool is restored and balance is correct")
-            assert_equal(self.nodes[idx].getbalance(), 15)
+            assert_equal(self.nodes[idx].getbalance(), Decimal("0.015"))
             assert_equal(self.nodes[idx].listtransactions()[0]['category'], "receive")
             # Check that we have marked all keys up to the used keypool key as used
             if output_type == 'legacy':
