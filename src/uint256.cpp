@@ -33,3 +33,28 @@ template std::string base_blob<256>::ToString() const;
 
 const uint256 uint256::ZERO(0);
 const uint256 uint256::ONE(1);
+
+void uint1024::SetHex(const char* psz)
+{
+    std::memset(_data, 0, sizeof(_data));
+
+    while (IsSpace(*psz)) psz++;
+    if (psz[0] == '0' && ToLower(psz[1]) == 'x') psz += 2;
+
+    size_t digits = 0;
+    while (::HexDigit(psz[digits]) != -1) digits++;
+    unsigned char* p1 = reinterpret_cast<unsigned char*>(_data);
+    unsigned char* pend = p1 + sizeof(_data);
+    while (digits > 0 && p1 < pend) {
+        *p1 = ::HexDigit(psz[--digits]);
+        if (digits > 0) {
+            *p1 |= (static_cast<unsigned char>(::HexDigit(psz[--digits])) << 4);
+            p1++;
+        }
+    }
+}
+
+void uint1024::SetHex(const std::string& str)
+{
+    SetHex(str.c_str());
+}

@@ -18,7 +18,9 @@
 #include <compare>
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -204,5 +206,100 @@ public:
     static const uint256 ZERO;
     static const uint256 ONE;
 };
+
+/** FACTOR's 1024-bit block-bound integer. This intentionally retains the
+ * v22 limb layout and raw 128-byte serialization used by historical headers.
+ * It is not interchangeable with Bitcoin's opaque base_blob types. */
+class uint1024 {
+private:
+    const int32_t LIMBS = 16;
+    uint64_t _data[16] = {0};
+
+public:
+    uint1024() = default;
+    uint1024(const uint1024&) = default;
+
+    // Historical in-place shift semantics are used when constructing values.
+    uint1024 operator<<(const uint32_t bitshift)
+    {
+        assert(bitshift < 1024);
+        uint32_t qwordShift = bitshift >> 6;
+        uint32_t bShift = bitshift & 0x3f;
+        int32_t topLimb = LIMBS - 1 - qwordShift;
+        for (int32_t jj = topLimb; jj > 0; jj--) {
+            uint64_t current_limb = _data[jj] << bShift;
+            uint64_t prev_limb = (bShift == 0) ? 0 : _data[jj - 1] >> (64 - bShift);
+            _data[qwordShift + jj] = current_limb | prev_limb;
+        }
+        _data[qwordShift] = _data[0] << bShift;
+        for (uint32_t jj = 0; jj < qwordShift; jj++) _data[jj] = 0;
+        return *this;
+    }
+
+    uint1024& operator=(const uint1024& other)
+    {
+        if (this != &other) std::memcpy(_data, other.u8_begin_write(), sizeof(_data));
+        return *this;
+    }
+
+    const uint64_t* u64_begin() const { return _data; }
+    const uint64_t* u64_end() const { return &_data[LIMBS - 1]; }
+    const uint8_t* u8_begin() const { return reinterpret_cast<const uint8_t*>(_data); }
+    uint8_t* u8_begin_write() const { return reinterpret_cast<uint8_t*>(const_cast<uint64_t*>(_data)); }
+    const uint8_t* u8_end() const { return &reinterpret_cast<const uint8_t*>(_data)[sizeof(_data) - 1]; }
+    void SetNull() { std::memset(_data, 0, sizeof(_data)); }
+
+    std::string ToString() const
+    {
+        std::stringstream ss;
+        ss << std::hex << std::setfill('0');
+        for (int i = 0; i < LIMBS; ++i) ss << std::setw(16) << _data[LIMBS - i - 1];
+        return ss.str();
+    }
+
+    void SetHex(const char* psz);
+    void SetHex(const std::string& str);
+
+    template<typename Stream>
+    void Serialize(Stream& s) const
+    {
+        // v22 wrote the native-endian bytes of all 16 uint64 limbs.
+        s << std::span{reinterpret_cast<const uint8_t*>(_data), sizeof(_data)};
+    }
+
+    template<typename Stream>
+    void Unserialize(Stream& s)
+    {
+        s.read(std::as_writable_bytes(std::span{_data}));
+    }
+
+    uint64_t bits() const
+    {
+        const int64_t WIDTH = 1024 / 64;
+        for (int pos = WIDTH - 1; pos >= 0; pos--) {
+            if (_data[pos]) {
+                for (int nbits = 63; nbits >= 0; nbits--) {
+                    if (_data[pos] & 1ULL << nbits) return 64 * pos + nbits + 1;
+                }
+                return 64 * pos;
+            }
+        }
+        return 0;
+    }
+};
+
+inline uint1024 uint1024S(const char* str)
+{
+    uint1024 rv;
+    rv.SetHex(str);
+    return rv;
+}
+
+inline uint1024 uint1024S(const std::string& str)
+{
+    uint1024 rv;
+    rv.SetHex(str);
+    return rv;
+}
 
 #endif // BITCOIN_UINT256_H

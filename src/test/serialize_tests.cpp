@@ -175,6 +175,19 @@ BOOST_AUTO_TEST_CASE(compactsize)
     }
 }
 
+BOOST_AUTO_TEST_CASE(factor_block_subvector_limit)
+{
+    // Preserve the v22 FACTOR parser boundary. The 80,000,000 block-weight
+    // limit does not permit an individual serialized vector above 32 MiB.
+    BOOST_CHECK_EQUAL(MAX_SIZE, 0x02000000ULL);
+    DataStream stream{};
+    WriteCompactSize(stream, MAX_SIZE);
+    BOOST_CHECK_EQUAL(ReadCompactSize(stream), MAX_SIZE);
+    stream.clear();
+    WriteCompactSize(stream, MAX_SIZE + 1);
+    BOOST_CHECK_THROW(ReadCompactSize(stream), std::ios_base::failure);
+}
+
 static bool isCanonicalException(const std::ios_base::failure& ex)
 {
     std::ios_base::failure expectedException("non-canonical ReadCompactSize()");

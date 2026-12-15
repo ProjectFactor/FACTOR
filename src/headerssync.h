@@ -23,9 +23,11 @@ struct CompressedHeader {
     // header
     int32_t nVersion{0};
     uint256 hashMerkleRoot;
+    uint1024 nP1{};
+    int64_t wOffset{0};
     uint32_t nTime{0};
-    uint32_t nBits{0};
-    uint32_t nNonce{0};
+    uint16_t nBits{0};
+    uint64_t nNonce{0};
 
     CompressedHeader()
     {
@@ -35,6 +37,8 @@ struct CompressedHeader {
     explicit CompressedHeader(const CBlockHeader& header)
         : nVersion{header.nVersion},
           hashMerkleRoot{header.hashMerkleRoot},
+          nP1{header.nP1},
+          wOffset{header.wOffset},
           nTime{header.nTime},
           nBits{header.nBits},
           nNonce{header.nNonce}
@@ -47,6 +51,8 @@ struct CompressedHeader {
         ret.nVersion = nVersion;
         ret.hashPrevBlock = hash_prev_block;
         ret.hashMerkleRoot = hashMerkleRoot;
+        ret.nP1 = nP1;
+        ret.wOffset = wOffset;
         ret.nTime = nTime;
         ret.nBits = nBits;
         ret.nNonce = nNonce;

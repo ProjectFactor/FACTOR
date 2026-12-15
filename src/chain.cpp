@@ -7,6 +7,8 @@
 #include <tinyformat.h>
 #include <util/check.h>
 
+#include <math.h>
+
 std::string CBlockIndex::ToString() const
 {
     return strprintf("CBlockIndex(pprev=%p, nHeight=%d, merkle=%s, hashBlock=%s)",
@@ -117,19 +119,29 @@ void CBlockIndex::BuildSkip()
         pskip = pprev->GetAncestor(GetSkipHeight(nHeight));
 }
 
-arith_uint256 GetBitsProof(uint32_t bits)
+arith_uint256 GetBlockProof(const CBlockIndex& block)
 {
-    arith_uint256 bnTarget;
-    bool fNegative;
-    bool fOverflow;
-    bnTarget.SetCompact(bits, &fNegative, &fOverflow);
-    if (fNegative || fOverflow || bnTarget == 0)
-        return 0;
-    // We need to compute 2**256 / (bnTarget+1), but we can't represent 2**256
-    // as it's too large for an arith_uint256. However, as 2**256 is at least as large
-    // as bnTarget+1, it is equal to ((2**256 - bnTarget - 1) / (bnTarget+1)) + 1,
-    // or ~bnTarget / (bnTarget+1) + 1.
-    return (~bnTarget / (bnTarget + 1)) + 1;
+    // Preserve the v22 FACTOR calculation exactly. Its floating-point operations,
+    // integer casts, and interpretation of the hexadecimal tail are chain rules.
+    double nP1_bitsize = block.nP1.bits();
+    if (nP1_bitsize < 16)
+        return arith_uint256{uint64_t{0}};
+
+    const double a = sqrt(2 * nP1_bitsize * ((double)log2(nP1_bitsize)));
+    const uint64_t aInt = floor(a);
+    const double aFra = a - (double)aInt;
+
+    // v22 formatted this integer as hex and parsed it back into arith_uint256.
+    const int trail = (int)(floor(1024.0f * aFra));
+    arith_uint256 t1{uint64_t{1}};
+    arith_uint256 t2{static_cast<uint64_t>(trail)};
+    arith_uint256 work = (t1 << aInt) + (t2 << (aInt - 11));
+    return work;
+}
+
+arith_uint256 GetBlockProof(const CBlockHeader& header)
+{
+    return GetBlockProof(CBlockIndex(header));
 }
 
 int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& from, const CBlockIndex& tip, const Consensus::Params& params)

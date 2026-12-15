@@ -24,12 +24,106 @@
 #include <validationinterface.h>
 #include <versionbits.h>
 
+#include <gmp.h>
+
 #include <cstdint>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
 
 using node::NodeContext;
+
+namespace {
+
+// Test-only Pollard rho solver, carried forward from FACTOR's v22 test helper.
+// Consensus still verifies the full submitted proof in CheckProofOfWork.
+bool FactorCandidate(mpz_t factor, const mpz_t n)
+{
+    if (mpz_probab_prime_p(n, 25) != 0) return false;
+
+    mpz_t x, y, g, temp;
+    mpz_inits(x, y, g, temp, nullptr);
+    mpz_set_ui(x, 2);
+    mpz_set_ui(y, 2);
+    mpz_set_ui(g, 1);
+
+    const auto step = [&n](mpz_t z) {
+        mpz_mul(z, z, z);
+        mpz_add_ui(z, z, 1);
+        mpz_mod(z, z, n);
+    };
+    while (mpz_cmp_ui(g, 1) == 0) {
+        step(x);
+        step(y);
+        step(y);
+        mpz_sub(temp, x, y);
+        mpz_gcd(g, temp, n);
+    }
+
+    bool valid = mpz_cmp(g, n) != 0;
+    if (valid) {
+        mpz_divexact(temp, n, g);
+        valid = mpz_probab_prime_p(g, 30) != 0 && mpz_probab_prime_p(temp, 30) != 0;
+        if (valid) {
+            if (mpz_cmp(g, temp) > 0) mpz_swap(g, temp);
+            mpz_set(factor, g);
+        }
+    }
+    mpz_clears(x, y, g, temp, nullptr);
+    return valid;
+}
+
+} // namespace
+
+void SolveBlock(CBlock& block, const Consensus::Params& params)
+{
+    // The local test solver is deliberately limited to low-difficulty headers.
+    assert(block.nBits > 0 && block.nBits <= 64);
+    const int expected_factor_bits = (block.nBits + 1) / 2;
+    const uint64_t small_primes = 3ULL * 5 * 7 * 11 * 13 * 17 * 19 * 23 * 29 * 31 * 37 * 41 * 43 * 47;
+
+    mpz_t W, n, factor, gcd_value, small_primes_z;
+    mpz_inits(W, n, factor, gcd_value, small_primes_z, nullptr);
+    // mpz_gcd_ui takes unsigned long, which is only 32 bits on Windows.
+    mpz_import(small_primes_z, 1, 1, sizeof(small_primes), 0, 0, &small_primes);
+    for (uint64_t nonce = 0; ; ++nonce) {
+        block.nNonce = nonce;
+        block.nP1.SetNull();
+        block.wOffset = 0;
+        const uint1024 w = gHash(block, params);
+        mpz_import(W, 16, -1, 8, 0, 0, w.u64_begin());
+        if (mpz_sizeinbase(W, 2) != block.nBits) continue;
+
+        const uint64_t odd_adjustment = mpz_even_p(W) ? 1 : 0;
+        for (int64_t delta = 0; delta < 16LL * block.nBits; delta += 2) {
+            for (int direction : {1, -1}) {
+                const uint64_t distance = delta + odd_adjustment;
+                if (direction > 0) {
+                    mpz_add_ui(n, W, distance);
+                } else {
+                    if (mpz_cmp_ui(W, distance) <= 0) continue;
+                    mpz_sub_ui(n, W, distance);
+                }
+                if (mpz_sizeinbase(n, 2) != block.nBits) continue;
+                mpz_gcd(gcd_value, n, small_primes_z);
+                if (mpz_cmp_ui(gcd_value, 1) != 0) continue;
+                if (!FactorCandidate(factor, n)) continue;
+                if (mpz_sizeinbase(factor, 2) != static_cast<size_t>(expected_factor_bits)) continue;
+
+                block.nP1.SetNull();
+                size_t words{0};
+                mpz_export(block.nP1.u8_begin_write(), &words, -1, 8, 0, 0, factor);
+                block.wOffset = direction * static_cast<int64_t>(distance);
+                assert(CheckProofOfWork(block, params));
+                mpz_clears(W, n, factor, gcd_value, small_primes_z, nullptr);
+                return;
+            }
+        }
+        assert(nonce < std::numeric_limits<uint64_t>::max());
+    }
+}
 
 COutPoint generatetoaddress(const NodeContext& node, const std::string& address)
 {
@@ -55,7 +149,6 @@ std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const
         coinbase_tx.vin[0].nSequence = CTxIn::MAX_SEQUENCE_NONFINAL; // Make sure timelock is enforced.
         coinbase_tx.vout.resize(1);
         coinbase_tx.vout[0].scriptPubKey = P2WSH_OP_TRUE;
-        coinbase_tx.vout[0].nValue = GetBlockSubsidy(height + 1, params.GetConsensus());
         // Always include OP_0 as a dummy extraNonce.
         coinbase_tx.vin[0].scriptSig = CScript() << (height + 1) << OP_0;
         block.vtx = {MakeTransactionRef(std::move(coinbase_tx))};
@@ -66,11 +159,16 @@ std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const
         block.nTime = ++time;
         block.nBits = params.GenesisBlock().nBits;
         block.nNonce = 0;
-
-        while (!CheckProofOfWork(block.GetHash(), block.nBits, params.GetConsensus())) {
-            ++block.nNonce;
-            assert(block.nNonce);
-        }
+        // Subsidy depends on the factor bit length. A placeholder of that
+        // length pins the reward while the factor itself is searched below.
+        block.nP1.SetNull();
+        const unsigned int factor_bit{static_cast<unsigned int>((block.nBits + 1) / 2 - 1)};
+        block.nP1.u8_begin_write()[factor_bit / 8] = uint8_t{1} << (factor_bit % 8);
+        CMutableTransaction funded_coinbase{*block.vtx.front()};
+        funded_coinbase.vout[0].nValue = GetBlockSubsidy(block);
+        block.vtx.front() = MakeTransactionRef(std::move(funded_coinbase));
+        block.hashMerkleRoot = BlockMerkleRoot(block);
+        SolveBlock(block, params.GetConsensus());
     }
     return ret;
 }
@@ -103,7 +201,7 @@ bool BuildChain(const NodeContext& node, const CBlockIndex* pindex,
             block.hashMerkleRoot = BlockMerkleRoot(block);
         }
 
-        while (!CheckProofOfWork(block.GetHash(), block.nBits, consensus)) ++block.nNonce;
+        SolveBlock(block, consensus);
 
         chain_block = std::make_shared<CBlock>(std::move(block));
 
@@ -142,10 +240,7 @@ protected:
 
 COutPoint MineBlock(const NodeContext& node, std::shared_ptr<CBlock>& block)
 {
-    while (!CheckProofOfWork(block->GetHash(), block->nBits, Params().GetConsensus())) {
-        ++block->nNonce;
-        assert(block->nNonce);
-    }
+    SolveBlock(*block, Params().GetConsensus());
 
     return ProcessBlock(node, block);
 }
@@ -177,7 +272,7 @@ std::shared_ptr<CBlock> PrepareBlock(const NodeContext& node,
     auto block = std::make_shared<CBlock>(Assert(block_template)->getBlock());
 
     LOCK(cs_main);
-    block->nTime = Assert(node.chainman)->ActiveChain().Tip()->GetMedianTimePast() + 1;
+    block->nTime = Assert(node.chainman)->ActiveChain().Tip()->GetBlockTime() + 1;
     block->hashMerkleRoot = BlockMerkleRoot(*block);
 
     return block;

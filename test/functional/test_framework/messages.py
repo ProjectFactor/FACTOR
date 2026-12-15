@@ -35,21 +35,24 @@ from test_framework.util import (
 )
 
 MAX_LOCATOR_SZ = 101
-MAX_BLOCK_WEIGHT = 4000000
-MAX_BLOCK_SIGOPS_COST = 80000
+MAX_BLOCK_WEIGHT = 80000000
+DEFAULT_BLOCK_MAX_WEIGHT = MAX_BLOCK_WEIGHT // 4  # FACTOR v22 mining policy
+MAX_BLOCK_SERIALIZED_SIZE = 80000000
+MAX_BLOCK_SIGOPS_COST = 1200000
 DEFAULT_BLOCK_RESERVED_WEIGHT = 8000
 MINIMUM_BLOCK_RESERVED_WEIGHT = 2000
 MAX_BLOOM_FILTER_SIZE = 36000
 MAX_BLOOM_HASH_FUNCS = 50
 
-COIN = 100000000  # 1 btc in satoshis
-MAX_MONEY = 21000000 * COIN
+COIN = 100000000  # 1 FACT in base units
+MAX_MONEY = 46116860184 * COIN
 
 MAX_BIP125_RBF_SEQUENCE = 0xfffffffd  # Sequence number that is rbf-opt-in (BIP 125) and csv-opt-out (BIP 68)
 MAX_SEQUENCE_NONFINAL = 0xfffffffe  # Sequence number that is csv-opt-out (BIP 68)
 SEQUENCE_FINAL = 0xffffffff  # Sequence number that disables nLockTime if set for every input of a tx
 
-MAX_PROTOCOL_MESSAGE_LENGTH = 4000000  # Maximum length of incoming protocol messages
+MAX_PROTOCOL_MESSAGE_LENGTH = 4000000  # Ordinary v1 messages
+MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH = MAX_BLOCK_SERIALIZED_SIZE  # FACTOR block-family v1 messages
 MAX_HEADERS_RESULTS = 2000  # Number of headers sent in one getheaders result
 MAX_INV_SIZE = 50000  # Maximum number of entries in an 'inv' protocol message
 
@@ -89,10 +92,9 @@ TX_MIN_STANDARD_VERSION = 1
 TX_MAX_STANDARD_VERSION = 3
 
 MAGIC_BYTES = {
-    "mainnet": b"\xf9\xbe\xb4\xd9",
-    "testnet4": b"\x1c\x16\x3f\x28",
-    "regtest": b"\xfa\xbf\xb5\xda",
-    "signet": b"\x0a\x03\xcf\x40",
+    "mainnet": b"\xca\xfe\xca\xfe",
+    "testnet3": b"\xfa\xc7\x02\x88",
+    "regtest": b"\xbe\xdb\xed\xbe",
 }
 
 def sha256(s):
@@ -719,7 +721,7 @@ class CTransaction:
 
     def is_valid(self):
         for tout in self.vout:
-            if tout.nValue < 0 or tout.nValue > 21000000 * COIN:
+            if tout.nValue < 0 or tout.nValue > MAX_MONEY:
                 return False
         return True
 
@@ -739,47 +741,55 @@ class CTransaction:
 
 
 class CBlockHeader:
-    __slots__ = ("hashMerkleRoot", "hashPrevBlock", "nBits", "nNonce",
-                 "nTime", "nVersion")
+    __slots__ = ("nP1", "hashPrevBlock", "hashMerkleRoot", "nNonce",
+                 "wOffset", "nVersion", "nTime", "nBits")
 
     def __init__(self, header=None):
         if header is None:
             self.set_null()
         else:
+            self.nP1 = header.nP1
             self.nVersion = header.nVersion
             self.hashPrevBlock = header.hashPrevBlock
             self.hashMerkleRoot = header.hashMerkleRoot
             self.nTime = header.nTime
             self.nBits = header.nBits
             self.nNonce = header.nNonce
+            self.wOffset = header.wOffset
 
     def set_null(self):
-        self.nVersion = 4
+        self.nP1 = 0
+        self.nVersion = 1
         self.hashPrevBlock = 0
         self.hashMerkleRoot = 0
         self.nTime = 0
         self.nBits = 0
         self.nNonce = 0
+        self.wOffset = 0
 
     def deserialize(self, f):
-        self.nVersion = int.from_bytes(f.read(4), "little", signed=True)
+        self.nP1 = int.from_bytes(f.read(128), "little")
         self.hashPrevBlock = deser_uint256(f)
         self.hashMerkleRoot = deser_uint256(f)
+        self.nNonce = int.from_bytes(f.read(8), "little")
+        self.wOffset = int.from_bytes(f.read(8), "little", signed=True)
+        self.nVersion = int.from_bytes(f.read(4), "little", signed=True)
         self.nTime = int.from_bytes(f.read(4), "little")
-        self.nBits = int.from_bytes(f.read(4), "little")
-        self.nNonce = int.from_bytes(f.read(4), "little")
+        self.nBits = int.from_bytes(f.read(2), "little")
 
     def serialize(self):
         return self._serialize_header()
 
     def _serialize_header(self):
         r = b""
-        r += self.nVersion.to_bytes(4, "little", signed=True)
+        r += self.nP1.to_bytes(128, "little")
         r += ser_uint256(self.hashPrevBlock)
         r += ser_uint256(self.hashMerkleRoot)
+        r += self.nNonce.to_bytes(8, "little")
+        r += self.wOffset.to_bytes(8, "little", signed=True)
+        r += self.nVersion.to_bytes(4, "little", signed=True)
         r += self.nTime.to_bytes(4, "little")
-        r += self.nBits.to_bytes(4, "little")
-        r += self.nNonce.to_bytes(4, "little")
+        r += self.nBits.to_bytes(2, "little")
         return r
 
     @property
@@ -793,12 +803,12 @@ class CBlockHeader:
         return uint256_from_str(hash256(self._serialize_header()))
 
     def __repr__(self):
-        return "CBlockHeader(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%08x nNonce=%08x)" \
+        return "CBlockHeader(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%d nNonce=%016x wOffset=%d nP1=%x)" \
             % (self.nVersion, self.hashPrevBlock, self.hashMerkleRoot,
-               time.ctime(self.nTime), self.nBits, self.nNonce)
+               time.ctime(self.nTime), self.nBits, self.nNonce, self.wOffset, self.nP1)
 
 BLOCK_HEADER_SIZE = len(CBlockHeader().serialize())
-assert_equal(BLOCK_HEADER_SIZE, 80)
+assert_equal(BLOCK_HEADER_SIZE, 218)
 
 class CBlock(CBlockHeader):
     __slots__ = ("vtx",)
@@ -849,8 +859,18 @@ class CBlock(CBlockHeader):
         return self.get_merkle_root(hashes)
 
     def is_valid(self):
-        target = uint256_from_compact(self.nBits)
-        if self.hash_int > target:
+        if not 1 <= self.nBits <= 1023 or abs(self.wOffset) > 16 * self.nBits:
+            return False
+        from sympy import isprime
+        from .ghash import ghash_from_cblockheader
+        n = ghash_from_cblockheader(self, 1) + self.wOffset
+        p = self.nP1
+        if n <= 0 or n.bit_length() != self.nBits or p <= 1:
+            return False
+        if p.bit_length() != (self.nBits + 1) // 2 or n % p:
+            return False
+        q = n // p
+        if p > q or not isprime(p) or not isprime(q):
             return False
         for tx in self.vtx:
             if not tx.is_valid():
@@ -860,9 +880,31 @@ class CBlock(CBlockHeader):
         return True
 
     def solve(self):
-        target = uint256_from_compact(self.nBits)
-        while self.hash_int > target:
-            self.nNonce += 1
+        """Find a factoring proof for a small regtest challenge."""
+        if not 1 <= self.nBits <= 64:
+            raise ValueError("Python test miner supports FACTOR nBits up to 64")
+        from .ghash import ghash_from_cblockheader
+        from math import gcd
+        import subprocess
+
+        sieve = 19078266889580195013601891820992757757219839668357012055907516904309700014933909014729740190
+        while True:
+            self.nNonce = random.getrandbits(64)
+            challenge = ghash_from_cblockheader(self, 1)
+            candidates = [n for n in range(challenge - 16 * self.nBits,
+                                           challenge + 16 * self.nBits + 1)
+                          if n > 1 and n.bit_length() == self.nBits and gcd(n, sieve) == 1]
+            if not candidates:
+                continue
+            result = subprocess.run(["factor", *map(str, candidates)],
+                                    check=True, capture_output=True, text=True)
+            for line in result.stdout.splitlines():
+                number, _, raw_factors = line.partition(":")
+                factors = sorted(map(int, raw_factors.split()))
+                if len(factors) == 2 and factors[0].bit_length() == (self.nBits + 1) // 2:
+                    self.nP1 = factors[0]
+                    self.wOffset = int(number) - challenge
+                    return
 
     # Calculate the block weight using witness and non-witness
     # serialization size (does NOT use sigops).
@@ -872,9 +914,9 @@ class CBlock(CBlockHeader):
         return (WITNESS_SCALE_FACTOR - 1) * without_witness_size + with_witness_size
 
     def __repr__(self):
-        return "CBlock(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%08x nNonce=%08x vtx=%s)" \
+        return "CBlock(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%d nNonce=%016x wOffset=%d nP1=%x vtx=%s)" \
             % (self.nVersion, self.hashPrevBlock, self.hashMerkleRoot,
-               time.ctime(self.nTime), self.nBits, self.nNonce, repr(self.vtx))
+               time.ctime(self.nTime), self.nBits, self.nNonce, self.wOffset, self.nP1, repr(self.vtx))
 
 
 class PrefilledTransaction:

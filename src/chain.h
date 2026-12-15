@@ -139,9 +139,11 @@ public:
     //! block header
     int32_t nVersion{0};
     uint256 hashMerkleRoot{};
+    uint1024 nP1{};
+    uint64_t nNonce{0};
+    int64_t wOffset{0};
     uint32_t nTime{0};
-    uint32_t nBits{0};
-    uint32_t nNonce{0};
+    uint16_t nBits{0};
 
     //! (memory only) Sequential id assigned to distinguish order in which blocks are received.
     //! Initialized to SEQ_ID_INIT_FROM_DISK{1} when loading blocks from disk, except for blocks
@@ -154,9 +156,11 @@ public:
     explicit CBlockIndex(const CBlockHeader& block)
         : nVersion{block.nVersion},
           hashMerkleRoot{block.hashMerkleRoot},
+          nP1{block.nP1},
+          nNonce{block.nNonce},
+          wOffset{block.wOffset},
           nTime{block.nTime},
-          nBits{block.nBits},
-          nNonce{block.nNonce}
+          nBits{block.nBits}
     {
     }
 
@@ -189,9 +193,11 @@ public:
         if (pprev)
             block.hashPrevBlock = pprev->GetBlockHash();
         block.hashMerkleRoot = hashMerkleRoot;
+        block.nP1 = nP1;
+        block.nNonce = nNonce;
+        block.wOffset = wOffset;
         block.nTime = nTime;
         block.nBits = nBits;
-        block.nNonce = nNonce;
         return block;
     }
 
@@ -298,14 +304,9 @@ protected:
     CBlockIndex& operator=(CBlockIndex&&) = delete;
 };
 
-/** Compute how much work an nBits value corresponds to. */
-arith_uint256 GetBitsProof(uint32_t bits);
-
-/** Compute how much work a block index entry corresponds to. */
-inline arith_uint256 GetBlockProof(const CBlockIndex& block) { return GetBitsProof(block.nBits); }
-
-/** Compute how much work a block header corresponds to. */
-inline arith_uint256 GetBlockProof(const CBlockHeader& header) { return GetBitsProof(header.nBits); }
+/** FACTOR work is determined by the bit length of the submitted factor. */
+arith_uint256 GetBlockProof(const CBlockIndex& block);
+arith_uint256 GetBlockProof(const CBlockHeader& header);
 
 /** Return the time it would take to redo the work difference between from and to, assuming the current hashrate corresponds to the difficulty at tip, in seconds. */
 int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& from, const CBlockIndex& tip, const Consensus::Params&);
@@ -354,9 +355,11 @@ public:
         READWRITE(obj.nVersion);
         READWRITE(obj.hashPrev);
         READWRITE(obj.hashMerkleRoot);
+        READWRITE(obj.nP1);
         READWRITE(obj.nTime);
         READWRITE(obj.nBits);
         READWRITE(obj.nNonce);
+        READWRITE(obj.wOffset);
     }
 
     uint256 ConstructBlockHash() const
@@ -365,9 +368,11 @@ public:
         block.nVersion = nVersion;
         block.hashPrevBlock = hashPrev;
         block.hashMerkleRoot = hashMerkleRoot;
+        block.nP1 = nP1;
         block.nTime = nTime;
         block.nBits = nBits;
         block.nNonce = nNonce;
+        block.wOffset = wOffset;
         return block.GetHash();
     }
 

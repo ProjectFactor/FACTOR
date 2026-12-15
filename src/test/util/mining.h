@@ -15,6 +15,7 @@ class CBlockIndex;
 class CChainParams;
 class COutPoint;
 class CScript;
+namespace Consensus { struct Params; }
 namespace node {
 struct BlockCreateOptions;
 struct NodeContext;
@@ -22,6 +23,9 @@ struct NodeContext;
 
 /** Create a blockchain, starting from genesis */
 std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const CChainParams& params);
+
+/** Solve a low-difficulty FACTOR header used by regtest and unit tests. */
+void SolveBlock(CBlock& block, const Consensus::Params& params);
 
 /**
  * Build a chain of `length` coinbase-only blocks on top of `pindex` (which need
