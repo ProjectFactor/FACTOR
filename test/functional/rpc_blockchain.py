@@ -29,17 +29,15 @@ import subprocess
 import textwrap
 
 from test_framework.blocktools import (
-    MAX_FUTURE_BLOCK_TIME,
     TIME_GENESIS_BLOCK,
     REGTEST_N_BITS,
-    REGTEST_TARGET,
     create_block,
     create_coinbase,
     create_tx_with_script,
     nbits_str,
-    target_str,
 )
 from test_framework.messages import (
+    BLOCK_HEADER_SIZE,
     CBlockHeader,
     COIN,
     from_hex,
@@ -66,7 +64,8 @@ TIME_RANGE_STEP = 600  # ten-minute steps
 TIME_RANGE_MTP = TIME_GENESIS_BLOCK + (HEIGHT - 6) * TIME_RANGE_STEP
 TIME_RANGE_TIP = TIME_GENESIS_BLOCK + (HEIGHT - 1) * TIME_RANGE_STEP
 TIME_RANGE_END = TIME_GENESIS_BLOCK + HEIGHT * TIME_RANGE_STEP
-DIFFICULTY_ADJUSTMENT_INTERVAL = 144
+DIFFICULTY_ADJUSTMENT_INTERVAL = 672
+FACTOR_REGTEST_MAX_FUTURE_BLOCK_TIME = 24 * 60 * 60
 
 
 class BlockchainTest(BitcoinTestFramework):
@@ -121,16 +120,16 @@ class BlockchainTest(BitcoinTestFramework):
 
     def _test_max_future_block_time(self):
         self.stop_node(0)
-        self.log.info("A block tip of more than MAX_FUTURE_BLOCK_TIME in the future raises an error")
+        self.log.info("A FACTOR regtest tip more than 24 hours in the future raises an error")
         self.nodes[0].assert_start_raises_init_error(
-            extra_args=[f"-mocktime={TIME_RANGE_TIP - MAX_FUTURE_BLOCK_TIME - 1}"],
+            extra_args=[f"-mocktime={TIME_RANGE_TIP - FACTOR_REGTEST_MAX_FUTURE_BLOCK_TIME - 1}"],
             expected_msg="The block database contains a block which appears to be from the future."
             " This may be due to your computer's date and time being set incorrectly."
             f" Only rebuild the block database if you are sure that your computer's date and time are correct.{os.linesep}"
             "Please restart with -reindex or -reindex-chainstate to recover.",
         )
-        self.log.info("A block tip of MAX_FUTURE_BLOCK_TIME in the future is fine")
-        self.start_node(0, extra_args=[f"-mocktime={TIME_RANGE_TIP - MAX_FUTURE_BLOCK_TIME}"])
+        self.log.info("A FACTOR regtest tip exactly 24 hours in the future is fine")
+        self.start_node(0, extra_args=[f"-mocktime={TIME_RANGE_TIP - FACTOR_REGTEST_MAX_FUTURE_BLOCK_TIME}"])
 
     def _test_getblockchaininfo(self):
         self.log.info("Test getblockchaininfo")
@@ -147,7 +146,6 @@ class BlockchainTest(BitcoinTestFramework):
             'mediantime',
             'pruned',
             'size_on_disk',
-            'target',
             'time',
             'verificationprogress',
             'warnings',
@@ -208,15 +206,14 @@ class BlockchainTest(BitcoinTestFramework):
         assert_greater_than(res['size_on_disk'], 0)
 
         assert_equal(res['bits'], nbits_str(REGTEST_N_BITS))
-        assert_equal(res['target'], target_str(REGTEST_TARGET))
 
-    def check_signalling_deploymentinfo_result(self, gdi_result, height, blockhash, status_next):
-        assert height >= 144 and height <= 287
+    def check_factor_deploymentinfo_result(self, gdi_result, height, blockhash):
+        assert 208 <= height <= 287
 
         assert_equal(gdi_result, {
           "hash": blockhash,
           "height": height,
-          "script_flags": ["CHECKLOCKTIMEVERIFY","CHECKSEQUENCEVERIFY","DERSIG","NULLDUMMY","P2SH","TAPROOT","WITNESS"],
+          "script_flags": ["CHECKLOCKTIMEVERIFY","CHECKSEQUENCEVERIFY","DEADPOOL","DERSIG","NULLDUMMY","P2SH","TAPROOT","WITNESS"],
           "deployments": {
             'bip34': {'type': 'buried', 'active': True, 'height': 2},
             'bip66': {'type': 'buried', 'active': True, 'height': 3},
@@ -225,24 +222,16 @@ class BlockchainTest(BitcoinTestFramework):
             'segwit': {'type': 'buried', 'active': True, 'height': 6},
             'testdummy': {
                 'type': 'bip9',
+                'height': 96,
+                'active': True,
                 'bip9': {
-                    'bit': 28,
                     'start_time': 0,
                     'timeout': 0x7fffffffffffffff,  # testdummy does not have a timeout so is set to the max int64 value
                     'min_activation_height': 0,
-                    'status': 'started',
-                    'status_next': status_next,
-                    'since': 144,
-                    'statistics': {
-                        'period': 144,
-                        'threshold': 108,
-                        'elapsed': height - 143,
-                        'count': height - 143,
-                        'possible': True,
-                    },
-                    'signalling': '#'*(height-143),
+                    'status': 'active',
+                    'status_next': 'active',
+                    'since': 96,
                 },
-                'active': False
             },
           }
         })
@@ -262,29 +251,34 @@ class BlockchainTest(BitcoinTestFramework):
         ])
 
         gbci207 = self.nodes[0].getblockchaininfo()
-        self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci207["blocks"], gbci207["bestblockhash"], "started")
+        self.check_factor_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci207["blocks"], gbci207["bestblockhash"])
 
-        # block just prior to lock in
+        # FACTOR's 32-block regtest deployment remains active at this height.
         self.generate(self.wallet, 287 - gbci207["blocks"])
         gbci287 = self.nodes[0].getblockchaininfo()
-        self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci287["blocks"], gbci287["bestblockhash"], "locked_in")
+        self.check_factor_deploymentinfo_result(self.nodes[0].getdeploymentinfo(), gbci287["blocks"], gbci287["bestblockhash"])
 
         # calling with an explicit hash works
-        self.check_signalling_deploymentinfo_result(self.nodes[0].getdeploymentinfo(gbci207["bestblockhash"]), gbci207["blocks"], gbci207["bestblockhash"], "started")
+        self.check_factor_deploymentinfo_result(self.nodes[0].getdeploymentinfo(gbci207["bestblockhash"]), gbci207["blocks"], gbci207["bestblockhash"])
 
     def _test_verificationprogress(self):
-        self.log.info("Check that verificationprogress is less than 1 when the block tip is old")
+        # FACTOR regtest has chainTxData={0, 0, 0}, so its estimated transaction
+        # rate is zero and verification progress remains exactly 1 for any
+        # connected tip, regardless of wall time or known headers.
+        self.log.info("Check FACTOR regtest verificationprogress for an old block tip")
         future = 2 * 60 * 60
         self.nodes[0].setmocktime(self.nodes[0].getblockchaininfo()["time"] + future + 1)
-        assert_greater_than(1, self.nodes[0].getblockchaininfo()["verificationprogress"])
+        assert_equal(1, self.nodes[0].getblockchaininfo()["verificationprogress"])
 
         self.log.info("Check that verificationprogress is exactly 1 for a recent block tip")
         self.nodes[0].setmocktime(self.nodes[0].getblockchaininfo()["time"] + future)
         assert_equal(1, self.nodes[0].getblockchaininfo()["verificationprogress"])
 
-        self.log.info("Check that verificationprogress is less than 1 as soon as a new header comes in")
+        self.log.info("Check FACTOR regtest verificationprogress when a new header arrives")
         self.nodes[0].submitheader(self.generateblock(self.nodes[0], output="raw(55)", transactions=[], submit=False, sync_fun=self.no_op)["hex"])
-        assert_greater_than(1, self.nodes[0].getblockchaininfo()["verificationprogress"])
+        info = self.nodes[0].getblockchaininfo()
+        assert_greater_than(info["headers"], info["blocks"])
+        assert_equal(1, info["verificationprogress"])
 
     def _test_y2106(self):
         self.log.info("Check that block timestamps work until year 2106")
@@ -292,9 +286,12 @@ class BlockchainTest(BitcoinTestFramework):
         time_2106 = 2**32 - 1
         assert_raises_rpc_error(-8, f"Mocktime must be in the range [0, {time_2106}], not -1.", self.nodes[0].setmocktime, -1)
         assert_raises_rpc_error(-8, f"Mocktime must be in the range [0, {time_2106}], not {time_2106 + 1}.", self.nodes[0].setmocktime, time_2106 + 1)
-        self.nodes[0].setmocktime(time_2106)
+        # FACTOR's mining template requires a strictly increasing timestamp.
+        # Mine the final six seconds up to UINT32_MAX; six blocks all at that
+        # timestamp would require the seventh template to wrap to zero.
+        self.nodes[0].setmocktime(time_2106 - 5)
         last = self.generate(self.nodes[0], 6)[-1]
-        assert_equal(self.nodes[0].getblockheader(last)["mediantime"], time_2106)
+        assert_equal(self.nodes[0].getblockheader(last)["time"], time_2106)
 
     def _test_getchaintxstats(self):
         self.log.info("Test getchaintxstats")
@@ -354,7 +351,7 @@ class BlockchainTest(BitcoinTestFramework):
         node = self.nodes[0]
         res = node.gettxoutsetinfo()
 
-        assert_equal(res['total_amount'], Decimal('8725.00000000'))
+        assert_equal(res['total_amount'], Decimal('31.61907000'))
         assert_equal(res['transactions'], HEIGHT)
         assert_equal(res['height'], HEIGHT)
         assert_equal(res['txouts'], HEIGHT)
@@ -429,7 +426,7 @@ class BlockchainTest(BitcoinTestFramework):
         # Validate the gettxout response
         assert_equal(txout['bestblock'], best_block_hash)
         assert_equal(txout['confirmations'], 1)
-        assert_equal(txout['value'], 25)
+        assert_equal(txout['value'], Decimal('0.15809535'))
         assert_equal(txout['scriptPubKey']['address'], self.wallet.get_address())
         assert_equal(txout['scriptPubKey']['hex'], self.wallet.get_output_script().hex())
         decoded_script = node.decodescript(self.wallet.get_output_script().hex())
@@ -460,13 +457,15 @@ class BlockchainTest(BitcoinTestFramework):
         assert_is_hash_string(header['previousblockhash'])
         assert_is_hash_string(header['merkleroot'])
         assert_equal(header['bits'], nbits_str(REGTEST_N_BITS))
-        assert_equal(header['target'], target_str(REGTEST_TARGET))
+        assert_equal(header['difficulty'], REGTEST_N_BITS)
+        assert isinstance(header['nP1'], str)
+        assert isinstance(header['wOffset'], int)
         assert isinstance(header['time'], int)
         assert_equal(header['mediantime'], TIME_RANGE_MTP)
         assert isinstance(header['nonce'], int)
         assert isinstance(header['version'], int)
         assert isinstance(int(header['versionHex'], 16), int)
-        assert isinstance(header['difficulty'], Decimal)
+        assert_equal(header['difficulty'], REGTEST_N_BITS)
 
         # Test with verbose=False, which should return the header as hex.
         header_hex = node.getblockheader(blockhash=besthash, verbose=False)
@@ -481,9 +480,7 @@ class BlockchainTest(BitcoinTestFramework):
     def _test_getdifficulty(self):
         self.log.info("Test getdifficulty")
         difficulty = self.nodes[0].getdifficulty()
-        # 1 hash in 2 should be valid, so difficulty should be 1/2**31
-        # binary => decimal => binary math is why we do this check
-        assert abs(difficulty * 2**31 - 1) < 0.0001
+        assert_equal(difficulty, REGTEST_N_BITS)
 
     def _test_getnetworkhashps(self):
         self.log.info("Test getnetworkhashps")
@@ -523,9 +520,9 @@ class BlockchainTest(BitcoinTestFramework):
         hashes_per_second = self.nodes[0].getnetworkhashps(100, 0)
         assert_equal(hashes_per_second, 0)
 
-        # This should be 2 hashes every 10 minutes or 1/300
+        # FACTOR reports chainwork per second for its factoring challenge.
         hashes_per_second = self.nodes[0].getnetworkhashps()
-        assert abs(hashes_per_second * 300 - 1) < 0.0001
+        assert hashes_per_second > 0
 
         # Test setting the first param of getnetworkhashps to -1 returns the average network
         # hashes per second from the last difficulty change.
@@ -537,7 +534,7 @@ class BlockchainTest(BitcoinTestFramework):
 
         # Ensure long lookups get truncated to chain length
         hashes_per_second = self.nodes[0].getnetworkhashps(self.nodes[0].getblockcount() + 1000)
-        assert hashes_per_second > 0.003
+        assert hashes_per_second > 0
 
     def _test_stopatheight(self):
         self.log.info("Test stopping at height")
@@ -660,7 +657,7 @@ class BlockchainTest(BitcoinTestFramework):
 
         def assert_hexblock_hashes(verbosity):
             block = node.getblock(blockhash, verbosity)
-            assert_equal(blockhash, hash256(bytes.fromhex(block[:160]))[::-1].hex())
+            assert_equal(blockhash, hash256(bytes.fromhex(block[:BLOCK_HEADER_SIZE * 2]))[::-1].hex())
 
         def assert_fee_not_in_block(hash, verbosity):
             block = node.getblock(hash, verbosity)
@@ -750,7 +747,7 @@ class BlockchainTest(BitcoinTestFramework):
 
         self.log.info("Test getblock when block data is available but undo data isn't")
         # Submits a block building on the header-only block, so it can't be connected and has no undo data
-        tx = create_tx_with_script(block.vtx[0], 0, script_sig=bytes([OP_TRUE]), amount=50 * COIN)
+        tx = create_tx_with_script(block.vtx[0], 0, script_sig=bytes([OP_TRUE]), amount=block.vtx[0].vout[0].nValue - 1)
         block_noundo = create_block(block.hash_int, create_coinbase(current_height + 2, nValue=100), ntime=block_time + 1, txlist=[tx])
         block_noundo.solve()
         node.submitblock(block_noundo.serialize().hex())

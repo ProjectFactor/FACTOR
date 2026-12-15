@@ -28,7 +28,7 @@ class ToolUtils(BitcoinTestFramework):
     def run_test(self):
         self.testcase_dir = Path(self.config["environment"]["SRCDIR"]) / "test" / "functional" / "data" / "util"
         self.bins = self.get_binaries()
-        with open(self.testcase_dir / "bitcoin-util-test.json") as f:
+        with open(self.testcase_dir / "factorn-util-test.json") as f:
             input_data = json.loads(f.read())
 
         for i, test_obj in enumerate(input_data):
@@ -42,9 +42,9 @@ class ToolUtils(BitcoinTestFramework):
         are not as expected. Error is caught by bctester() and reported.
         """
         # Get the exec names and arguments
-        if testObj["exec"] == "./bitcoin-util":
+        if testObj["exec"] == "./factorn-util":
             execrun = self.bins.util_argv() + testObj["args"]
-        elif testObj["exec"] == "./bitcoin-tx":
+        elif testObj["exec"] == "./factorn-tx":
             execrun = self.bins.tx_argv() + testObj["args"]
 
         # Read the input data (if there is any)

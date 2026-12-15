@@ -657,6 +657,7 @@ class HTTPBasicsTest (BitcoinTestFramework):
         ]:
             self.log.info(f"Using connection limit: {comment}")
             self.restart_node(0, extra_args=extra_args)
+            genesis_hash = self.node.getblockhash(0)
 
             # Close the persistent HTTP connection to this node by replacing it with
             # a new AuthServiceProxy, reducing HTTPServer::GetConnectionsCount() to 0.
@@ -714,7 +715,7 @@ class HTTPBasicsTest (BitcoinTestFramework):
 
             # The waiting connection gets processed
             delayed_response = waiting_request.result(timeout=5)
-            assert "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206" in delayed_response.decode()
+            assert genesis_hash in delayed_response.decode()
 
             # Close all remaining connections for clean up
             for client in connections:

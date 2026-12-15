@@ -120,6 +120,9 @@ class UtxoToSqliteTest(BitcoinTestFramework):
         self.log.info('Dump UTXO set via `dumptxoutset` RPC')
         input_filename = os.path.join(self.options.tmpdir, "utxos.dat")
         node.dumptxoutset(input_filename, "latest")
+        # Compare against a direct scan of the same chainstate. The asynchronous
+        # coinstats index need not have reached this freshly mined tip yet.
+        muhash_compact_serialized = node.gettxoutsetinfo('muhash', use_index=False)['muhash']
 
         for i, (txid_format, spk_format) in enumerate(product(["hex", "raw", "rawle"], ["hex", "raw"])):
             self.log.info(f'Test utxo-to-sqlite script using txid format "{txid_format}" and spk format "{spk_format}" ({i+1})')
@@ -132,7 +135,6 @@ class UtxoToSqliteTest(BitcoinTestFramework):
 
             self.log.info('-> Verify that both UTXO sets match by comparing their MuHash')
             muhash_sqlite = calculate_muhash_from_sqlite_utxos(output_filename, txid_format, spk_format)
-            muhash_compact_serialized = node.gettxoutsetinfo('muhash')['muhash']
             assert_equal(muhash_sqlite, muhash_compact_serialized)
             self.log.info('')
 

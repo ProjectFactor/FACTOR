@@ -129,7 +129,9 @@ class RPCPackagesTest(BitcoinTestFramework):
         }])
 
         self.log.info("Check testmempoolaccept reports txns in packages that exceed max feerate")
-        tx_high_fee = self.wallet.create_self_transfer(fee=Decimal("0.999"))
+        # FACTOR's mined UTXOs are smaller than Bitcoin's. This still exceeds
+        # the RPC's default 0.1 FACT/kvB max feerate for a 104-vB spend.
+        tx_high_fee = self.wallet.create_self_transfer(fee=Decimal("0.05"))
         testres_high_fee = node.testmempoolaccept([tx_high_fee["hex"]])
         assert_equal(testres_high_fee, [
             {"txid": tx_high_fee["txid"], "wtxid": tx_high_fee["wtxid"], "allowed": False, "reject-reason": "max-fee-exceeded"}

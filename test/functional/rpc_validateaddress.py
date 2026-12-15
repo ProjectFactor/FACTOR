@@ -5,8 +5,39 @@
 """Test validateaddress for main chain"""
 
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.segwit_addr import bech32_decode, bech32_encode
 
 from test_framework.util import assert_equal
+
+
+def factor_address_from_bip_vector(address, invalid_checksum=False):
+    """Retarget BIP witness data/checksum type to FACTOR's network HRP."""
+    lower = address.lower()
+    if lower.startswith("bc1"):
+        source_hrp, factor_hrp = "bc", "fact"
+    elif lower.startswith("tb1"):
+        source_hrp, factor_hrp = "tb", "tfact"
+    else:
+        return address
+
+    # The BIP checksum-error vector differs from a valid v0 vector by its
+    # final character. Recompute the FACTOR checksum, then corrupt that byte.
+    if invalid_checksum:
+        source = address[:-1] + "4"
+        encoding, hrp, data = bech32_decode(source)
+        assert hrp == source_hrp
+        converted = bech32_encode(encoding, factor_hrp, data)
+        return converted[:-1] + ("q" if converted[-1] != "q" else "p")
+
+    encoding, hrp, data = bech32_decode(address)
+    if hrp == source_hrp:
+        converted = bech32_encode(encoding, factor_hrp, data)
+        return converted.upper() if address == address.upper() else converted
+
+    # Mixed case and invalid Base32 characters prevent checksum decoding.
+    # Preserve the offending data byte at its relative position.
+    prefix = factor_hrp.upper() if address[:3] == address[:3].upper() else factor_hrp
+    return prefix + address[len(source_hrp):]
 
 INVALID_DATA = [
     # BIP 173
@@ -179,7 +210,7 @@ class ValidateAddressMainTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.chain = ""  # main
         self.num_nodes = 1
-        self.extra_args = [["-prune=899"]] * self.num_nodes
+        self.extra_args = [["-prune=899", "-connect=0"]] * self.num_nodes
 
     def check_valid(self, addr, spk):
         info = self.nodes[0].validateaddress(addr)
@@ -196,9 +227,11 @@ class ValidateAddressMainTest(BitcoinTestFramework):
 
     def test_validateaddress(self):
         for (addr, error, locs) in INVALID_DATA:
-            self.check_invalid(addr, error, locs)
+            adapted = factor_address_from_bip_vector(addr, invalid_checksum=error == "Invalid Bech32 checksum")
+            offset = len(adapted) - len(addr) if addr.lower().startswith("bc1") else 0
+            self.check_invalid(adapted, error, [loc + offset for loc in locs])
         for (addr, spk) in VALID_DATA:
-            self.check_valid(addr, spk)
+            self.check_valid(factor_address_from_bip_vector(addr), spk)
 
     def run_test(self):
         self.test_validateaddress()
