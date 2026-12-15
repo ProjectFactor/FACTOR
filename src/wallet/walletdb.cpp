@@ -444,7 +444,7 @@ bool LoadHDChain(CWallet* pwallet, DataStream& ssValue, std::string& strErr)
     return true;
 }
 
-static DBErrors LoadWalletFlags(CWallet* pwallet, DatabaseBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
+static DBErrors LoadWalletFlags(CWallet* pwallet, DatabaseBatch& batch, bool allow_legacy_sqlite) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
 {
     AssertLockHeld(pwallet->cs_wallet);
     uint64_t flags;
@@ -453,9 +453,10 @@ static DBErrors LoadWalletFlags(CWallet* pwallet, DatabaseBatch& batch) EXCLUSIV
             pwallet->WalletLogPrintf("Error reading wallet database: Unknown non-tolerable wallet flags found\n");
             return DBErrors::TOO_NEW;
         }
-        // All wallets must be descriptor wallets unless opened with a bdb_ro db
-        // bdb_ro is only used for legacy to descriptor migration.
-        if (pwallet->GetDatabase().Format() != "bdb_ro" && !pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
+        // FACTOR v22 also allowed legacy wallets in SQLite. Only the explicit
+        // migration path may load one; ordinary wallet startup still refuses it.
+        const auto& format{pwallet->GetDatabase().Format()};
+        if (format != "bdb_ro" && !(allow_legacy_sqlite && format == "sqlite") && !pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
             return DBErrors::LEGACY_WALLET;
         }
     }
@@ -1131,7 +1132,7 @@ static DBErrors LoadDecryptionKeys(CWallet* pwallet, DatabaseBatch& batch) EXCLU
     return mkey_res.m_result;
 }
 
-DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
+DBErrors WalletBatch::LoadWallet(CWallet* pwallet, bool allow_legacy_sqlite)
 {
     DBErrors result = DBErrors::LOAD_OK;
     bool any_unordered = false;
@@ -1146,7 +1147,7 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
     try {
         // Load wallet flags, so they are known when processing other records.
         // The FLAGS key is absent during wallet creation.
-        if ((result = LoadWalletFlags(pwallet, *m_batch)) != DBErrors::LOAD_OK) return result;
+        if ((result = LoadWalletFlags(pwallet, *m_batch, allow_legacy_sqlite)) != DBErrors::LOAD_OK) return result;
 
 #ifndef ENABLE_EXTERNAL_SIGNER
         if (pwallet->IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER)) {
@@ -1193,25 +1194,29 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
     if (result != DBErrors::LOAD_OK)
         return result;
 
-    if (!has_last_client || last_client != CLIENT_VERSION) // Update
+    // Preserve the source database until the migration backup is made.
+    if (!allow_legacy_sqlite && (!has_last_client || last_client != CLIENT_VERSION)) // Update
         this->WriteVersion(CLIENT_VERSION);
 
-    if (any_unordered)
+    if (any_unordered && !allow_legacy_sqlite)
         result = pwallet->ReorderTransactions();
 
-    // Upgrade all of the descriptor caches to cache the last hardened xpub
-    // This operation is not atomic, but if it fails, only new entries are added so it is backwards compatible
-    try {
-        pwallet->UpgradeDescriptorCache();
-    } catch (...) {
-        result = DBErrors::CORRUPT;
+    // Migration must back up the original SQLite database before any writes.
+    if (!allow_legacy_sqlite) {
+        // Upgrade all of the descriptor caches to cache the last hardened xpub
+        // This operation is not atomic, but if it fails, only new entries are added so it is backwards compatible
+        try {
+            pwallet->UpgradeDescriptorCache();
+        } catch (...) {
+            result = DBErrors::CORRUPT;
+        }
     }
 
     // Since it was accidentally possible to "encrypt" a wallet with private keys disabled, we should check if this is
     // such a wallet and remove the encryption key records to avoid any future issues.
     // Although wallets without private keys should not have *ckey records, we should double check that.
     // Removing the mkey records is only safe if there are no *ckey records.
-    if (pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && pwallet->HasEncryptionKeys() && !pwallet->HaveCryptedKeys()) {
+    if (!allow_legacy_sqlite && pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && pwallet->HasEncryptionKeys() && !pwallet->HaveCryptedKeys()) {
         pwallet->WalletLogPrintf("Detected extraneous encryption keys in this wallet without private keys. Removing extraneous encryption keys.\n");
         for (const auto& [id, _] : pwallet->mapMasterKeys) {
             if (!EraseMasterKey(id)) {

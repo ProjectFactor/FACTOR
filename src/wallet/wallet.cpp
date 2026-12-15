@@ -77,6 +77,7 @@
 #include <condition_variable>
 #include <exception>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -2401,13 +2402,13 @@ void CWallet::CommitTransaction(
     }
 }
 
-DBErrors CWallet::PopulateWalletFromDB(bilingual_str& error, std::vector<bilingual_str>& warnings)
+DBErrors CWallet::PopulateWalletFromDB(bilingual_str& error, std::vector<bilingual_str>& warnings, bool allow_legacy_sqlite)
 {
     LOCK(cs_wallet);
 
     Assert(m_spk_managers.empty());
     Assert(m_wallet_flags == 0);
-    DBErrors nLoadWalletRet = WalletBatch(GetDatabase()).LoadWallet(this);
+    DBErrors nLoadWalletRet = WalletBatch(GetDatabase()).LoadWallet(this, allow_legacy_sqlite);
 
     if (m_spk_managers.empty()) {
         assert(m_external_spk_managers.empty());
@@ -3185,7 +3186,7 @@ std::shared_ptr<CWallet> CWallet::CreateNew(WalletContext& context, const std::s
     return walletInstance;
 }
 
-std::shared_ptr<CWallet> CWallet::LoadExisting(WalletContext& context, const std::string& name, std::unique_ptr<WalletDatabase> database, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> CWallet::LoadExisting(WalletContext& context, const std::string& name, std::unique_ptr<WalletDatabase> database, bilingual_str& error, std::vector<bilingual_str>& warnings, bool allow_legacy_sqlite)
 {
     interfaces::Chain* chain = context.chain;
     const std::string& walletFile = database->Filename();
@@ -3198,7 +3199,7 @@ std::shared_ptr<CWallet> CWallet::LoadExisting(WalletContext& context, const std
     }
 
     // Load wallet
-    auto nLoadWalletRet = walletInstance->PopulateWalletFromDB(error, warnings);
+    auto nLoadWalletRet = walletInstance->PopulateWalletFromDB(error, warnings, allow_legacy_sqlite);
     bool rescan_required = nLoadWalletRet == DBErrors::NEED_RESCAN;
     if (nLoadWalletRet != DBErrors::LOAD_OK && nLoadWalletRet != DBErrors::NONCRITICAL_ERROR && !rescan_required) {
         return nullptr;
@@ -3216,7 +3217,7 @@ std::shared_ptr<CWallet> CWallet::LoadExisting(WalletContext& context, const std
     walletInstance->WalletLogPrintf("Wallet completed loading in %15dms\n", Ticks<std::chrono::milliseconds>(SteadyClock::now() - start));
 
     // Try to top up keypool. No-op if the wallet is locked.
-    walletInstance->TopUpKeyPool();
+    if (!allow_legacy_sqlite) walletInstance->TopUpKeyPool();
 
     if (chain && !AttachChain(walletInstance, *chain, rescan_required, error, warnings)) {
         walletInstance->DisconnectChainNotifications();
@@ -3244,7 +3245,7 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
             // Wallet is assumed to be from another chain, if genesis block in the active
             // chain differs from the genesis block known to the wallet.
             if (chain.getBlockHash(0) != locator.vHave.back()) {
-                error = Untranslated("Wallet files should not be reused across chains. Restart bitcoind with -walletcrosschain to override.");
+                error = Untranslated("Wallet files should not be reused across chains. Restart factornd with -walletcrosschain to override.");
                 return false;
             }
         }
@@ -3580,7 +3581,7 @@ void CWallet::SetupLegacyDataSPKM()
         return;
     }
 
-    Assert(m_database->Format() == "bdb_ro" || m_database->Format() == "sqlite-mock");
+    Assert(m_database->Format() == "bdb_ro" || m_database->Format() == "sqlite-mock" || m_database->Format() == "sqlite");
     std::unique_ptr<ScriptPubKeyMan> spk_manager = std::make_unique<LegacyDataSPKM>(*this);
 
     for (const auto& type : LEGACY_OUTPUT_TYPES) {
@@ -3877,12 +3878,12 @@ bool CWallet::MigrateToSQLite(bilingual_str& error)
 {
     AssertLockHeld(cs_wallet);
 
-    WalletLogPrintf("Migrating wallet storage database from BerkeleyDB to SQLite.\n");
-
     if (m_database->Format() == "sqlite") {
-        error = _("Error: This wallet already uses SQLite");
-        return false;
+        // FACTOR v22 could store legacy wallets in SQLite. Their descriptors
+        // can be migrated in place after the original database is backed up.
+        return true;
     }
+    WalletLogPrintf("Migrating wallet storage database from BerkeleyDB to SQLite.\n");
 
     // Get all of the records for DB type migration
     std::unique_ptr<DatabaseBatch> batch = m_database->MakeBatch();
@@ -3984,6 +3985,17 @@ util::Result<void> CWallet::ApplyMigrationData(WalletBatch& local_wallet_batch, 
     for (const auto& script : legacy_spkm->GetNotMineScriptPubKeys()) {
         CTxDestination dest;
         if (ExtractDestination(script, dest)) not_migrated_dests.emplace(dest);
+    }
+
+    // Before the P2PK destination change, legacy wallets recorded an imported
+    // bare P2PK script's receive label under its P2PKH address. Keep that
+    // historical alias so its address-book entry follows the P2PK script.
+    std::map<PKHash, CScript> legacy_p2pk_aliases;
+    for (const CScript& script : legacy_spkm->GetScriptPubKeys()) {
+        std::vector<std::vector<unsigned char>> solutions;
+        if (Solver(script, solutions) != TxoutType::PUBKEY) continue;
+        const CPubKey pubkey{solutions[0]};
+        if (pubkey.IsValid()) legacy_p2pk_aliases.emplace(PKHash{pubkey}, script);
     }
 
     // When the legacy wallet has no spendable scripts, the main wallet will be empty, leaving its script cache empty as well.
@@ -4113,13 +4125,21 @@ util::Result<void> CWallet::ApplyMigrationData(WalletBatch& local_wallet_batch, 
     // Check the address book data in the same way we did for transactions
     std::vector<CTxDestination> dests_to_delete;
     for (const auto& [dest, record] : m_address_book) {
+        const CScript* p2pk_alias_script{nullptr};
+        if (const auto* key_hash = std::get_if<PKHash>(&dest)) {
+            if (const auto it = legacy_p2pk_aliases.find(*key_hash); it != legacy_p2pk_aliases.end()) {
+                p2pk_alias_script = &it->second;
+            }
+        }
         // Ensure "receive" entries that are no longer part of the original wallet are transferred to another wallet
         // Entries for everything else ("send") will be cloned to all wallets.
-        bool require_transfer = record.purpose == AddressPurpose::RECEIVE && !IsMine(dest);
+        bool require_transfer = record.purpose == AddressPurpose::RECEIVE &&
+                                !IsMine(dest) && !(p2pk_alias_script && IsMine(*p2pk_alias_script));
         bool copied = false;
         for (auto& [wallet, batch] : wallets_vec) {
             LOCK(wallet->cs_wallet);
-            if (require_transfer && !wallet->IsMine(dest)) continue;
+            if (require_transfer && !wallet->IsMine(dest) &&
+                !(p2pk_alias_script && wallet->IsMine(*p2pk_alias_script))) continue;
 
             // Copy the entire address book entry
             wallet->m_address_book[dest] = record;
@@ -4312,13 +4332,14 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
 {
     std::vector<bilingual_str> warnings;
     bilingual_str error;
+    bool legacy_sqlite{false};
 
     // The only kind of wallets that could be loaded are descriptor ones, which don't need to be migrated.
     if (auto wallet = GetWallet(context, wallet_name)) {
         assert(wallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
         return util::Error{_("Error: This wallet is already a descriptor wallet")};
     } else {
-        // Check if the wallet is BDB
+        // FACTOR v22 also allowed legacy wallet records in SQLite databases.
         const auto& wallet_path = GetWalletPath(wallet_name);
         if (!wallet_path) {
             return util::Error{util::ErrorString(wallet_path)};
@@ -4326,8 +4347,10 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
         if (!fs::exists(*wallet_path)) {
             return util::Error{_("Error: Wallet does not exist")};
         }
-        if (!IsBDBFile(BDBDataFile(*wallet_path))) {
-            return util::Error{_("Error: This wallet is already a descriptor wallet")};
+        const bool legacy_bdb{IsBDBFile(BDBDataFile(*wallet_path))};
+        legacy_sqlite = IsSQLiteFile(SQLiteDataFile(*wallet_path));
+        if (legacy_bdb == legacy_sqlite) {
+            return util::Error{_("Error: Wallet format is missing or ambiguous")};
         }
     }
 
@@ -4337,7 +4360,7 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
     empty_context.args = context.args;
     DatabaseOptions options;
     options.require_existing = true;
-    options.require_format = DatabaseFormat::BERKELEY_RO;
+    options.require_format = legacy_sqlite ? DatabaseFormat::SQLITE : DatabaseFormat::BERKELEY_RO;
     DatabaseStatus status;
     std::unique_ptr<WalletDatabase> database = MakeWalletDatabase(wallet_name, options, status, error);
     if (!database) {
@@ -4345,7 +4368,7 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
     }
 
     // Make the local wallet
-    std::shared_ptr<CWallet> local_wallet = CWallet::LoadExisting(empty_context, wallet_name, std::move(database), error, warnings);
+    std::shared_ptr<CWallet> local_wallet = CWallet::LoadExisting(empty_context, wallet_name, std::move(database), error, warnings, legacy_sqlite);
     if (!local_wallet) {
         return util::Error{Untranslated("Wallet loading failed.") + Untranslated(" ") + error};
     }

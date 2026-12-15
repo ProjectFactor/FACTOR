@@ -94,6 +94,8 @@ IsMineResult LegacyWalletIsMineInnerDONOTUSE(const LegacyDataSPKM& keystore, con
     switch (whichType) {
     case TxoutType::NONSTANDARD:
     case TxoutType::NULL_DATA:
+    case TxoutType::DEADPOOL_ENTRY:
+    case TxoutType::DEADPOOL_ANNOUNCE:
     case TxoutType::WITNESS_UNKNOWN:
     case TxoutType::WITNESS_V1_TAPROOT:
     case TxoutType::ANCHOR:
