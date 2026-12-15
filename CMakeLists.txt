@@ -134,6 +134,7 @@ option(BUILD_FOR_FUZZING "Build for fuzzing. Enabling this will disable all othe
 option(REDUCE_EXPORTS "Attempt to reduce exported symbols in the resulting executables." OFF)
 option(CMAKE_COMPILE_WARNING_AS_ERROR "Treat compiler warnings as errors." OFF)
 option(WITH_CCACHE "Attempt to use ccache for compiling." ON)
+option(FACTOR_PLATFORM_DEPS "Find FACTOR's pinned GMP and Crypto++ dependencies." OFF)
 
 option(INSTALL_MAN "Install man pages." ON)
 
@@ -224,6 +225,14 @@ endif()
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
 include(AddBoostIfNeeded)
 add_boost_if_needed()
+endif()
+
+if(FACTOR_PLATFORM_DEPS)
+  find_package(GMP 6.3.0 EXACT MODULE REQUIRED)
+  find_package(CryptoPP 8.6.0 EXACT MODULE REQUIRED)
+  add_library(factor_platform_deps INTERFACE)
+  add_library(FACTOR::PlatformDeps ALIAS factor_platform_deps)
+  target_link_libraries(factor_platform_deps INTERFACE GMP::GMPXX CryptoPP::CryptoPP)
 endif()
 
 if(ENABLE_WALLET)

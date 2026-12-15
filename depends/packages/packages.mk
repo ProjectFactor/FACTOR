@@ -1,4 +1,4 @@
-packages:=
+packages:=gmp cryptopp
 
 boost_packages = boost
 
