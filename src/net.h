@@ -11,6 +11,7 @@
 #include <common/bloom.h>
 #include <compat/compat.h>
 #include <consensus/amount.h>
+#include <consensus/consensus.h>
 #include <crypto/siphash.h>
 #include <hash.h>
 #include <i2p.h>
@@ -61,8 +62,22 @@ inline constexpr std::chrono::minutes TIMEOUT_INTERVAL{20};
 inline constexpr auto FEELER_INTERVAL = 2min;
 /** Run the extra block-relay-only connection loop once every 5 minutes. **/
 inline constexpr auto EXTRA_BLOCK_RELAY_ONLY_PEER_INTERVAL = 5min;
-/** Maximum length of incoming protocol messages (no message over 4 MB is currently acceptable). */
+/** Maximum length of ordinary incoming protocol messages. */
 inline constexpr unsigned int MAX_PROTOCOL_MESSAGE_LENGTH = 4 * 1000 * 1000;
+/** FACTOR block relay messages may carry a serialized block up to this size.
+ * A global large-message receive budget is required before enabling the daemon. */
+inline constexpr unsigned int MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH = MAX_BLOCK_SERIALIZED_SIZE;
+/** The v2 packet length field is 3 bytes; larger messages require a future protocol solution. */
+inline constexpr size_t MAX_V2_PACKET_CONTENTS = (size_t{1} << (8 * BIP324Cipher::LENGTH_LEN)) - 1;
+
+inline constexpr unsigned int GetMaxProtocolMessageLength(std::string_view message_type) noexcept
+{
+    if (message_type == NetMsgType::BLOCK || message_type == NetMsgType::CMPCTBLOCK ||
+        message_type == NetMsgType::BLOCKTXN) {
+        return MAX_PROTOCOL_BLOCK_MESSAGE_LENGTH;
+    }
+    return MAX_PROTOCOL_MESSAGE_LENGTH;
+}
 /** Maximum length of the user agent string in `version` message */
 inline constexpr unsigned int MAX_SUBVERSION_LENGTH = 256;
 /** Maximum number of automatic outgoing nodes over which we'll relay everything (blocks, tx, addrs, etc) */
@@ -102,7 +117,9 @@ inline constexpr bool DEFAULT_FIXEDSEEDS{true};
 inline constexpr size_t DEFAULT_MAXRECEIVEBUFFER = 5 * 1000;
 inline constexpr size_t DEFAULT_MAXSENDBUFFER    = 1 * 1000;
 
-inline constexpr bool DEFAULT_V2_TRANSPORT{true};
+// A single BIP324 packet cannot carry FACTOR's largest valid block. Use v1 by
+// default until large-block v2 framing or explicit v1 negotiation is implemented.
+inline constexpr bool DEFAULT_V2_TRANSPORT{false};
 
 typedef int64_t NodeId;
 

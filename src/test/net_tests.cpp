@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <ios>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -51,6 +52,45 @@ BOOST_AUTO_TEST_CASE(cnode_listen_port)
     BOOST_CHECK(gArgs.SoftSetArg("-port", ToString(altPort)));
     port = GetListenPort();
     BOOST_CHECK(port == altPort);
+}
+
+BOOST_AUTO_TEST_CASE(factor_block_message_size_limits)
+{
+    BOOST_CHECK_EQUAL(GetMaxProtocolMessageLength(NetMsgType::TX), 4'000'000U);
+    BOOST_CHECK_EQUAL(GetMaxProtocolMessageLength(NetMsgType::GETDATA), 4'000'000U);
+    BOOST_CHECK_EQUAL(GetMaxProtocolMessageLength(NetMsgType::BLOCK), MAX_BLOCK_SERIALIZED_SIZE);
+    BOOST_CHECK_EQUAL(GetMaxProtocolMessageLength(NetMsgType::CMPCTBLOCK), MAX_BLOCK_SERIALIZED_SIZE);
+    BOOST_CHECK_EQUAL(GetMaxProtocolMessageLength(NetMsgType::BLOCKTXN), MAX_BLOCK_SERIALIZED_SIZE);
+    BOOST_CHECK(MAX_BLOCK_SERIALIZED_SIZE > MAX_SIZE);
+    BOOST_CHECK_EQUAL(MAX_V2_PACKET_CONTENTS, 16'777'215U);
+    BOOST_CHECK(MAX_BLOCK_SERIALIZED_SIZE > MAX_V2_PACKET_CONTENTS);
+    BOOST_CHECK(!DEFAULT_V2_TRANSPORT);
+    BOOST_CHECK(!CanRelayCompactBlock(0));
+    BOOST_CHECK(CanRelayCompactBlock(std::numeric_limits<uint16_t>::max()));
+    BOOST_CHECK(!CanRelayCompactBlock(size_t{std::numeric_limits<uint16_t>::max()} + 1));
+
+    // Feed only the v1 header. Rejection happens before allocating a payload.
+    const auto accepts_header = [](const char* type, uint32_t size) {
+        V1Transport transport{NodeId{0}};
+        DataStream encoded{};
+        encoded << CMessageHeader{Params().MessageStart(), type, size};
+        std::span<const uint8_t> bytes{UCharCast(encoded.data()), encoded.size()};
+        return transport.ReceivedBytes(bytes) && bytes.empty();
+    };
+    BOOST_CHECK(accepts_header(NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE));
+    BOOST_CHECK(!accepts_header(NetMsgType::BLOCK, MAX_BLOCK_SERIALIZED_SIZE + 1));
+    BOOST_CHECK(accepts_header(NetMsgType::BLOCKTXN, MAX_BLOCK_SERIALIZED_SIZE));
+    BOOST_CHECK(!accepts_header(NetMsgType::BLOCKTXN, MAX_BLOCK_SERIALIZED_SIZE + 1));
+    BOOST_CHECK(accepts_header(NetMsgType::TX, MAX_PROTOCOL_MESSAGE_LENGTH));
+    BOOST_CHECK(!accepts_header(NetMsgType::TX, MAX_PROTOCOL_MESSAGE_LENGTH + 1));
+
+    CMessageHeader malformed{Params().MessageStart(), NetMsgType::BLOCK, MAX_PROTOCOL_MESSAGE_LENGTH + 1};
+    malformed.m_msg_type[6] = 'x'; // Nonzero byte after the command's null terminator.
+    V1Transport transport{NodeId{0}};
+    DataStream encoded{};
+    encoded << malformed;
+    std::span<const uint8_t> bytes{UCharCast(encoded.data()), encoded.size()};
+    BOOST_CHECK(!transport.ReceivedBytes(bytes));
 }
 
 BOOST_AUTO_TEST_CASE(cnode_simple_test)
@@ -1199,6 +1239,14 @@ public:
         m_msg_to_send.push_back(std::move(msg));
     }
 
+    bool TrySendMessage(std::string m_type, size_t payload_size)
+    {
+        CSerializedNetMsg msg;
+        msg.m_type = std::move(m_type);
+        msg.data.resize(payload_size);
+        return m_transport.SetMessageToSend(msg);
+    }
+
     /** Expect ellswift key to have been received from transport and process it.
      *
      * Many other V2TransportTester functions cannot be called until after ReceiveKey() has been
@@ -1395,6 +1443,10 @@ BOOST_AUTO_TEST_CASE(v2transport_test)
         tester.ReceiveGarbage();
         tester.ReceiveVersion();
         tester.CompareSessionIDs();
+        if (i == 0) {
+            // A FACTOR block can exceed the 24-bit v2 packet length field.
+            BOOST_CHECK(!tester.TrySendMessage(NetMsgType::BLOCK, MAX_V2_PACKET_CONTENTS));
+        }
         auto msg_data_1 = m_rng.randbytes<uint8_t>(m_rng.randrange(100000));
         auto msg_data_2 = m_rng.randbytes<uint8_t>(m_rng.randrange(1000));
         tester.SendMessage(uint8_t(4), msg_data_1); // cmpctblock short id
@@ -1470,7 +1522,19 @@ BOOST_AUTO_TEST_CASE(v2transport_test)
         auto msg_data_3 = m_rng.randbytes<uint8_t>(4005000);
         tester.SendMessage(uint8_t(11), msg_data_3); // getdata short id
         ret = tester.Interact();
-        BOOST_CHECK(!ret);
+        BOOST_REQUIRE(ret);
+        BOOST_REQUIRE_EQUAL(ret->size(), 1U);
+        BOOST_CHECK(!(*ret)[0]); // Ordinary messages retain the 4 MB cap.
+
+        if (i == 0) {
+            tester.SendMessage(uint8_t(2), msg_data_3); // block short id
+            ret = tester.Interact();
+            BOOST_REQUIRE(ret);
+            BOOST_REQUIRE_EQUAL(ret->size(), 1U);
+            BOOST_REQUIRE((*ret)[0]);
+            BOOST_CHECK_EQUAL((*ret)[0]->m_type, NetMsgType::BLOCK);
+            BOOST_CHECK(std::ranges::equal((*ret)[0]->m_recv, MakeByteSpan(msg_data_3)));
+        }
     }
 
     // Various valid but unusual scenarios.

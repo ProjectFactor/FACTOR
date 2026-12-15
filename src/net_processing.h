@@ -18,7 +18,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -53,6 +55,12 @@ inline constexpr unsigned int MAX_CMPCTBLOCKS_INFLIGHT_PER_BLOCK = 3;
 inline constexpr unsigned int MAX_HEADERS_RESULTS = 2000;
 /** The compactblocks version we support. See BIP 152. */
 inline constexpr uint64_t CMPCTBLOCKS_VERSION{2};
+/** BIP152 encodes transaction positions in 16 bits. Larger FACTOR blocks use
+ * full-block relay or ordinary inventory/header announcements. */
+inline constexpr bool CanRelayCompactBlock(size_t transaction_count) noexcept
+{
+    return transaction_count > 0 && transaction_count <= std::numeric_limits<uint16_t>::max();
+}
 
 struct CNodeStateStats {
     int nSyncHeight = -1;

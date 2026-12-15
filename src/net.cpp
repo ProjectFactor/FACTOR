@@ -765,10 +765,12 @@ int V1Transport::readHeader(std::span<const uint8_t> msg_bytes)
         return -1;
     }
 
-    // reject messages larger than MAX_SIZE or MAX_PROTOCOL_MESSAGE_LENGTH
-    // NOTE: failing to perform this check previously allowed a malicious peer to make us allocate 32MiB of memory per
-    // connection. See https://bitcoincore.org/en/2024/07/03/disclose_receive_buffer_oom.
-    if (hdr.nMessageSize > MAX_SIZE || hdr.nMessageSize > MAX_PROTOCOL_MESSAGE_LENGTH) {
+    // Bound the allocation before receiving data. Only block relay messages
+    // may exceed the ordinary 4 MB cap; FACTOR blocks can serialize to 80 MB.
+    // Invalid command encodings do not qualify for the larger limit.
+    const auto message_limit = hdr.IsMessageTypeValid()
+        ? GetMaxProtocolMessageLength(hdr.GetMessageType()) : MAX_PROTOCOL_MESSAGE_LENGTH;
+    if (hdr.nMessageSize > message_limit) {
         LogDebug(BCLog::NET, "Header error: Size too large (%s, %u bytes), peer=%d\n", SanitizeString(hdr.GetMessageType()), hdr.nMessageSize, m_node_id);
         return -1;
     }
@@ -1214,18 +1216,16 @@ bool V2Transport::ProcessReceivedPacketBytes() noexcept
     AssertLockHeld(m_recv_mutex);
     Assume(m_recv_state == RecvState::VERSION || m_recv_state == RecvState::APP);
 
-    // The maximum permitted contents length for a packet, consisting of:
-    // - 0x00 byte: indicating long message type encoding
-    // - 12 bytes of message type
-    // - payload
-    static constexpr size_t MAX_CONTENTS_LEN =
-        1 + CMessageHeader::MESSAGE_TYPE_SIZE +
-        std::min<size_t>(MAX_SIZE, MAX_PROTOCOL_MESSAGE_LENGTH);
-
     if (m_recv_buffer.size() == BIP324Cipher::LENGTH_LEN) {
         // Length descriptor received.
         m_recv_len = m_cipher.DecryptLength(MakeByteSpan(m_recv_buffer));
-        if (m_recv_len > MAX_CONTENTS_LEN) {
+        // The version packet does not contain an application message type.
+        // Application packets may carry medium-sized FACTOR blocks; enforce
+        // the ordinary per-command cap after decryption, when the type is known.
+        const size_t max_contents_len = m_recv_state == RecvState::VERSION
+            ? 1 + CMessageHeader::MESSAGE_TYPE_SIZE + MAX_PROTOCOL_MESSAGE_LENGTH
+            : MAX_V2_PACKET_CONTENTS;
+        if (m_recv_len > max_contents_len) {
             LogDebug(BCLog::NET, "V2 transport error: packet too large (%u bytes), peer=%d\n", m_recv_len, m_nodeid);
             return false;
         }
@@ -1470,7 +1470,7 @@ CNetMessage V2Transport::GetReceivedMessage(NodeClock::time_point time, bool& re
     CNetMessage msg{DataStream{}};
     // Note that BIP324Cipher::EXPANSION also includes the length descriptor size.
     msg.m_raw_message_size = m_recv_decode_buffer.size() + BIP324Cipher::EXPANSION;
-    if (msg_type) {
+    if (msg_type && contents.size() <= GetMaxProtocolMessageLength(*msg_type)) {
         reject_message = false;
         msg.m_type = std::move(*msg_type);
         msg.m_time = time;
@@ -1478,7 +1478,7 @@ CNetMessage V2Transport::GetReceivedMessage(NodeClock::time_point time, bool& re
         msg.m_recv.resize(contents.size());
         std::copy(contents.begin(), contents.end(), UCharCast(msg.m_recv.data()));
     } else {
-        LogDebug(BCLog::NET, "V2 transport error: invalid message type (%u bytes contents), peer=%d\n", m_recv_decode_buffer.size(), m_nodeid);
+        LogDebug(BCLog::NET, "V2 transport error: invalid type or oversized payload (%u bytes contents), peer=%d\n", m_recv_decode_buffer.size(), m_nodeid);
         reject_message = true;
     }
     ClearShrink(m_recv_decode_buffer);
@@ -1499,6 +1499,11 @@ bool V2Transport::SetMessageToSend(CSerializedNetMsg& msg) noexcept
     // Construct contents (encoding message type + payload).
     std::vector<uint8_t> contents;
     auto short_message_id = V2_MESSAGE_MAP(msg.m_type);
+    const size_t type_bytes = short_message_id ? 1 : 1 + CMessageHeader::MESSAGE_TYPE_SIZE;
+    if (msg.data.size() > MAX_V2_PACKET_CONTENTS - type_bytes) {
+        LogDebug(BCLog::NET, "V2 transport cannot send %s: packet length exceeds 24-bit framing, peer=%d\n", msg.m_type, m_nodeid);
+        return false;
+    }
     if (short_message_id) {
         contents.resize(1 + msg.data.size());
         contents[0] = *short_message_id;
@@ -4193,6 +4198,21 @@ void CConnman::PushMessage(CNode* pnode, CSerializedNetMsg&& msg)
     }
 
     size_t nMessageSize = msg.data.size();
+    if (nMessageSize > GetMaxProtocolMessageLength(msg.m_type)) {
+        LogDebug(BCLog::NET, "disconnecting peer=%d: outgoing %s exceeds FACTOR message limit (%u bytes)\n",
+                 pnode->GetId(), msg.m_type, nMessageSize);
+        pnode->fDisconnect = true;
+        return;
+    }
+    if (pnode->m_transport->GetInfo().transport_type != TransportProtocolType::V1) {
+        const size_t type_bytes = V2_MESSAGE_MAP(msg.m_type) ? 1 : 1 + CMessageHeader::MESSAGE_TYPE_SIZE;
+        if (nMessageSize > MAX_V2_PACKET_CONTENTS - type_bytes) {
+            LogDebug(BCLog::NET, "disconnecting peer=%d: outgoing %s cannot fit v2 packet (%u bytes)\n",
+                     pnode->GetId(), msg.m_type, nMessageSize);
+            pnode->fDisconnect = true;
+            return;
+        }
+    }
     LogDebug(BCLog::NET, "sending %s (%d bytes) peer=%d\n", msg.m_type, nMessageSize, pnode->GetId());
     if (m_capture_messages) {
         CaptureMessage(pnode->addr, msg.m_type, msg.data, /*is_incoming=*/false);
