@@ -62,7 +62,7 @@ int64_t GetMinimumTime(const CBlockIndex* pindexPrev, [[maybe_unused]] const int
 }
 
 int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParams,
-                   const CBlockIndex* pindexPrev)
+                   const CBlockIndex* pindexPrev, VersionBitsCache& versionbitscache)
 {
     int64_t nOldTime = pblock->nTime;
     int64_t nNewTime{std::max<int64_t>(GetMinimumTime(pindexPrev, consensusParams.DifficultyAdjustmentInterval()),
@@ -74,10 +74,19 @@ int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParam
 
     // Updating time can change work required on testnet:
     if (consensusParams.fPowAllowMinDifficultyBlocks) {
-        pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, consensusParams);
+        pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, consensusParams, versionbitscache);
     }
 
     return nNewTime - nOldTime;
+}
+
+// Keep the inherited RPC callers buildable until the mining and RPC interfaces
+// pass the chain manager's versionbits cache explicitly.
+int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParams,
+                   const CBlockIndex* pindexPrev)
+{
+    VersionBitsCache versionbitscache;
+    return UpdateTime(pblock, consensusParams, pindexPrev, versionbitscache);
 }
 
 void RegenerateCommitments(CBlock& block, ChainstateManager& chainman)
@@ -161,8 +170,10 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // FACTOR rewards depend on the submitted factor's bit length, so the
     // header difficulty and template factor must precede coinbase creation.
     pblock->hashPrevBlock = pindexPrev->GetBlockHash();
-    UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
-    pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
+    UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev,
+               m_chainstate.m_chainman.m_versionbitscache);
+    pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus(),
+                                        m_chainstate.m_chainman.m_versionbitscache);
     pblock->nNonce = 0;
     pblock->wOffset = 0;
     pblock->nP1 = uint1024S("0x1") << ((pblock->nBits >> 1) + (pblock->nBits & 1) - 1);

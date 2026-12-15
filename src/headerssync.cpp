@@ -188,14 +188,12 @@ bool HeadersSyncState::ValidateAndProcessSingleHeader(const CBlockHeader& curren
 
     int next_height = m_current_height + 1;
 
-    // Verify that the difficulty isn't growing too fast; an adversary with
-    // limited hashing capability has a greater chance of producing a high
-    // work chain if they compress the work into as few blocks as possible,
-    // so don't let anyone give a chain that would violate the difficulty
-    // adjustment maximum.
-    if (!PermittedDifficultyTransition(m_consensus_params, next_height,
-                m_last_header_received.nBits, current.nBits)) {
-        LogDebug(BCLog::NET, "Initial headers sync aborted with peer=%d: invalid difficulty transition at height=%i (presync phase)\n", m_id, next_height);
+    // FACTOR nBits is a factor bit length, not Bitcoin's compact hash target.
+    // Validate the entire factoring proof before counting its chainwork.
+    // The exact contextual DAA check runs when accepted headers enter the
+    // block index, where their full ancestry is available.
+    if (!CheckProofOfWork(current, m_consensus_params)) {
+        LogDebug(BCLog::NET, "Initial headers sync aborted with peer=%d: invalid factoring proof at height=%i (presync phase)\n", m_id, next_height);
         return false;
     }
 
@@ -233,17 +231,10 @@ bool HeadersSyncState::ValidateAndStoreRedownloadedHeader(const CBlockHeader& he
         return false;
     }
 
-    // Check that the difficulty adjustments are within our tolerance:
-    uint32_t previous_nBits{0};
-    if (!m_redownloaded_headers.empty()) {
-        previous_nBits = m_redownloaded_headers.back().nBits;
-    } else {
-        previous_nBits = m_chain_start.nBits;
-    }
-
-    if (!PermittedDifficultyTransition(m_consensus_params, next_height,
-                previous_nBits, header.nBits)) {
-        LogDebug(BCLog::NET, "Initial headers sync aborted with peer=%d: invalid difficulty transition at height=%i (redownload phase)\n", m_id, next_height);
+    // Recheck the proof on redownload. A commitment bit alone cannot prove a
+    // FACTOR header's factoring work.
+    if (!CheckProofOfWork(header, m_consensus_params)) {
+        LogDebug(BCLog::NET, "Initial headers sync aborted with peer=%d: invalid factoring proof at height=%i (redownload phase)\n", m_id, next_height);
         return false;
     }
 

@@ -5,6 +5,11 @@
 
 #include <pow.h>
 
+#include <asert_table.h>
+#include <deploymentstatus.h>
+#include <logging.h>
+#include <versionbits.h>
+
 #include <arith_uint256.h>
 #include <chain.h>
 #include <primitives/block.h>
@@ -40,9 +45,379 @@ int popcnt(const void* data, size_t bytes)
 
 } // namespace
 
+// FACTOR uses integer bit-length difficulty and BIP9 activation of ASERT.
+bool IsASERTEnabled(const Consensus::Params& params, const CBlockIndex* pindexPrev,
+                    VersionBitsCache& versionbitscache)
+{
+    return pindexPrev && DeploymentActiveAfter(pindexPrev, params, Consensus::DEPLOYMENT_ASERT, versionbitscache);
+}
+
+// The last old-DAA block is the ASERT anchor. For ALWAYS_ACTIVE testnet the
+// anchor is block 1. Resolve it through the supplied chain's versionbits cache;
+// do not retain a pointer to a block index after its chainstate is destroyed.
+static const CBlockIndex* GetASERTAnchorBlock(const CBlockIndex* pindex,
+                                               const Consensus::Params& params,
+                                               VersionBitsCache& versionbitscache)
+{
+    assert(pindex);
+    const int active_since = versionbitscache.StateSinceHeight(pindex, params, Consensus::DEPLOYMENT_ASERT);
+    const int anchor_height = active_since <= 1 ? 1 : active_since - 1;
+    const CBlockIndex* anchor = pindex->GetAncestor(anchor_height);
+    assert(anchor);
+    return anchor;
+}
+
+// ============================================================================
+// FACTOR ASERT — operates in log2(compute) space via precomputed table.
+//
+// Sign convention (OPPOSITE of BCH's target-based formulation):
+//   Blocks too FAST → time_error > 0 → positive exponent → nBits UP (harder)
+//   Blocks too SLOW → time_error < 0 → negative exponent → nBits DOWN (easier)
+// ============================================================================
+
+ASERTResult CalculateFACTORASERT(const FACTORASERTParams& params,
+                                 int32_t anchorNBits,
+                                 int64_t timeDiff,
+                                 int64_t heightDiff) {
+    // --- Input validation ---
+    assert(anchorNBits % 2 == 0);
+    assert(anchorNBits >= params.nBitsMin && anchorNBits <= params.nBitsMax);
+    assert(heightDiff >= 0);
+    assert(params.halfLife > 0);
+    assert(params.targetSpacing > 0);
+    assert(params.nBitsMin >= 2 && params.nBitsMin % 2 == 0);
+    assert(params.nBitsMax <= 1022 && params.nBitsMax % 2 == 0);
+    assert(params.nBitsMin <= params.nBitsMax);
+
+    // --- Step 1: Look up anchor's log2(compute) ---
+    const int anchorIdx = anchorNBits / 2 - 1;
+    const int64_t anchor_log2_compute = LOG2_COMPUTE_TABLE[anchorIdx];
+
+    // --- Step 2: Compute exponent in Q32.32 ---
+    // time_error > 0 when blocks arrive faster than expected (need harder)
+    const int64_t expected_elapsed = heightDiff * params.targetSpacing;
+    const int64_t time_error = expected_elapsed - timeDiff;
+
+    // Overflow-safe Q32.32 conversion via split division.
+    // Direct (time_error << 32) overflows int64_t at |time_error| > ~2.15e9.
+    // This variant overflows only at |time_error| > 2^31 * halfLife (~11.7M years
+    // on mainnet), effectively eliminating the concern.
+    //
+    // Shifts go through uint64_t: in C++17, left-shifting a negative signed
+    // value is undefined behavior ([expr.shift]/2), which would fire for every
+    // slow-block header. The unsigned round-trip produces the same bit pattern
+    // on two's-complement platforms and is well-defined.
+    const int64_t integer_part = time_error / params.halfLife;
+    const int64_t remainder    = time_error % params.halfLife;
+    const int64_t integer_shifted =
+        static_cast<int64_t>(static_cast<uint64_t>(integer_part) << 32);
+    const int64_t remainder_shifted =
+        static_cast<int64_t>(static_cast<uint64_t>(remainder) << 32);
+    const int64_t exponent_q32 = integer_shifted
+                               + (remainder_shifted / params.halfLife);
+
+    // --- Step 3: Compute target log2_compute ---
+    const int64_t target_log2_compute = anchor_log2_compute + exponent_q32;
+
+    // --- Step 4: Binary search for closest table entry ---
+    const int idxMin = params.nBitsMin / 2 - 1;
+    const int idxMax = params.nBitsMax / 2 - 1;
+
+    // Check clampedHigh BEFORE clamping the search result.
+    // This detects when the ASERT exponent pushes past what nBitsMax represents.
+    const bool clampedHigh = (target_log2_compute > LOG2_COMPUTE_TABLE[idxMax]);
+
+    int resultIdx;
+    if (target_log2_compute <= LOG2_COMPUTE_TABLE[idxMin]) {
+        resultIdx = idxMin;
+    } else if (target_log2_compute >= LOG2_COMPUTE_TABLE[idxMax]) {
+        resultIdx = idxMax;
+    } else {
+        // Binary search: find lo such that TABLE[lo] <= target < TABLE[lo+1]
+        int lo = idxMin, hi = idxMax;
+        while (lo + 1 < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (LOG2_COMPUTE_TABLE[mid] <= target_log2_compute) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        // Pick the closer of the two adjacent entries.
+        // Tiebreak: lower nBits (lower index = easier difficulty).
+        const int64_t dist_lo = target_log2_compute - LOG2_COMPUTE_TABLE[lo];
+        const int64_t dist_hi = LOG2_COMPUTE_TABLE[hi] - target_log2_compute;
+        resultIdx = (dist_lo <= dist_hi) ? lo : hi;
+    }
+
+    const int32_t newNBits = (resultIdx + 1) * 2;
+    return ASERTResult{newNBits, clampedHigh};
+}
+
+// ============================================================================
+// FACTOR ASERT caller wrapper — bridges chain state to CalculateFACTORASERT().
+//
+// fPowAllowMinDifficultyBlocks is intentionally NOT checked here.
+// ASERT computes difficulty absolutely from the anchor, not relative to the
+// previous block. A min-difficulty block under ASERT doesn't reset the
+// schedule: it adds +1 to height_diff without meaningfully advancing
+// time_diff, making the exponent *more* positive (harder). The escape
+// hatch is counterproductive under ASERT and must not be invoked.
+// ============================================================================
+static uint16_t GetNextFACTORASERTWorkRequired(
+    const CBlockIndex *pindexPrev,
+    const Consensus::Params &params, VersionBitsCache& versionbitscache)
+{
+    assert(pindexPrev != nullptr);
+
+    // Height guard: block 1 is the anchor itself (not ASERT-computed).
+    // Return genesis nBits so block 1 inherits the genesis difficulty.
+    if (pindexPrev->nHeight == 0) {
+        return pindexPrev->nBits;
+    }
+
+    // Anchor selection
+    const CBlockIndex *pindexAnchor = GetASERTAnchorBlock(pindexPrev, params, versionbitscache);
+    assert(pindexAnchor != nullptr);
+
+    // Normalize anchor nBits to even (floor) and clamp into [nBitsMin, nBitsMax].
+    // Handles odd-nBits anchors (e.g. signet genesis nBits=33) and guards
+    // against an anchor whose old-DAA difficulty fell outside the ASERT range.
+    int32_t anchorNBits = pindexAnchor->nBits & ~1;
+    if (anchorNBits < params.nBitsMin) {
+        LogInfo("ASERT: anchor nBits %d below minimum %d, clamping",
+                  anchorNBits, params.nBitsMin);
+        anchorNBits = params.nBitsMin;
+    } else if (anchorNBits > params.nBitsMax) {
+        LogInfo("ASERT: anchor nBits %d above maximum %d, clamping",
+                  anchorNBits, params.nBitsMax);
+        anchorNBits = params.nBitsMax;
+    }
+
+    // Time and height measured from anchor itself (no +1, no parent).
+    const int64_t timeDiff = pindexPrev->GetBlockTime() - pindexAnchor->GetBlockTime();
+    const int64_t heightDiff = pindexPrev->nHeight - pindexAnchor->nHeight;
+
+    const FACTORASERTParams asertParams{
+        params.nPowTargetSpacing,
+        params.nASERTHalfLife,
+        params.nBitsMin,
+        params.nBitsMax
+    };
+
+    const ASERTResult result = CalculateFACTORASERT(asertParams, anchorNBits, timeDiff, heightDiff);
+
+    // Circuit breaker: if ASERT wants difficulty above nBitsMax, the
+    // factoring problem has become trivial at max difficulty — an
+    // existential threat. Return nBits=1024 which CheckProofOfWork
+    // rejects (>1023), halting the chain until a hardfork intervenes.
+    if (result.clampedHigh) {
+        LogInfo("ASERT: clampedHigh, returning nBits=1024 (chain halt)");
+        return 1024;
+    }
+
+    return static_cast<uint16_t>(result.nBits);
+}
+
+uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* pblock,
+                             const Consensus::Params& params, VersionBitsCache& versionbitscache)
+{
+    assert(pindexLast != nullptr);
+
+    if (params.fPowNoRetargeting) {
+        return pindexLast->nBits;
+    }
+
+    if (IsASERTEnabled(params, pindexLast, versionbitscache)) {
+        return GetNextFACTORASERTWorkRequired(pindexLast, params, versionbitscache);
+    }
+
+    // Check if interim DAA is active
+    const bool isInterimDAAActive = TimeLimitedDeploymentActive(pindexLast, params, Consensus::DEPLOYMENT_INTERIM_DAA, versionbitscache);
+
+    // Use 42-block interval when interim DAA active, otherwise standard
+    const int64_t adjustmentInterval = isInterimDAAActive
+        ? Consensus::INTERIM_DAA_PERIOD
+        : params.DifficultyAdjustmentInterval();
+
+    // Only change once per difficulty adjustment interval
+    if ((pindexLast->nHeight + 1) % adjustmentInterval != 0) {
+        if (params.fPowAllowMinDifficultyBlocks) {
+            // Special difficulty rule for testnet:
+            // If the new block's timestamp is more than 2* 10 minutes
+            // then allow mining of a min-difficulty block.
+            if (pblock->GetBlockTime() > pindexLast->GetBlockTime() + params.nPowTargetSpacing * 2) {
+                return params.factorPowLimit;
+            } else {
+                // Return the last non-special-min-difficulty-rules-block
+                const CBlockIndex* pindex = pindexLast;
+                while (pindex->pprev && pindex->nHeight % adjustmentInterval != 0 &&
+                       pindex->nBits == params.factorPowLimit) {
+                    pindex = pindex->pprev;
+                }
+                return pindex->nBits;
+            }
+        }
+        return pindexLast->nBits;
+    }
+
+    // Get first block of period
+    int nHeightFirst = pindexLast->nHeight - (adjustmentInterval - 1);
+    assert(nHeightFirst >= 0);
+    const CBlockIndex* pindexFirst = pindexLast->GetAncestor(nHeightFirst);
+    assert(pindexFirst);
+
+    // Calculate target timespan based on active DAA
+    // Use (INTERIM_DAA_PERIOD - 1) because right now we don't know the time it took to mine the last block.
+    const int64_t nTargetTimespan = isInterimDAAActive
+        ? ((Consensus::INTERIM_DAA_PERIOD - 1) * params.nPowTargetSpacing)
+        : params.nPowTargetTimespan;
+
+    return CalculateNextFACTORWorkRequired(pindexLast, pindexFirst->GetBlockTime(), params, versionbitscache, nTargetTimespan, isInterimDAAActive);
+}
+
+int32_t CalculateDifficultyDelta(const int32_t nBits, const double nPeriodTimeProportionConsumed, const bool isHardDiffRemoved) {
+    if (!isHardDiffRemoved) {
+        // Original difficulty adjustment algorithm
+
+        //Note for mainnet:
+        //If it takes more than 1 minute over the target blocktime, reduce difficulty.
+        if (nPeriodTimeProportionConsumed > 1.0333f)
+            return -1;
+
+        //Note for mainnet:
+        //To increase difficulty the network must be able to move the blocktime
+        //3 minutes under target blocktime. This is to avoid the difficulty becoming
+        //too much work for the network to handle. Based on heuristics.
+        if (nPeriodTimeProportionConsumed < 0.90f)
+            return 1;
+
+        return 0;
+    } else {
+        // Difficulty adjustment algorithm that skips over odd aka. hard diffs (2025)
+
+        // If block time is too long, decrease to the previous even diff
+        if (nPeriodTimeProportionConsumed > 1.0333f) {
+            int32_t nRetarget = 0;
+            if (nBits % 2 == 0) {
+                // Even diff to even diff
+                nRetarget = -2;
+            } else {
+                // Odd diff to even diff
+                nRetarget = -1;
+            }
+
+            // If block time is way too long (>60 min on mainnet), decrease by 4 or 3 instead of by 2 or 1
+            if (nPeriodTimeProportionConsumed > 2.0f) {
+                nRetarget -= 2;
+            }
+
+            return nRetarget;
+        }
+
+        // If block time is too short, increase to the next even diff
+        if (nPeriodTimeProportionConsumed < 0.90f) {
+            int32_t nRetarget = 0;
+            if (nBits % 2 == 0) {
+                // Even diff to even diff
+                nRetarget = 2;
+            } else {
+                // Odd diff to even diff
+                nRetarget = 1;
+            }
+
+            // If block time is way too short (<15 min on mainnet), increase by 4 or 3 instead of by 2 or 1
+            if (nPeriodTimeProportionConsumed < 0.5f) {
+                nRetarget += 2;
+            }
+
+            return nRetarget;
+        }
+
+        // The block time is just right. See if we should move away from an odd diff
+        if (nBits % 2 == 0) {
+            // Already even diff. Don't change difficulty
+            return 0;
+        } else {
+            // Currently odd diff. Decrease diff by 1 to reach an even difficulty
+            return -1;
+        }
+    }
+}
+
+/**
+ * Interim DAA: proportion-based difficulty adjustment with aggressive thresholds.
+ * Uses nPeriodTimeProportionConsumed like existing DAA but with different thresholds.
+ * Also ensures result skips odd difficulties (like HARD_DIFF_REMOVAL mode).
+ *
+ * @param nBits Current difficulty bits
+ * @param nPeriodTimeProportionConsumed Ratio of actual time to target time
+ */
+int32_t CalculateInterimDifficultyDelta(const int32_t nBits, const double nPeriodTimeProportionConsumed)
+{
+    int32_t nRetarget = 0;
+
+    // Make sure we're going to an even aka. easy difficulty
+    if (nBits % 2 != 0) {
+        nRetarget -= 1;
+    }
+
+    // Too fast, increase difficulty
+    // 0.5 = 15min avg, 0.6667 ~= 20min avg, 0.9 = 27min avg for 30min target
+    if (nPeriodTimeProportionConsumed < 0.5f) {
+        nRetarget += 6;
+    } else if (nPeriodTimeProportionConsumed < 0.6667f) {
+        nRetarget += 4;
+    } else if (nPeriodTimeProportionConsumed < 0.9f) {
+        nRetarget += 2;
+    }
+
+    // Too slow, decrease difficulty
+    // 2.0 = 60min avg, 1.5 = 45min avg, 1.0333 ~= 31min avg for 30min target
+    else if (nPeriodTimeProportionConsumed > 2.0f) {
+        nRetarget -= 6;
+    } else if (nPeriodTimeProportionConsumed > 1.5f) {
+        nRetarget -= 4;
+    } else if (nPeriodTimeProportionConsumed > 1.0333f) {
+        nRetarget -= 2;
+    }
+
+    return nRetarget;
+}
+
+uint16_t CalculateNextFACTORWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime,
+                                         const Consensus::Params& params, VersionBitsCache& versionbitscache,
+                                         int64_t nTargetTimespan, bool isInterimDAA)
+{
+    if (params.fPowNoRetargeting)
+        return pindexLast->nBits;
+
+    // Use provided target timespan or default
+    if (nTargetTimespan == 0) {
+        nTargetTimespan = params.nPowTargetTimespan;
+    }
+
+    // Compute constants
+    const int64_t nActualTimespan = pindexLast->GetBlockTime() - nFirstBlockTime;
+    const double nPeriodTimeProportionConsumed = (double)nActualTimespan / (double)nTargetTimespan;
+
+    int32_t nRetarget;
+    if (isInterimDAA) {
+        // Use interim DAA algorithm
+        nRetarget = CalculateInterimDifficultyDelta(pindexLast->nBits, nPeriodTimeProportionConsumed);
+    } else {
+        // Use standard algorithm (with HARD_DIFF_REMOVAL check)
+        const bool isHardDiffRemoved = DeploymentActiveAfter(pindexLast, params, Consensus::DEPLOYMENT_HARD_DIFF_REMOVAL, versionbitscache);
+        nRetarget = CalculateDifficultyDelta(pindexLast->nBits, nPeriodTimeProportionConsumed, isHardDiffRemoved);
+    }
+
+    return (int32_t)pindexLast->nBits + nRetarget;
+}
+
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
 {
     assert(pindexLast != nullptr);
+    if (params.factorPowLimit != 0) return 1024;
     unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
 
     // Only change once per difficulty adjustment interval
@@ -78,6 +453,8 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
 
 unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params& params)
 {
+    // FACTOR never uses Bitcoin's compact hash-target retarget calculation.
+    if (params.factorPowLimit != 0) return 1024;
     if (params.fPowNoRetargeting)
         return pindexLast->nBits;
 
@@ -117,6 +494,7 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
 // or decrease beyond the permitted limits.
 bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
 {
+    if (params.factorPowLimit != 0) return false;
     if (params.fPowAllowMinDifficultyBlocks) return true;
 
     if (height % params.DifficultyAdjustmentInterval() == 0) {
@@ -168,6 +546,7 @@ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t heig
 // the most significant bit of the last byte of the hash is set.
 bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params& params)
 {
+    if (params.factorPowLimit != 0) return false;
     if (EnableFuzzDeterminism()) return (hash.data()[31] & 0x80) == 0;
     return CheckProofOfWorkImpl(hash, nBits, params);
 }
@@ -189,6 +568,7 @@ std::optional<arith_uint256> DeriveTarget(unsigned int nBits, const uint256 pow_
 
 bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Params& params)
 {
+    if (params.factorPowLimit != 0) return false;
     auto bnTarget{DeriveTarget(nBits, params.powLimit)};
     if (!bnTarget) return false;
 

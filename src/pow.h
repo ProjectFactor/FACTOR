@@ -9,12 +9,39 @@
 #include <consensus/params.h>
 
 #include <cstdint>
+#include <optional>
 
 class CBlockHeader;
 class CBlockIndex;
 class uint256;
 class arith_uint256;
 class uint1024;
+class VersionBitsCache;
+
+/** FACTOR ASERT result in integer factor bit-length space. */
+struct ASERTResult {
+    int32_t nBits;
+    bool clampedHigh;
+};
+
+struct FACTORASERTParams {
+    int64_t targetSpacing;
+    int64_t halfLife;
+    int32_t nBitsMin;
+    int32_t nBitsMax;
+};
+
+ASERTResult CalculateFACTORASERT(const FACTORASERTParams& params, int32_t anchorNBits,
+                                 int64_t timeDiff, int64_t heightDiff);
+int32_t CalculateDifficultyDelta(int32_t nBits, double periodTimeProportionConsumed, bool isHardDiffRemoved);
+int32_t CalculateInterimDifficultyDelta(int32_t nBits, double periodTimeProportionConsumed);
+uint16_t CalculateNextFACTORWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime,
+                                         const Consensus::Params& params, VersionBitsCache& versionbitscache,
+                                         int64_t nTargetTimespan = 0, bool isInterimDAA = false);
+uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* pblock,
+                             const Consensus::Params& params, VersionBitsCache& versionbitscache);
+bool IsASERTEnabled(const Consensus::Params& params, const CBlockIndex* pindexPrev,
+                    VersionBitsCache& versionbitscache);
 
 /**
  * Convert nBits value to target.
@@ -30,7 +57,7 @@ std::optional<arith_uint256> DeriveTarget(unsigned int nBits, uint256 pow_limit)
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params&);
 unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params&);
 
-/** Check whether a block hash satisfies the proof-of-work requirement specified by nBits */
+/** Bitcoin hash-target checks are incompatible with FACTOR. */
 bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params&);
 bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Params&);
 

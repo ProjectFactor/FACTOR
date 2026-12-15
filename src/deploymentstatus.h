@@ -49,4 +49,16 @@ inline bool DeploymentEnabled(const Consensus::Params& params, Consensus::Deploy
     return params.vDeployments[dep].nStartTime != Consensus::BIP9Deployment::NEVER_ACTIVE;
 }
 
+/** FACTOR's interim difficulty deployment expires after its configured lifetime. */
+inline bool TimeLimitedDeploymentActive(const CBlockIndex* pindexPrev, const Consensus::Params& params,
+                                        Consensus::DeploymentPos dep, VersionBitsCache& versionbitscache)
+{
+    if (!DeploymentActiveAfter(pindexPrev, params, dep, versionbitscache)) return false;
+    const int max_active = params.vDeployments[dep].max_active_blocks;
+    if (max_active <= 0) return true;
+    const int activation_height = versionbitscache.StateSinceHeight(pindexPrev, params, dep);
+    const int current_height = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;
+    return current_height < activation_height + max_active;
+}
+
 #endif // BITCOIN_DEPLOYMENTSTATUS_H

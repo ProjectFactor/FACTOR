@@ -32,11 +32,16 @@ enum BuriedDeployment : int16_t {
     // SCRIPT_VERIFY_WITNESS is enforced from genesis, but the check for downloading
     // missing witness data is not. BIP 147 also relies on hardcoded activation height.
     DEPLOYMENT_SEGWIT,
+    DEPLOYMENT_TAPROOT,
+    DEPLOYMENT_DEADPOOL,
+    DEPLOYMENT_HARD_DIFF_REMOVAL,
 };
-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SEGWIT; }
+constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_HARD_DIFF_REMOVAL; }
 
 enum DeploymentPos : uint16_t {
     DEPLOYMENT_TESTDUMMY,
+    DEPLOYMENT_INTERIM_DAA,
+    DEPLOYMENT_ASERT,
     // NOTE: Also add new deployments to VersionBitsDeploymentInfo in deploymentinfo.cpp
     // Removing an entry may require bumping MinBIP9WarningHeight.
     MAX_VERSION_BITS_DEPLOYMENTS
@@ -66,6 +71,8 @@ struct BIP9Deployment {
      * Examples: 1916 for 95%, 1512 for testchains.
      */
     uint32_t threshold{1916};
+    /** FACTOR interim DAA expires after this many active blocks; zero is permanent. */
+    int max_active_blocks{0};
 
     /** Constant for nTimeout very far in the future. */
     static constexpr int64_t NO_TIMEOUT = std::numeric_limits<int64_t>::max();
@@ -81,6 +88,11 @@ struct BIP9Deployment {
      *  prior to deploying it on some or all networks. */
     static constexpr int64_t NEVER_ACTIVE = -2;
 };
+
+/** Exact FACTOR interim DAA voting and lifetime parameters. */
+inline constexpr int INTERIM_DAA_PERIOD{42};
+inline constexpr int INTERIM_DAA_THRESHOLD{40};
+inline constexpr int INTERIM_DAA_MAX_ACTIVE{1344};
 
 /**
  * Parameters that influence chain consensus.
@@ -108,15 +120,25 @@ struct Params {
      * Note that segwit v0 script rules are enforced on all blocks except the
      * BIP 16 exception blocks. */
     int SegwitHeight;
+    int TaprootHeight;
+    int DeadpoolHeight;
+    int HardDiffRemovalHeight;
     /** Don't warn about unknown BIP 9 activations below this height.
      * This prevents us from warning about the CSV, segwit and taproot activations. */
     int MinBIP9WarningHeight;
     std::array<BIP9Deployment,MAX_VERSION_BITS_DEPLOYMENTS> vDeployments;
     /** Proof of work parameters */
+    /** Bitcoin hash-target field retained only for unported code; FACTOR uses factorPowLimit. */
     uint256 powLimit;
-    /** Factoring proof parameters. Network values arrive with network identity. */
+    uint16_t factorPowLimit{0};
+    /** FACTOR factoring proof parameters. Network values must be set when identity is ported. */
     uint16_t MillerRabinRounds{50};
     uint32_t hashRounds{1};
+    int64_t nASERTHalfLife{0};
+    int32_t nBitsMin{0};
+    int32_t nBitsMax{0};
+    double maxLilt{0};
+    int32_t maxRetargetDelta{0};
     bool fPowAllowMinDifficultyBlocks;
     /**
       * Enforce BIP94 timewarp attack mitigation. On testnet4 this also enforces
@@ -126,6 +148,9 @@ struct Params {
     bool fPowNoRetargeting;
     int64_t nPowTargetSpacing;
     int64_t nPowTargetTimespan;
+    /** FACTOR's v22 default voting window and threshold. */
+    uint32_t nRuleChangeActivationThreshold{0};
+    uint32_t nMinerConfirmationWindow{0};
     std::chrono::seconds PowTargetSpacing() const
     {
         return std::chrono::seconds{nPowTargetSpacing};
@@ -135,6 +160,11 @@ struct Params {
     uint256 nMinimumChainWork;
     /** By default assume that the signatures in ancestors of this block are valid */
     uint256 defaultAssumeValid;
+
+    uint16_t nDeadpoolAnnounceMaturity{0};
+    uint16_t nDeadpoolAnnounceValidity{0};
+    int64_t nDeadpoolAnnounceMinBurn{0};
+    int64_t DeadpoolAnnounceMaxAge() const { return nDeadpoolAnnounceMaturity + nDeadpoolAnnounceValidity; }
 
     /**
      * If true, witness commitments contain a payload equal to a Bitcoin Script solution
@@ -156,6 +186,12 @@ struct Params {
             return CSVHeight;
         case DEPLOYMENT_SEGWIT:
             return SegwitHeight;
+        case DEPLOYMENT_TAPROOT:
+            return TaprootHeight;
+        case DEPLOYMENT_DEADPOOL:
+            return DeadpoolHeight;
+        case DEPLOYMENT_HARD_DIFF_REMOVAL:
+            return HardDiffRemovalHeight;
         } // no default case, so the compiler can warn about missing cases
         return std::numeric_limits<int>::max();
     }
