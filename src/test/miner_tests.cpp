@@ -274,9 +274,8 @@ void MinerTestingSetup::TestPackageSelection(const CScript& scriptPubKey, const 
     tx.vout.resize(2);
     tx.vout[0].nValue = COINBASE_VALUE - SPLIT_VALUE;
     tx.vout[1].nValue = SPLIT_VALUE;
-    // Increase size to avoid rounding errors: when the feerate is extremely small (i.e. 1 base unit/kvB), evaluating the fee
-    // at smaller sizes gives us rounded values that are equal to each other, which means we incorrectly include
-    // hashFreeTx2 + hashLowFeeTx2.
+    // Give the parent and child enough weight to exercise package selection
+    // around FACTOR's existing 1000-base-unit/kvB mining floor.
     BulkTransaction(tx, 4000);
     Txid hashFreeTx2 = tx.GetHash();
     TryAddToMempool(tx_mempool, entry.Fee(0).SpendsCoinbase(true).FromTx(tx));
@@ -284,7 +283,7 @@ void MinerTestingSetup::TestPackageSelection(const CScript& scriptPubKey, const 
     // This tx can't be mined by itself
     tx.vin[0].prevout.hash = hashFreeTx2;
     tx.vout.resize(1);
-    feeToUse = blockMinFeeRate.GetFee(freeTxSize);
+    feeToUse = blockMinFeeRate.GetFee(GetVirtualTransactionSize(CTransaction(tx)));
     tx.vout[0].nValue = COINBASE_VALUE - SPLIT_VALUE - feeToUse;
     Txid hashLowFeeTx2 = tx.GetHash();
     TryAddToMempool(tx_mempool, entry.Fee(feeToUse).SpendsCoinbase(false).FromTx(tx));

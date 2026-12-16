@@ -65,6 +65,7 @@
 #include <gmp.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -770,6 +771,7 @@ static RPCMethod getblocktemplate()
                 }},
                 {RPCResult::Type::NUM, "vbrequired", "bit mask of versionbits the server requires set in submissions"},
                 {RPCResult::Type::STR, "previousblockhash", "The hash of current highest block"},
+                {RPCResult::Type::STR_HEX, "merkleroothash", "The merkle root of the unmodified FACTOR block template"},
                 {RPCResult::Type::ARR, "transactions", "contents of non-coinbase transactions that should be included in the next block",
                 {
                     {RPCResult::Type::OBJ, "", "",
@@ -798,11 +800,12 @@ static RPCMethod getblocktemplate()
                 {
                     {RPCResult::Type::STR, "value", "A way the block template may be changed, e.g. 'time', 'transactions', 'prevblock'"},
                 }},
-                {RPCResult::Type::STR_HEX, "noncerange", "A range of valid nonces"},
+                {RPCResult::Type::STR, "noncerange", "The v22 FACTOR mining RPC nonce range string"},
                 {RPCResult::Type::NUM, "sigoplimit", "limit of sigops in blocks"},
                 {RPCResult::Type::NUM, "sizelimit", "limit of block size"},
                 {RPCResult::Type::NUM, "weightlimit", /*optional=*/true, "limit of block weight"},
                 {RPCResult::Type::NUM_TIME, "curtime", "current timestamp in " + UNIX_EPOCH_TIME + "."},
+                {RPCResult::Type::NUM_TIME, "maxtime", "maximum timestamp advertised to FACTOR miners for the next block in " + UNIX_EPOCH_TIME + "."},
                 {RPCResult::Type::NUM, "bits", "The FACTOR challenge bit length for the next block"},
                 {RPCResult::Type::NUM, "height", "The height of the next block"},
                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
@@ -1111,6 +1114,7 @@ static RPCMethod getblocktemplate()
     result.pushKV("vbrequired", 0);
 
     result.pushKV("previousblockhash", block.hashPrevBlock.GetHex());
+    result.pushKV("merkleroothash", BlockMerkleRoot(block).GetHex());
     result.pushKV("transactions", std::move(transactions));
     result.pushKV("coinbaseaux", std::move(aux));
     result.pushKV("coinbasevalue", block.vtx[0]->vout[0].nValue);
@@ -1118,7 +1122,8 @@ static RPCMethod getblocktemplate()
     result.pushKV("target", block.nBits);
     result.pushKV("mintime", GetMinimumTime(pindexPrev, consensusParams.DifficultyAdjustmentInterval()));
     result.pushKV("mutable", std::move(aMutable));
-    result.pushKV("noncerange", "0000000000000000ffffffffffffffff");
+    // v22 miners consume this string; the serialized nNonce remains uint64_t.
+    result.pushKV("noncerange", "[-2^64, 2^64-1]");
     int64_t nSigOpLimit = MAX_BLOCK_SIGOPS_COST;
     int64_t nSizeLimit = MAX_BLOCK_SERIALIZED_SIZE;
     if (fPreSegWit) {
@@ -1133,6 +1138,9 @@ static RPCMethod getblocktemplate()
         result.pushKV("weightlimit", MAX_BLOCK_WEIGHT);
     }
     result.pushKV("curtime", block.GetBlockTime());
+    // Keep the v22 mining RPC convention, including on regtest where block
+    // validation permits a wider future-time window.
+    result.pushKV("maxtime", TicksSinceEpoch<std::chrono::seconds>(NodeClock::now()) + MAX_FUTURE_BLOCK_TIME);
     result.pushKV("bits", block.nBits);
     result.pushKV("height", pindexPrev->nHeight + 1);
 

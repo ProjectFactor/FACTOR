@@ -27,7 +27,7 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
         self.num_nodes = 1
         # Constrain block assembly so the three fee buckets compete for space
         # without constructing a 60 MB mempool for FACTOR's 80 MB consensus cap.
-        self.block_max_weight = 8_000_000
+        self.block_max_weight = 2_000_000
         self.extra_args = [[
             "-printpriority=1",
             f"-blockmaxweight={self.block_max_weight}",
@@ -237,7 +237,9 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
         self.txouts = gen_return_txouts()
         self.relayfee = self.nodes[0].getnetworkinfo()['relayfee']
 
-        utxo_count = 90
+        # FACTOR's smaller regtest rewards fund 30 large transactions with
+        # distinct fee buckets. Each bucket still exceeds the test block limit.
+        utxo_count = 30
         utxos = self.wallet.send_self_transfer_multi(from_node=self.nodes[0], num_outputs=utxo_count)['new_utxos']
         self.generate(self.wallet, 1)
         assert_equal(len(self.nodes[0].getrawmempool()), 0)
