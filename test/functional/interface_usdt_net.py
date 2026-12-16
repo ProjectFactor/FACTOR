@@ -34,7 +34,8 @@ MAX_MSG_DATA_LENGTH = 150
 
 # from net_address.h
 NETWORK_TYPE_UNROUTABLE = 0
-# Use in -maxconnections. Results in a maximum of 21 inbound connections
+# Use with -maxconnections and -inboundrelaypercent. Results in 21 inbound
+# transaction-relaying connections, regardless of the node's policy default.
 MAX_CONNECTIONS = 53
 MAX_INBOUND_CONNECTIONS = 21 # 10 outbound and 1 feeler, (MAX_CONNECTIONS - 10 - 1) / 2 slots for tx-relaying inbounds
 
@@ -247,7 +248,7 @@ class MisbehavingConnection(ctypes.Structure):
 class NetTracepointTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
-        self.extra_args = [[f'-maxconnections={MAX_CONNECTIONS}']]
+        self.extra_args = [[f'-maxconnections={MAX_CONNECTIONS}', '-inboundrelaypercent=50']]
 
     def skip_test_if_missing_module(self):
         self.skip_if_platform_not_linux()

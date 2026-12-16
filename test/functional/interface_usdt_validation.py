@@ -22,6 +22,7 @@ from test_framework.util import (
     assert_equal,
     bpf_cflags,
 )
+from test_framework.wallet import MiniWallet
 
 validation_blockconnected_program = """
 #include <uapi/linux/ptrace.h>
@@ -110,13 +111,21 @@ class ValidationTracepointTest(BitcoinTestFramework):
         bpf["block_connected"].open_perf_buffer(
             handle_blockconnected)
 
+        # A multi-input spend distinguishes the input count from the transaction count.
+        wallet = MiniWallet(self.nodes[0])
+        utxos = [wallet.get_utxo(confirmed_only=True) for _ in range(2)]
+        spend = wallet.send_self_transfer_multi(from_node=self.nodes[0], utxos_to_spend=utxos)
+        assert_equal(2, len(spend["tx"].vin))
+
         self.log.info(f"mine {BLOCKS_EXPECTED} blocks")
         generatetoaddress_duration = dict()
-        for _ in range(BLOCKS_EXPECTED):
+        for block_index in range(BLOCKS_EXPECTED):
             start = time.time()
             hash = self.generatetoaddress(self.nodes[0], 1, ADDRESS_BCRT1_UNSPENDABLE)[0]
             generatetoaddress_duration[hash] = (time.time() - start) * 1e9  # in nanoseconds
             expected_blocks[hash] = self.nodes[0].getblock(hash, 2)
+            if block_index == 0:
+                assert_equal([spend["txid"]], [tx["txid"] for tx in expected_blocks[hash]["tx"][1:]])
 
         bpf.perf_buffer_poll(timeout=200)
 
@@ -127,8 +136,8 @@ class ValidationTracepointTest(BitcoinTestFramework):
             assert_equal(block["hash"], block_hash)
             assert_equal(block["height"], event.height)
             assert_equal(len(block["tx"]), event.transactions)
-            assert_equal(len([tx["vin"] for tx in block["tx"]]), event.inputs)
-            assert_equal(0, event.sigops)  # no sigops in coinbase tx
+            assert_equal(sum(len(tx["vin"]) for tx in block["tx"]), event.inputs)
+            assert_equal(0, event.sigops)  # no sigops in coinbase or MiniWallet OP_TRUE spend
             # only plausibility checks
             assert event.duration > 0
             # generatetoaddress (mining and connecting) takes longer than

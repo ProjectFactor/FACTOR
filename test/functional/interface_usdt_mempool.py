@@ -265,14 +265,14 @@ class MempoolTracepointTest(BitcoinTestFramework):
         utxo = self.wallet.get_utxo(mark_as_spent=True)
         original_fee = Decimal(40000)
         original_tx = self.wallet.send_self_transfer(
-            from_node=node, utxo_to_spend=utxo, fee=original_fee / COIN
+            from_node=node, utxo_to_spend=utxo, fee=original_fee / COIN, sequence=0
         )
         entry_time = node.getmempoolentry(original_tx["txid"])["time"]
 
         self.log.info("Sending replacement transaction...")
         replacement_fee = Decimal(45000)
         replacement_tx = self.wallet.send_self_transfer(
-            from_node=node, utxo_to_spend=utxo, fee=replacement_fee / COIN
+            from_node=node, utxo_to_spend=utxo, fee=replacement_fee / COIN, sequence=0
         )
 
         self.log.info("Polling buffer...")
