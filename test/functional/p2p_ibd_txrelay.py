@@ -29,8 +29,10 @@ from test_framework.p2p import (
 )
 from test_framework.test_framework import BitcoinTestFramework
 
-MAX_FEE_FILTER = Decimal(9936506) / COIN
-NORMAL_FEE_FILTER = Decimal(10) / COIN
+# FACTOR's 1,000-base-unit/kvB relay and incremental-fee defaults shift the
+# feefilter rounder's buckets; the IBD maximum is its final bucket below 1e7.
+MAX_FEE_FILTER = Decimal(9170997) / COIN
+NORMAL_FEE_FILTER = Decimal(1000) / COIN
 
 
 class P2PIBDTxRelayTest(BitcoinTestFramework):
@@ -90,7 +92,12 @@ class P2PIBDTxRelayTest(BitcoinTestFramework):
         self.log.info("Check that nodes reset minfilter after coming out of IBD")
         for node in self.nodes:
             assert not node.getblockchaininfo()['initialblockdownload']
-            self.wait_until(lambda: all(peer['minfeefilter'] == NORMAL_FEE_FILTER for peer in node.getpeerinfo()))
+            # The fee filter rounder may select the next 1.1-spaced bucket
+            # above the FACTOR minimum after IBD.
+            self.wait_until(lambda: all(
+                NORMAL_FEE_FILTER <= peer['minfeefilter'] < NORMAL_FEE_FILTER * Decimal("1.1")
+                for peer in node.getpeerinfo()
+            ))
 
         self.log.info("Check that txs confirmed during IBD are not in the recently-confirmed filter once out of ibd")
         peer_inver = self.nodes[0].add_p2p_connection(P2PDataStore())

@@ -74,7 +74,9 @@ class WalletV3Test(BitcoinTestFramework):
     def send_tx(self, from_wallet, inputs, outputs, version):
         raw_tx = from_wallet.createrawtransaction(inputs=inputs, outputs=outputs, version=version)
         if inputs == []:
-            raw_tx = from_wallet.fundrawtransaction(raw_tx, {'include_unsafe' : True})["hex"]
+            # Empty-input funding must opt in explicitly to FACTOR replacement
+            # policy so the conflict scenarios below can replace this tx.
+            raw_tx = from_wallet.fundrawtransaction(raw_tx, {'include_unsafe' : True, 'replaceable': True})["hex"]
         raw_tx = from_wallet.signrawtransactionwithwallet(raw_tx)["hex"]
         txid = from_wallet.sendrawtransaction(raw_tx)
         return txid
@@ -325,7 +327,7 @@ class WalletV3Test(BitcoinTestFramework):
         outputs = {self.charlie.getnewaddress() : alice_v2_unspent['amount'] - Decimal(0.00015120)}
         self.send_tx(self.alice, [alice_v2_unspent], outputs, 2)
         # bob can now create a transaction
-        outputs = {self.bob.getnewaddress() : Decimal("0.01999")}
+        outputs = {self.bob.getnewaddress() : Decimal("0.0199")}
         self.send_tx(self.bob, [], outputs, 3)
 
     @cleanup
@@ -343,7 +345,7 @@ class WalletV3Test(BitcoinTestFramework):
         alice_unspent = self.alice.listunspent(minconf=0, maxconf=0)[0]
         # bob spends his utxo
         inputs=[]
-        outputs = {self.bob.getnewaddress() : Decimal("0.01999")}
+        outputs = {self.bob.getnewaddress() : Decimal("0.0199")}
         bob_txid = self.send_tx(self.bob, inputs, outputs, 3)
         # alice spends both of her utxos, replacing bob's tx
         outputs = {self.charlie.getnewaddress() : alice_v2_unspent['amount'] + alice_unspent['amount'] - Decimal(0.00005120)}
