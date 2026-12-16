@@ -45,6 +45,8 @@ class RawTransactionsTest(BitcoinTestFramework):
         self.num_nodes = 4
         self.extra_args = [[
             "-minrelaytxfee=0.00001000",
+            # Exercise explicit low-fee funding independently of FACTOR's 10 sat/vB wallet default.
+            "-mintxfee=0.00001000",
         ] for i in range(self.num_nodes)]
 
         self.setup_clean_chain = True

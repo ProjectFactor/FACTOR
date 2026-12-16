@@ -23,6 +23,7 @@ from test_framework.messages import (
     CTxOut,
     MAX_MONEY,
     MAX_BIP125_RBF_SEQUENCE,
+    MAX_SEQUENCE_NONFINAL,
     WITNESS_SCALE_FACTOR,
     ser_compact_size,
 )
@@ -660,7 +661,8 @@ class PSBTTest(BitcoinTestFramework):
                 assert_equal(psbt, p)
 
     def test_psbt_version(self):
-        tobump = self.nodes[0].sendtoaddress(self.nodes[0].getnewaddress(), 1)
+        # psbtbumpfee needs an explicitly replaceable transaction under FACTOR policy.
+        tobump = self.nodes[0].sendtoaddress(self.nodes[0].getnewaddress(), 1, replaceable=True)
         utxo = max(self.nodes[0].listunspent(), key=lambda coin: coin['amount'])
         half_amount = (utxo["amount"] / 2).quantize(Decimal('0.00000001'), rounding=ROUND_DOWN)
         outputs = [{self.nodes[0].getnewaddress(): half_amount}]
@@ -1081,11 +1083,11 @@ class PSBTTest(BitcoinTestFramework):
             assert "bip32_derivs" in psbt_in
         assert_equal(decoded_psbt["fallback_locktime"], block_height)
 
-        # Same construction without optional arguments
+        # FACTOR's RPC wallet defaults to non-RBF without optional arguments.
         psbtx_info = self.nodes[0].walletcreatefundedpsbt([], [{self.nodes[2].getnewaddress():unspent["amount"]+1}])
         decoded_psbt = self.nodes[0].decodepsbt(psbtx_info["psbt"])
         for psbt_in in decoded_psbt["inputs"]:
-            assert_equal(psbt_in["sequence"], MAX_BIP125_RBF_SEQUENCE)
+            assert_equal(psbt_in["sequence"], MAX_SEQUENCE_NONFINAL)
             assert "bip32_derivs" in psbt_in
         assert_equal(decoded_psbt["fallback_locktime"], 0)
 

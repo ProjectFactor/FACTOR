@@ -76,6 +76,8 @@ class AvoidReuseTest(BitcoinTestFramework):
         self.num_nodes = 2
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
+        # Preserve the small-output balance tolerances while testing address reuse.
+        self.extra_args = [["-mintxfee=0.00001000"] for _ in range(self.num_nodes)]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()

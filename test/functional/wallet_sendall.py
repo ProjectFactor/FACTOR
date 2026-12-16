@@ -38,6 +38,8 @@ class SendallTest(BitcoinTestFramework):
         getcontext().prec=10
         self.num_nodes = 1
         self.setup_clean_chain = True
+        # Keep the explicit 0.999 sat/vB boundary test independent of FACTOR's 10 sat/vB wallet default.
+        self.extra_args = [["-mintxfee=0.00001000"]]
 
     def assert_balance_swept_completely(self, tx, balance):
         output_sum = sum([o["value"] for o in tx["decoded"]["vout"]])

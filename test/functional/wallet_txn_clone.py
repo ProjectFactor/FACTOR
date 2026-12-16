@@ -21,7 +21,8 @@ from test_framework.messages import (
 class TxnMallTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 3
-        self.extra_args = [[] for i in range(self.num_nodes)]
+        # The metadata bump scenarios require explicit opt-in under FACTOR policy.
+        self.extra_args = [["-walletrbf=1"] for _ in range(self.num_nodes)]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -183,7 +184,7 @@ class TxnMallTest(BitcoinTestFramework):
 
         # Bumping either should prevent the other from being bumped as well
         for bump_malleated in [False, True]:
-            original_txid = wallet.sendtoaddress(def_wallet.getnewaddress(), Decimal("0.09"), comment="testing", fee_rate=1)
+            original_txid = wallet.sendtoaddress(def_wallet.getnewaddress(), Decimal("0.09"), comment="testing", fee_rate=10)
             malleated_tx, malleated_txid = self.malleate_tx(wallet, original_txid)
 
             blockhash = self.generateblock(self.nodes[0], def_wallet.getnewaddress(), [malleated_tx])["hash"]
@@ -205,7 +206,7 @@ class TxnMallTest(BitcoinTestFramework):
                 to_bump = original_txid
                 other_bump = malleated_txid
 
-            bumped = wallet.bumpfee(to_bump, fee_rate=10)
+            bumped = wallet.bumpfee(to_bump, fee_rate=20)
 
             def check_metadata():
                 original_txinfo = wallet.gettransaction(original_txid)

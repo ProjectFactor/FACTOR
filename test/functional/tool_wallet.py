@@ -359,7 +359,8 @@ class ToolWalletTest(BitcoinTestFramework):
         self.generate(self.nodes[0], 1)
 
         # parent tx
-        parent_txid = wallet.sendtoaddress(wallet.getnewaddress(), 0.03)
+        # FACTOR requires explicit opt-in for the conflicting parent to be replaced.
+        parent_txid = wallet.sendtoaddress(wallet.getnewaddress(), 0.03, replaceable=True)
         parent_txid_bytes = bytes.fromhex(parent_txid)[::-1]
         conflict_utxo = wallet.gettransaction(txid=parent_txid, verbose=True)["decoded"]["vin"][0]
 

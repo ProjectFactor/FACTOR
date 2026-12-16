@@ -18,6 +18,8 @@ class UnconfirmedInputTest(BitcoinTestFramework):
         getcontext().prec=9
         self.setup_clean_chain = True
         self.num_nodes = 1
+        # Parent feerate scenarios intentionally start below FACTOR's normal wallet minimum.
+        self.extra_args = [["-mintxfee=0.00001000"]]
 
     def setup_and_fund_wallet(self, walletname):
         self.nodes[0].createwallet(walletname)
@@ -354,7 +356,7 @@ class UnconfirmedInputTest(BitcoinTestFramework):
 
         self.assert_undershoots_target(parent_tx)
 
-        to_be_rbfed_ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate)
+        to_be_rbfed_ancestor_aware_txid = wallet.sendtoaddress(address=self.def_wallet.getnewaddress(), amount=Decimal('0.005'), fee_rate=self.target_fee_rate, replaceable=True)
         ancestor_aware_tx = wallet.gettransaction(txid=to_be_rbfed_ancestor_aware_txid, verbose=True)
 
         self.assert_spends_only_parents(ancestor_aware_tx, [parent_txid])

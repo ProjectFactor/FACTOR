@@ -126,7 +126,8 @@ class AddressInputTypeGrouping(BitcoinTestFramework):
         self.skip_if_no_wallet()
 
     def make_payment(self, A, B, v, addr_type):
-        fee_rate = random.randint(1, 20)
+        # Keep the varied fee scenarios above FACTOR's 10 base-unit/vB wallet minimum.
+        fee_rate = random.randint(10, 20)
         self.log.debug(f"Making payment of {v} FACT at fee_rate {fee_rate}")
         tx = B.sendtoaddress(
             address=A.getnewaddress(address_type=addr_type),

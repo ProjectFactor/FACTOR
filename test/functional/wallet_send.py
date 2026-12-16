@@ -32,7 +32,8 @@ class WalletSendTest(BitcoinTestFramework):
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
         self.supports_cli = False
-        self.extra_args = [["-datacarriersize=16"]] * self.num_nodes
+        # Several explicit low-fee cases exercise send options, not FACTOR's wallet default.
+        self.extra_args = [["-datacarriersize=16", "-mintxfee=0.00001000"] for _ in range(self.num_nodes)]
         getcontext().prec = 8 # Satoshi precision for Decimal
 
     def skip_test_if_missing_module(self):
@@ -98,9 +99,7 @@ class WalletSendTest(BitcoinTestFramework):
             options["locktime"] = locktime
         if lock_unspents is not None:
             options["lock_unspents"] = lock_unspents
-        if replaceable is None:
-            replaceable = True # default
-        else:
+        if replaceable is not None:
             options["replaceable"] = replaceable
         if subtract_fee_from_outputs is not None:
             options["subtract_fee_from_outputs"] = subtract_fee_from_outputs
