@@ -1053,6 +1053,16 @@ Note: Since the fee is calculated per virtual byte, a fee rate of "100 base unit
          </widget>
         </item>
         <item>
+         <widget class="QCheckBox" name="optInRBF">
+          <property name="text">
+           <string>Enable Replace-By-Fee</string>
+          </property>
+          <property name="toolTip">
+           <string>With Replace-By-Fee (BIP-125) you can increase a transaction's fee after it is sent. Without this, a higher fee may be recommended to compensate for increased transaction delay risk.</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <spacer name="verticalSpacerFee">
           <property name="orientation">
            <enum>Qt::Vertical</enum>

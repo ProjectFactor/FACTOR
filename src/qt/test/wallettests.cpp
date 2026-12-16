@@ -26,6 +26,7 @@
 #include <qt/walletmodel.h>
 #include <script/solver.h>
 #include <test/util/setup_common.h>
+#include <util/rbf.h>
 #include <validation.h>
 #include <wallet/test/util.h>
 #include <wallet/wallet.h>
@@ -120,6 +121,9 @@ void BumpFee(TransactionView& view, const Txid& txid, bool expectDisabled, std::
     action->setEnabled(expectDisabled);
     table->customContextMenuRequested({});
     QCOMPARE(action->isEnabled(), !expectDisabled);
+
+    // A non-replaceable transaction offers no bump action in the GUI.
+    if (expectDisabled && expectError.empty()) return;
 
     action->setEnabled(true);
     QString text;
@@ -280,16 +284,31 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
     TransactionTableModel* transactionTableModel = walletModel.getTransactionTableModel();
     QCOMPARE(transactionTableModel->rowCount({}), 105);
     // FACTOR's factoring-based regtest subsidy is much smaller than Bitcoin's.
+    QVERIFY(!wallet->m_signal_rbf);
+    QCheckBox* rbf_checkbox = sendCoinsDialog.findChild<QCheckBox*>("optInRBF");
+    QVERIFY(rbf_checkbox);
+    QVERIFY(rbf_checkbox->isChecked());
+    rbf_checkbox->setChecked(false);
     Txid txid1 = SendCoins(*wallet.get(), sendCoinsDialog, PKHash(), COIN / 100);
+    rbf_checkbox->setChecked(true);
     Txid txid2 = SendCoins(*wallet.get(), sendCoinsDialog, PKHash(), COIN / 50);
+    {
+        LOCK(wallet->cs_wallet);
+        const auto* non_rbf_tx = wallet->GetWalletTx(txid1);
+        const auto* rbf_tx = wallet->GetWalletTx(txid2);
+        QVERIFY(non_rbf_tx);
+        QVERIFY(rbf_tx);
+        QVERIFY(!SignalsOptInRBF(*non_rbf_tx->GetTx()));
+        QVERIFY(SignalsOptInRBF(*rbf_tx->GetTx()));
+    }
     // Transaction table model updates on a QueuedConnection, so process events to ensure it's updated.
     qApp->processEvents();
     QCOMPARE(transactionTableModel->rowCount({}), 107);
     QVERIFY(FindTx(*transactionTableModel, txid1).isValid());
     QVERIFY(FindTx(*transactionTableModel, txid2).isValid());
 
-    // Call bumpfee. Test canceled fullrbf bump, canceled bip-125-rbf bump, passing bump, and then failing bump.
-    BumpFee(transactionView, txid1, /*expectDisabled=*/false, /*expectError=*/{}, /*cancel=*/true);
+    // The unchecked GUI transaction cannot be bumped; the checked one can.
+    BumpFee(transactionView, txid1, /*expectDisabled=*/true, /*expectError=*/{}, /*cancel=*/false);
     BumpFee(transactionView, txid2, /*expectDisabled=*/false, /*expectError=*/{}, /*cancel=*/true);
     BumpFee(transactionView, txid2, /*expectDisabled=*/false, /*expectError=*/{}, /*cancel=*/false);
     BumpFee(transactionView, txid2, /*expectDisabled=*/true, /*expectError=*/"already bumped", /*cancel=*/false);

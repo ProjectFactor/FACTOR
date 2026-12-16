@@ -180,6 +180,9 @@ void SendCoinsDialog::setModel(WalletModel *_model)
         connect(ui->groupFee, &QButtonGroup::idClicked, this, &SendCoinsDialog::coinControlUpdateLabels);
 
         connect(ui->customFee, &BitcoinAmountField::valueChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
+        connect(ui->optInRBF, &QCheckBox::toggled, this, &SendCoinsDialog::updateSmartFeeLabel);
+        connect(ui->optInRBF, &QCheckBox::toggled, this, &SendCoinsDialog::coinControlUpdateLabels);
+        ui->optInRBF->setChecked(true);
         CAmount requiredFee = model->wallet().getRequiredFee(1000);
         ui->customFee->SetMinValue(requiredFee);
         if (ui->customFee->value() < requiredFee) {
@@ -353,9 +356,14 @@ bool SendCoinsDialog::PrepareSendText(QString& question_string, QString& informa
         question_string.append("</span><br />");
     }
 
-    // append RBF message
+    // Explain the transaction's selected replacement policy before sending.
     question_string.append("<span style='font-size:10pt; font-weight:normal;'>");
-    question_string.append(tr("You can increase the fee later."));
+    if (ui->optInRBF->isChecked()) {
+        question_string.append(tr("You can increase the fee later (signals Replace-By-Fee, BIP-125)."));
+    } else {
+        question_string.append(tr("Not signalling Replace-By-Fee, BIP-125."));
+    }
+    question_string.append("</span>");
 
     // add total amount in all subdivision units
     question_string.append("<hr />");
@@ -820,6 +828,7 @@ void SendCoinsDialog::updateCoinControlState()
     // Avoid using global defaults when sending money from the GUI
     // Either custom fee will be used or if not selected, the confirmation target from dropdown box
     m_coin_control->m_confirm_target = getConfTargetForIndex(ui->confTargetSelector->currentIndex());
+    m_coin_control->m_signal_bip125_rbf = ui->optInRBF->isChecked();
 }
 
 void SendCoinsDialog::updateNumberOfBlocks(int count, const QDateTime& blockDate, double nVerificationProgress, SyncType synctype, SynchronizationState sync_state) {
