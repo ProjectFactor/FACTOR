@@ -19,24 +19,56 @@ function(setup_split_debug_script)
 endfunction()
 
 function(add_windows_deploy_target)
-  configure_file(${PROJECT_SOURCE_DIR}/cmake/script/GenerateWindowsInstaller.cmake.in ${PROJECT_BINARY_DIR}/GenerateWindowsInstaller.cmake USE_SOURCE_PERMISSIONS @ONLY)
-  if(MINGW AND TARGET factorn AND TARGET factorn-qt AND TARGET factornd AND TARGET factorn-cli AND TARGET factorn-tx AND TARGET factorn-wallet AND TARGET factorn-util AND TARGET test_factorn)
-    add_custom_command(
-      OUTPUT ${PROJECT_BINARY_DIR}/factor-win64-setup.exe
-      WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
-      COMMAND ${CMAKE_COMMAND} -E make_directory release
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factorn> -o release/$<TARGET_FILE_NAME:factorn>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factorn-qt> -o release/$<TARGET_FILE_NAME:factorn-qt>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factornd> -o release/$<TARGET_FILE_NAME:factornd>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factorn-cli> -o release/$<TARGET_FILE_NAME:factorn-cli>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factorn-tx> -o release/$<TARGET_FILE_NAME:factorn-tx>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factorn-wallet> -o release/$<TARGET_FILE_NAME:factorn-wallet>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:factorn-util> -o release/$<TARGET_FILE_NAME:factorn-util>
-      COMMAND ${CMAKE_STRIP} $<TARGET_FILE:test_factorn> -o release/$<TARGET_FILE_NAME:test_factorn>
-      COMMAND ${CMAKE_COMMAND} -D BIN_DIR=release -D LIBEXEC_DIR=release -P GenerateWindowsInstaller.cmake
-    )
-    add_custom_target(deploy DEPENDS ${PROJECT_BINARY_DIR}/factor-win64-setup.exe)
+  if(NOT MINGW OR NOT TARGET factorn-qt)
+    return()
   endif()
+
+  set(INSTALLER_HAS_WRAPPER 0)
+  set(INSTALLER_HAS_DAEMON 0)
+  set(INSTALLER_HAS_CLI 0)
+  set(INSTALLER_HAS_TX 0)
+  set(INSTALLER_HAS_WALLET_TOOL 0)
+  set(INSTALLER_HAS_UTIL 0)
+  if(TARGET factorn)
+    set(INSTALLER_HAS_WRAPPER 1)
+  endif()
+  if(TARGET factornd)
+    set(INSTALLER_HAS_DAEMON 1)
+  endif()
+  if(TARGET factorn-cli)
+    set(INSTALLER_HAS_CLI 1)
+  endif()
+  if(TARGET factorn-tx)
+    set(INSTALLER_HAS_TX 1)
+  endif()
+  if(TARGET factorn-wallet)
+    set(INSTALLER_HAS_WALLET_TOOL 1)
+  endif()
+  if(TARGET factorn-util)
+    set(INSTALLER_HAS_UTIL 1)
+  endif()
+
+  configure_file(${PROJECT_SOURCE_DIR}/cmake/script/GenerateWindowsInstaller.cmake.in ${PROJECT_BINARY_DIR}/GenerateWindowsInstaller.cmake USE_SOURCE_PERMISSIONS @ONLY)
+
+  set(installer_targets)
+  set(installer_strip_commands)
+  foreach(target IN ITEMS factorn-qt factorn factornd factorn-cli factorn-tx factorn-wallet factorn-util)
+    if(TARGET ${target})
+      list(APPEND installer_targets ${target})
+      list(APPEND installer_strip_commands COMMAND ${CMAKE_STRIP} $<TARGET_FILE:${target}> -o release/$<TARGET_FILE_NAME:${target}>)
+    endif()
+  endforeach()
+
+  add_custom_command(
+    OUTPUT ${PROJECT_BINARY_DIR}/factor-win64-setup.exe
+    WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
+    COMMAND ${CMAKE_COMMAND} -E make_directory release
+    ${installer_strip_commands}
+    COMMAND ${CMAKE_COMMAND} -D BIN_DIR=release -P GenerateWindowsInstaller.cmake
+    DEPENDS ${installer_targets}
+    VERBATIM
+  )
+  add_custom_target(deploy DEPENDS ${PROJECT_BINARY_DIR}/factor-win64-setup.exe)
 endfunction()
 
 function(add_macos_deploy_target)
