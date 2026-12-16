@@ -21,6 +21,7 @@ the current startup guards; do not use validation binaries on live node data.
 - [Configuration](bitcoin-conf.md) and [data paths](files.md)
 - [Release gates](release-process.md) and [FACTOR manpages](man/README.md)
 - [v32.1 validation audit](factor-v32-release-audit.md) records completed checks and remaining release decisions.
+- [v32.1 upgrade and rollback draft](factor-v32-upgrade.md) describes the guarded operator procedure under validation.
 
 ## Inherited engineering manuals
 
