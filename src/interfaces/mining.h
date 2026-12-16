@@ -61,9 +61,9 @@ public:
      * version, timestamp, complete factoring proof, coinbase, and merkle root.
      * The factor, offset, and 64-bit nonce must satisfy the header's PoW.
      *
-     * @param[in] coinbase Complete coinbase transaction, including witness.
-     * @param[out] reason BIP22 failure reason.
-     * @param[out] debug More detailed rejection reason.
+     * Pass a complete coinbase transaction, including witness. The final two
+     * output arguments receive the BIP22 failure reason and a more detailed
+     * rejection reason.
      *
      * Unlike submitblock RPC, this does not add a missing coinbase witness
      * reserved value. At heights <= 16, the one-byte BIP34 height push in
