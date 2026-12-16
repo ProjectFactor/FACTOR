@@ -13,8 +13,11 @@ is engineering provenance, not FACTOR release authority.
    mainnet, testnet3, and regtest.
 2. Review consensus differences from the current FACTOR release: factoring
    header and proof, difficulty/deployments, chainwork, subsidy, Deadpool,
-   serialization, checkpoints, and every old/new rule boundary. Preserve the
-   chain's existing identity and document any intentional policy changes.
+   serialization, checkpoints, future-block time limits, and every old/new
+   rule boundary. Preserve the chain's existing identity. Verify FACTOR's
+   retained fee, wallet RBF, opt-in replacement, and peer defaults separately
+   from other upstream relay-policy changes. Decide data-carrier, automatic
+   port-mapping, inbound relay, and RPC capacity defaults before release.
 3. Validate from genesis through the agreed historical mainnet reference
    height **185,627** (December 9, 2026) on a disposable copy. Exercise
    reindex, restart, indexes, pruning boundaries, wallet migration, and
@@ -22,7 +25,9 @@ is engineering provenance, not FACTOR release authority.
    is a fixed validation fixture, not a claim about current tip. A pruned node
    with an unversioned announcement database needs complete block data to
    rebuild it; test that upgrade path before supporting it. Do not promise a
-   v22 downgrade after new extended-amount coin records are written.
+   v22 downgrade after new extended-amount coin records are written. A mainnet
+   replay does not validate historical testnet3 data; replay testnet3 separately
+   before claiming that network's upgrade path is validated.
 4. Run the FACTOR unit, functional, fuzz, and platform test gates for the
    exact commit. Record passes, failures, skipped cases, toolchains, and
    environment limits. Confirm FACTOR-specific fixtures rather than treating
