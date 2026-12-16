@@ -991,8 +991,9 @@ class WalletMigrationTest(BitcoinTestFramework):
         def_wallet.sendtoaddress(wallet.getnewaddress(), 10)
         self.generate(self.master_node, 1)
 
-        # parent tx
-        parent_txid = wallet.sendtoaddress(wallet.getnewaddress(), 9)
+        # The conflicting transaction must replace this parent under FACTOR's
+        # direct opt-in mempool policy; the v22 RPC wallet defaults to opt-out.
+        parent_txid = wallet.sendtoaddress(address=wallet.getnewaddress(), amount=9, replaceable=True)
         parent_txid_bytes = bytes.fromhex(parent_txid)[::-1]
         conflict_utxo = wallet.gettransaction(txid=parent_txid, verbose=True)["decoded"]["vin"][0]
 
