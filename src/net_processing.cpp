@@ -738,7 +738,7 @@ private:
     arith_uint256 GetAntiDoSWorkThreshold();
     /** Deal with state tracking and headers sync for peers that send
      * non-connecting headers (this can happen due to BIP 130 headers
-     * announcements for blocks interacting with the 2hr (MAX_FUTURE_BLOCK_TIME) rule). */
+     * announcements for blocks interacting with the MAX_FUTURE_BLOCK_TIME rule). */
     void HandleUnconnectingHeaders(CNode& pfrom, Peer& peer, const std::vector<CBlockHeader>& headers) EXCLUSIVE_LOCKS_REQUIRED(g_msgproc_mutex);
     /** Return true if the headers connect to each other, false otherwise */
     bool CheckHeadersAreContinuous(const std::vector<CBlockHeader>& headers) const;
@@ -3058,8 +3058,8 @@ bool PeerManagerImpl::TryLowWorkHeadersSync(Peer& peer, CNode& pfrom, const CBlo
                     m_chainparams.HeadersSync(), chain_start_header, minimum_chain_work));
             } catch (const HeadersSyncState::SystemClockError& e) {
                 // The chain state loading logic performs an earlier check to
-                // verify that the tip of the locally stored chain is <=
-                // system clock + MAX_FUTURE_BLOCK_TIME.
+                // verify that the tip of the locally stored chain is within
+                // this network's future-block time limit.
                 // But if we have no pre-existing chain state we might get here.
                 const auto msg{strprintf("Failure when attempting to initiate headers sync: %s", e.what())};
                 std::cerr << msg << std::endl;

@@ -69,7 +69,7 @@ struct HeadersSyncParams {
     //! buffer before feeding them into the permanent block index.
     size_t redownload_buffer_size{0};
     //! Largest consensus-valid future timestamp, in seconds, for this chain.
-    int64_t max_future_block_time{2 * 60 * 60};
+    int64_t max_future_block_time{30};
 };
 
 /**

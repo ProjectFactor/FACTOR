@@ -70,7 +70,7 @@ enum class BlockValidationResult {
     BLOCK_MUTATED,           //!< the block's data didn't match the data committed to by the PoW
     BLOCK_MISSING_PREV,      //!< We don't have the previous block the checked one is built on
     BLOCK_INVALID_PREV,      //!< A block this one builds on is invalid
-    BLOCK_TIME_FUTURE,       //!< block timestamp was > 2 hours in the future (or our clock is bad)
+    BLOCK_TIME_FUTURE,       //!< block timestamp exceeds the network's future-time limit (or our clock is bad)
     BLOCK_HEADER_LOW_WORK,   //!< the block header may be on a too-little-work chain
     BLOCK_CHECKPOINT,        //!< fork predates the last known FACTOR checkpoint
 };

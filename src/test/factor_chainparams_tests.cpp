@@ -70,8 +70,8 @@ BOOST_AUTO_TEST_CASE(network_identity_and_deployments)
     BOOST_CHECK_EQUAL(m.nDeadpoolAnnounceValidity, 672);
     BOOST_CHECK_EQUAL(t.nDeadpoolAnnounceMaturity, 5);
     BOOST_CHECK_EQUAL(r.nDeadpoolAnnounceValidity, 100);
-    BOOST_CHECK_EQUAL(main->HeadersSync().max_future_block_time, 2 * 60 * 60);
-    BOOST_CHECK_EQUAL(test->HeadersSync().max_future_block_time, 2 * 60 * 60);
+    BOOST_CHECK_EQUAL(main->HeadersSync().max_future_block_time, 30);
+    BOOST_CHECK_EQUAL(test->HeadersSync().max_future_block_time, 30);
     BOOST_CHECK_EQUAL(regtest->HeadersSync().max_future_block_time, 24 * 60 * 60);
     BOOST_REQUIRE_EQUAL(main->Checkpoints().size(), 2U);
     BOOST_CHECK(main->Checkpoints().at(0) == main_genesis);

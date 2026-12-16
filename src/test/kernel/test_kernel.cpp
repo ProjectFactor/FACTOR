@@ -182,7 +182,7 @@ public:
                 std::cout << "A block this one builds on is invalid" << std::endl;
                 break;
             case BlockValidationResult::TIME_FUTURE:
-                std::cout << "block timestamp was > 2 hours in the future (or our clock is bad)" << std::endl;
+                std::cout << "block timestamp exceeds the network's future-time limit (or our clock is bad)" << std::endl;
                 break;
             }
             return;

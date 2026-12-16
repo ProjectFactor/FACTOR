@@ -5,6 +5,7 @@
 """Test FACTOR's existing mainnet, testnet, and regtest identities."""
 
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.test_node import ErrorMatch
 from test_framework.util import assert_equal, initialize_datadir, p2p_port
 
 
@@ -51,6 +52,22 @@ class FactorNetworksTest(BitcoinTestFramework):
         assert_equal(regtest.getblockcount(), 1)
         assert_equal(main.getblockcount(), 0)
         assert_equal(test.getblockcount(), 0)
+
+        # A stored valid tip is rejected only when it exceeds that network's
+        # FACTOR v22 future-time allowance. This checks the startup validation
+        # path on mainnet without requiring another mainnet factoring proof.
+        for node, future_limit in ((main, 30), (test, 30), (regtest, 24 * 60 * 60)):
+            tip_time = node.getblockchaininfo()["time"]
+            height = node.getblockcount()
+            base_args = self.extra_args[node.index]
+            self.stop_node(node.index)
+            node.assert_start_raises_init_error(
+                extra_args=[*base_args, f"-mocktime={tip_time - future_limit - 1}"],
+                expected_msg="The block database contains a block which appears to be from the future.",
+                match=ErrorMatch.PARTIAL_REGEX,
+            )
+            self.start_node(node.index, extra_args=[*base_args, f"-mocktime={tip_time - future_limit}"])
+            assert_equal(node.getblockcount(), height)
 
 
 if __name__ == "__main__":
