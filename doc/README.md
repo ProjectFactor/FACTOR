@@ -7,7 +7,8 @@ the current startup guards; do not use validation binaries on live node data.
 
 ## FACTOR references
 
-- [Current FACTOR source documentation](https://github.com/ProjectFactor/FACTOR/blob/main/doc/README.md) covers existing chain behavior and links the versioned consensus, difficulty, monetary, Deadpool, mining, and RPC references.
+- The [architecture](factor-architecture.md), [consensus](factor-consensus.md), [difficulty](factor-difficulty.md), [monetary](factor-monetary-policy.md), [Deadpool](factor-deadpool.md), [mining](factor-mining.md), and [RPC](factor-rpc.md) references describe reviewed FACTOR v22 rules and interfaces. The guarded v32 port is checked separately in the [integration audit](factor-v32-release-audit.md); use current source for implementation details.
+- [IFaaS](factor-ifaas.md), [research](factor-research.md), [benchmark provenance](factor-benchmarks.md), and [history](factor-history.md) preserve project context with dated sources. The [repository knowledge index](../llms.txt) separates hosted Gateway material from native Core.
 - [Official FACTOR website](https://projectfactor.io/) provides public project knowledge.
 - [GUI payment URI notes](factor-gui-payment-uris.md) describe the integration behavior under test.
 - [Functional test guide](../test/functional/README.md), [contribution guide](../CONTRIBUTING.md), and [security guidance](../SECURITY.md) apply to this tree.
