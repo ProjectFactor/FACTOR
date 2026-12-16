@@ -20,7 +20,7 @@ from test_framework.util import (
 )
 from test_framework.wallet import MiniWallet
 from test_framework.address import ADDRESS_BCRT1_UNSPENDABLE
-from test_framework.mempool_util import DEFAULT_CLUSTER_LIMIT
+from test_framework.mempool_util import DEFAULT_CLUSTER_LIMIT, DEFAULT_INCREMENTAL_RELAY_FEE, DEFAULT_MIN_RELAY_TX_FEE
 
 MAX_REPLACEMENT_LIMIT = 100
 # FACTOR regtest coinbase outputs are much smaller than Bitcoin's. Scale only
@@ -70,8 +70,11 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         self.log.info("Running test replacement relay fee...")
         self.test_replacement_relay_fee()
 
-        self.log.info("Running test full replace by fee...")
-        self.test_fullrbf()
+        self.log.info("Running test FACTOR opt-in replacement policy...")
+        self.test_opt_in_replacement()
+
+        self.log.info("Running test TRUC sibling opt-out policy...")
+        self.test_truc_sibling_opt_out()
 
         self.log.info("Running test incremental relay feerates...")
         self.test_incremental_relay_feerates()
@@ -111,7 +114,8 @@ class ReplaceByFeeTest(BitcoinTestFramework):
 
         # This will raise an exception due to insufficient fee
         reject_reason = "insufficient fee"
-        reject_details = f"{reject_reason}, rejecting replacement {tx.txid_hex}, not enough additional fees to relay; 0.00 < 0.00000011"
+        required_fee = get_fee(tx.get_vsize(), Decimal(DEFAULT_INCREMENTAL_RELAY_FEE) / COIN)
+        reject_details = f"{reject_reason}, rejecting replacement {tx.txid_hex}, not enough additional fees to relay; 0.00 < {required_fee:.8f}"
         res = self.nodes[0].testmempoolaccept(rawtxs=[tx_hex])[0]
         assert_equal(res["reject-reason"], reject_reason)
         assert_equal(res["reject-details"], reject_details)
@@ -337,7 +341,11 @@ class ReplaceByFeeTest(BitcoinTestFramework):
     def test_new_unconfirmed_input_with_low_feerate(self):
         """Replacements that add new unconfirmed inputs are allowed, but must pass the feerate diagram check"""
         confirmed_utxos = [self.make_utxo(self.nodes[0], 11 * TEST_COIN // 10) for _ in range(3)]
-        large_low_feerate = self.wallet.create_self_transfer(utxo_to_spend=confirmed_utxos[0], target_vsize=10000, fee=Decimal("0.00001000"))
+        large_low_feerate = self.wallet.create_self_transfer(
+            utxo_to_spend=confirmed_utxos[0],
+            target_vsize=10000,
+            fee=get_fee(10000, Decimal(DEFAULT_MIN_RELAY_TX_FEE) / COIN),
+        )
         self.nodes[0].sendrawtransaction(large_low_feerate['hex'])
         unconfirmed_utxo = large_low_feerate['new_utxo']
 
@@ -358,8 +366,9 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         # Start by creating a single transaction with many outputs
         initial_nValue = 10 * TEST_COIN
         utxo = self.make_utxo(self.nodes[0], initial_nValue)
-        fee = 500  # Covers the 101-output split and each small child tx.
-        split_value = int((initial_nValue - fee) / (MAX_REPLACEMENT_LIMIT + 1))
+        split_fee = 10 * DEFAULT_MIN_RELAY_TX_FEE  # Covers the 101-output split.
+        child_fee = 500  # Covers each small child transaction.
+        split_value = int((initial_nValue - split_fee) / (MAX_REPLACEMENT_LIMIT + 1))
 
         splitting_tx_utxos = self.wallet.send_self_transfer_multi(
             from_node=self.nodes[0],
@@ -377,13 +386,13 @@ class ReplaceByFeeTest(BitcoinTestFramework):
                 from_node=self.nodes[0],
                 utxo_to_spend=utxo,
                 sequence=0,
-                fee=Decimal(fee) / COIN,
+                fee=Decimal(child_fee) / COIN,
             )
 
         # Now create doublespend of the whole lot; should fail.
         # Need a big enough fee to cover all spending transactions and have
         # a higher fee rate
-        double_spend_value = (split_value - 100 * fee) * (MAX_REPLACEMENT_LIMIT + 1)
+        double_spend_value = (split_value - 100 * child_fee) * (MAX_REPLACEMENT_LIMIT + 1)
         double_tx = self.wallet.create_self_transfer_multi(
             utxos_to_spend=splitting_tx_utxos,
             sequence=0,
@@ -493,8 +502,8 @@ class ReplaceByFeeTest(BitcoinTestFramework):
         tx = self.wallet.send_self_transfer(from_node=self.nodes[0])['tx']
 
         # Higher fee, higher feerate, different txid, but the replacement does not provide a relay
-        # fee conforming to node's `incrementalrelayfee` policy of 100 sat per KB.
-        assert_equal(self.nodes[0].getmempoolinfo()["incrementalrelayfee"], Decimal("0.000001"))
+        # fee conforming to FACTOR's default `incrementalrelayfee` policy.
+        assert_equal(self.nodes[0].getmempoolinfo()["incrementalrelayfee"], Decimal(DEFAULT_INCREMENTAL_RELAY_FEE) / COIN)
         tx.vout[0].nValue -= 1
         assert_raises_rpc_error(-26, "insufficient fee", self.nodes[0].sendrawtransaction, tx.serialize().hex())
 
@@ -534,13 +543,13 @@ class ReplaceByFeeTest(BitcoinTestFramework):
             else:
                 node.sendrawtransaction(replacement_tx['hex'])
 
-    def test_fullrbf(self):
-        # BIP125 signaling is not respected
+    def test_opt_in_replacement(self):
+        # FACTOR v22 requires each directly replaced transaction to signal RBF.
 
         confirmed_utxo = self.make_utxo(self.nodes[0], 2 * TEST_COIN)
-        assert self.nodes[0].getmempoolinfo()["fullrbf"]
+        assert_equal(False, self.nodes[0].getmempoolinfo()["fullrbf"])
 
-        # Create an explicitly opt-out BIP125 transaction, which will be ignored
+        # A higher-fee transaction cannot replace an explicit opt-out.
         optout_tx = self.wallet.send_self_transfer(
             from_node=self.nodes[0],
             utxo_to_spend=confirmed_utxo,
@@ -554,12 +563,64 @@ class ReplaceByFeeTest(BitcoinTestFramework):
                 fee_rate=Decimal('0.02'),
         )
 
-        # Send the replacement transaction, conflicting with the optout_tx.
-        self.nodes[0].sendrawtransaction(conflicting_tx['hex'], 0)
+        assert_raises_rpc_error(-26, "txn-mempool-conflict", self.nodes[0].sendrawtransaction, conflicting_tx['hex'], 0)
+        assert optout_tx['txid'] in self.nodes[0].getrawmempool()
+        assert conflicting_tx['txid'] not in self.nodes[0].getrawmempool()
 
-        # Optout_tx is not anymore in the mempool.
-        assert optout_tx['txid'] not in self.nodes[0].getrawmempool()
-        assert conflicting_tx['txid'] in self.nodes[0].getrawmempool()
+        # An opt-in parent does not make its opt-out child directly replaceable.
+        confirmed_utxo = self.make_utxo(self.nodes[0], 2 * TEST_COIN)
+        optin_parent = self.wallet.send_self_transfer(
+            from_node=self.nodes[0],
+            utxo_to_spend=confirmed_utxo,
+            sequence=MAX_BIP125_RBF_SEQUENCE,
+            fee_rate=Decimal('0.01'),
+        )
+        optout_child = self.wallet.send_self_transfer(
+            from_node=self.nodes[0],
+            utxo_to_spend=optin_parent['new_utxo'],
+            sequence=MAX_BIP125_RBF_SEQUENCE + 1,
+            fee_rate=Decimal('0.01'),
+        )
+        assert_equal(True, self.nodes[0].getmempoolentry(optout_child['txid'])['bip125-replaceable'])
+        conflicting_child = self.wallet.create_self_transfer(
+            utxo_to_spend=optin_parent['new_utxo'],
+            fee_rate=Decimal('0.02'),
+        )
+        assert_raises_rpc_error(-26, "txn-mempool-conflict", self.nodes[0].sendrawtransaction, conflicting_child['hex'], 0)
+        assert optout_child['txid'] in self.nodes[0].getrawmempool()
+        assert conflicting_child['txid'] not in self.nodes[0].getrawmempool()
+
+        # The opted-in parent can still be replaced, which removes its child.
+        replacement_parent = self.wallet.create_self_transfer(
+            utxo_to_spend=confirmed_utxo,
+            fee_rate=Decimal('0.1'),
+        )
+        self.nodes[0].sendrawtransaction(replacement_parent['hex'], 0)
+        assert optin_parent['txid'] not in self.nodes[0].getrawmempool()
+        assert optout_child['txid'] not in self.nodes[0].getrawmempool()
+        assert replacement_parent['txid'] in self.nodes[0].getrawmempool()
+
+    def test_truc_sibling_opt_out(self):
+        # Sibling eviction must not bypass FACTOR's opt-in replacement rule.
+        self.make_utxo(self.nodes[0], 2 * TEST_COIN)
+        parent = self.wallet.send_self_transfer_multi(
+            from_node=self.nodes[0], num_outputs=2, version=3,
+        )
+        optout_sibling = self.wallet.send_self_transfer(
+            from_node=self.nodes[0],
+            utxo_to_spend=parent['new_utxos'][0],
+            sequence=MAX_BIP125_RBF_SEQUENCE + 1,
+            version=3,
+        )
+        assert_equal(True, self.nodes[0].getmempoolentry(optout_sibling['txid'])['bip125-replaceable'])
+        evicting_sibling = self.wallet.create_self_transfer(
+            utxo_to_spend=parent['new_utxos'][1],
+            fee_rate=Decimal('0.03'),
+            version=3,
+        )
+        assert_raises_rpc_error(-26, "txn-mempool-conflict", self.nodes[0].sendrawtransaction, evicting_sibling['hex'], 0)
+        assert optout_sibling['txid'] in self.nodes[0].getrawmempool()
+        assert evicting_sibling['txid'] not in self.nodes[0].getrawmempool()
 
 if __name__ == '__main__':
     ReplaceByFeeTest(__file__).main()

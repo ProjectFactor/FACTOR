@@ -7,8 +7,8 @@ from test_framework.util import assert_equal
 from test_framework.test_framework import BitcoinTestFramework
 
 '''
-This test exercises the deprecatedrpc=bip125 flag and deprecated -walletrbf options
-and should be removed when the options are removed post deprecation.
+Exercise FACTOR's non-replaceable wallet default and the -walletrbf override.
+The bip125 RPC field is retained through the deprecated RPC flag.
 '''
 class WalletDeprecatedRBFTest(BitcoinTestFramework):
     def set_test_params(self):
@@ -20,9 +20,9 @@ class WalletDeprecatedRBFTest(BitcoinTestFramework):
       self.skip_if_no_wallet()
 
     def run_test(self):
-      self.log.info("Test -deprecatedrpc=bip125 and -walletrbf startup option")
+      self.log.info("Test FACTOR's default wallet RBF setting and -walletrbf override")
 
-      self.restart_node(0, extra_args=["-walletrbf=0", "-deprecatedrpc=bip125"])
+      self.restart_node(0, extra_args=["-deprecatedrpc=bip125"])
       node = self.nodes[0]
       node.createwallet("deprecated_optinrbf")
       wallet = node.get_wallet_rpc("deprecated_optinrbf")
@@ -30,7 +30,13 @@ class WalletDeprecatedRBFTest(BitcoinTestFramework):
       tx = wallet.gettransaction(wallet.sendall(recipients=[wallet.getnewaddress()])["txid"])
       assert_equal("bip125-replaceable" in tx, True)
       assert_equal(tx["bip125-replaceable"], "no")
-      self.stop_node(0, expected_stderr="Warning: -walletrbf is deprecated and will be fully removed in the next release.")
+      self.generatetoaddress(node, nblocks=1, address=wallet.getnewaddress(), sync_fun=self.no_op)
+
+      self.restart_node(0, extra_args=["-walletrbf=1", "-deprecatedrpc=bip125"])
+      self.nodes[0].loadwallet("deprecated_optinrbf")
+      wallet = self.nodes[0].get_wallet_rpc("deprecated_optinrbf")
+      tx = wallet.gettransaction(wallet.sendall(recipients=[wallet.getnewaddress()])["txid"])
+      assert_equal(tx["bip125-replaceable"], "yes")
 
 
 if __name__ == '__main__':

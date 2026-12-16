@@ -21,6 +21,7 @@ from test_framework.blocktools import (
 from test_framework.descriptors import descsum_create
 from test_framework.extendedkey import ExtendedPrivateKey
 from test_framework.messages import (
+    COIN,
     MAX_BIP125_RBF_SEQUENCE,
     MAX_SEQUENCE_NONFINAL,
 )
@@ -29,6 +30,7 @@ from test_framework.util import (
     assert_equal,
     assert_fee_amount,
     assert_greater_than,
+    assert_greater_than_or_equal,
     assert_raises_rpc_error,
     get_fee,
     find_vout_for_address,
@@ -60,7 +62,8 @@ class BumpFeeTest(BitcoinTestFramework):
         self.extra_args = [[
             "-mintxfee=0.00002",
             "-addresstype=bech32",
-        ] for i in range(self.num_nodes)]
+        ] for _ in range(self.num_nodes)]
+        self.extra_args[1].append("-walletrbf=1")
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -88,11 +91,12 @@ class BumpFeeTest(BitcoinTestFramework):
 
         self.log.info("Running tests")
         dest_address = peer_node.getnewaddress()
+        self.test_default_bump_respects_wallet_min(rbf_node, dest_address)
         for mode in ["default", "fee_rate", "new_outputs"]:
             test_simple_bumpfee_succeeds(self, mode, rbf_node, peer_node, dest_address)
         self.test_invalid_parameters(rbf_node, peer_node, dest_address)
         test_segwit_bumpfee_succeeds(self, rbf_node, dest_address)
-        test_nonrbf_bumpfee_succeeds(self, peer_node, dest_address)
+        test_nonrbf_bumpfee_fails(self, peer_node, dest_address)
         test_notmine_bumpfee(self, rbf_node, peer_node, dest_address)
         test_bumpfee_with_descendant_fails(self, rbf_node, rbf_node_address, dest_address)
         test_bumpfee_with_abandoned_descendant_succeeds(self, rbf_node, rbf_node_address, dest_address)
@@ -116,6 +120,27 @@ class BumpFeeTest(BitcoinTestFramework):
         # Context independent tests
         test_feerate_checks_replaced_outputs(self, rbf_node, peer_node)
         test_bumpfee_with_feerate_ignores_walletincrementalrelayfee(self, rbf_node, peer_node)
+
+    def test_default_bump_respects_wallet_min(self, rbf_node, dest_address):
+        self.log.info("Test automatic bump with no fee estimate and a raised FACTOR wallet minimum")
+        rbfid = spend_one_input(rbf_node, dest_address, change_size=Decimal("0.00049800"))
+        self.stop_node(1)
+        for name in ("block_policy_estimates.dat", "mempool_policy_estimator.dat"):
+            (rbf_node.chain_path / "fees" / name).unlink(missing_ok=True)
+        self.start_node(1, extra_args=["-mintxfee=0.0001", "-addresstype=bech32", "-walletrbf=1"])
+        rbf_node.walletpassphrase(WALLET_PASSPHRASE, WALLET_PASSPHRASE_TIMEOUT)
+        self.wait_until(lambda: rbfid in rbf_node.getrawmempool())
+        assert "errors" in rbf_node.estimatesmartfee(6, "economical")
+
+        bumped = rbf_node.bumpfee(rbfid)
+        assert_equal(bumped["errors"], [])
+        vsize = rbf_node.getrawtransaction(bumped["txid"], 1)["vsize"]
+        assert_greater_than_or_equal(bumped["fee"] * COIN, get_fee(vsize, Decimal("0.0001")) * COIN)
+
+        self.restart_node(1, self.extra_args[1])
+        rbf_node.walletpassphrase(WALLET_PASSPHRASE, WALLET_PASSPHRASE_TIMEOUT)
+        self.connect_nodes(0, 1)
+        self.clear_mempool()
 
     def test_invalid_parameters(self, rbf_node, peer_node, dest_address):
         self.log.info('Test invalid parameters')
@@ -371,10 +396,11 @@ def test_segwit_bumpfee_succeeds(self, rbf_node, dest_address):
     self.clear_mempool()
 
 
-def test_nonrbf_bumpfee_succeeds(self, peer_node, dest_address):
-    self.log.info("Test that we can replace a non RBF transaction")
+def test_nonrbf_bumpfee_fails(self, peer_node, dest_address):
+    self.log.info("Test that FACTOR rejects bumping a non-RBF transaction")
     not_rbfid = peer_node.sendtoaddress(dest_address, Decimal("0.00090000"))
-    peer_node.bumpfee(not_rbfid)
+    assert_raises_rpc_error(-4, "Transaction is not BIP 125 replaceable", peer_node.bumpfee, not_rbfid)
+    assert_raises_rpc_error(-4, "Transaction is not BIP 125 replaceable", peer_node.psbtbumpfee, not_rbfid)
     self.clear_mempool()
 
 
@@ -647,7 +673,7 @@ def test_rebumping(self, rbf_node, dest_address):
 
 
 def test_rebumping_not_replaceable(self, rbf_node, dest_address):
-    self.log.info("Test that re-bumping non-replaceable passes")
+    self.log.info("Test that re-bumping non-replaceable fails")
     rbfid = spend_one_input(rbf_node, dest_address)
 
     def check_sequence(tx, seq_in):
@@ -658,8 +684,7 @@ def test_rebumping_not_replaceable(self, rbf_node, dest_address):
 
     bumped = rbf_node.bumpfee(rbfid, fee_rate=ECONOMICAL, replaceable=False)
     check_sequence(bumped, MAX_SEQUENCE_NONFINAL)
-    bumped = rbf_node.bumpfee(bumped["txid"], {"fee_rate": NORMAL})
-    check_sequence(bumped, MAX_BIP125_RBF_SEQUENCE)
+    assert_raises_rpc_error(-4, "Transaction is not BIP 125 replaceable", rbf_node.bumpfee, bumped["txid"], {"fee_rate": NORMAL})
 
     self.clear_mempool()
 
@@ -826,10 +851,10 @@ def test_bumpfee_with_feerate_ignores_walletincrementalrelayfee(self, rbf_node, 
 
     # Ensure you can not fee bump if the fee_rate is more than original fee_rate but the additional fee does
     # not cover incrementalrelayfee for the size of the replacement transaction
-    assert_raises_rpc_error(-8, "Insufficient total fee", rbf_node.bumpfee, tx["txid"], {"fee_rate": 2.09})
+    assert_raises_rpc_error(-8, "Insufficient total fee", rbf_node.bumpfee, tx["txid"], {"fee_rate": 2.99})
 
     # You can fee bump as long as the new fee set from fee_rate is at least (original fee + incrementalrelayfee)
-    rbf_node.bumpfee(tx["txid"], {"fee_rate": 2.1})
+    rbf_node.bumpfee(tx["txid"], {"fee_rate": 3.0})
     self.clear_mempool()
 
 

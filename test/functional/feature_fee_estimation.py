@@ -34,7 +34,7 @@ from test_framework.wallet import MiniWallet
 
 MAX_FILE_AGE = 60
 SECONDS_PER_HOUR = 60 * 60
-MIN_BUCKET_FEERATE = Decimal(100) / Decimal(COIN)
+MIN_BUCKET_FEERATE = Decimal(1000) / Decimal(COIN)
 TXS_COUNT = 24
 MEMPOOL_HEALTH_WINDOW = 6
 BLOCK_POLICY_ESTIMATOR_ERROR = "Insufficient data or no feerate found"
@@ -220,10 +220,8 @@ class EstimateFeeTest(BitcoinTestFramework):
                     self.nodes[from_index],
                     self.confutxo,
                     self.memutxo,
-                    # Two FACTOR coinbases split 2,048 ways leave about
-                    # 15,400 FACT base units per input. Keep each payment small
-                    # enough that the fee sample consists mostly of one-input
-                    # transactions, as this congestion test requires.
+                    # Keep each payment small enough that fee samples mostly
+                    # use one input under FACTOR's existing relay fee floor.
                     Decimal("0.00002"),
                     min_fee,
                     min_fee,
@@ -238,10 +236,10 @@ class EstimateFeeTest(BitcoinTestFramework):
             self.update_utxo(mined)
 
     def initial_split(self, node):
-        """Split two coinbase UTxOs into many small coins"""
+        """Split enough FACTOR coinbase UTXOs to fund fee samples above its relay floor."""
         self.confutxo = self.wallet.send_self_transfer_multi(
             from_node=node,
-            utxos_to_spend=[self.wallet.get_utxo() for _ in range(2)],
+            utxos_to_spend=[self.wallet.get_utxo() for _ in range(12)],
             num_outputs=2048)['new_utxos']
         while len(node.getrawmempool()) > 0:
             self.generate(node, 1, sync_fun=self.no_op)
@@ -402,6 +400,19 @@ class EstimateFeeTest(BitcoinTestFramework):
         self.stop_node(0)
         assert_equal(os.path.isfile(legacy_fee_dat), False)
 
+        # FACTOR's restored 1000-unit bucket floor invalidates earlier v32
+        # estimator data written with a 100-unit floor.
+        fee_data = block_policy_fee_dat.read_bytes()
+        assert_greater_than(int.from_bytes(fee_data[:4], "little"), 309900)
+        block_policy_fee_dat.write_bytes((309900).to_bytes(4, "little") + fee_data[4:])
+        self.start_node(0)
+        assert_equal(self.nodes[0].estimatesmartfee(1, "economical", {"fee_rate_estimator": "block_policy"})["errors"], [BLOCK_POLICY_ESTIMATOR_ERROR])
+        self.stop_node(0)
+        block_policy_fee_dat.write_bytes(fee_data)
+        self.start_node(0)
+        assert_equal(self.nodes[0].estimatesmartfee(1, "economical", {"fee_rate_estimator": "block_policy"})["feerate"], fee_rate)
+        self.stop_node(0)
+
         # Stop the node and backdate the block policy estimator file more than MAX_FILE_AGE
         last_modified_time = time.time() - (MAX_FILE_AGE + 1) * SECONDS_PER_HOUR
         os.utime(block_policy_fee_dat, (last_modified_time, last_modified_time))
@@ -548,13 +559,13 @@ class EstimateFeeTest(BitcoinTestFramework):
         # Check the fee estimates for both modes after mining low fee transactions.
         check_fee_estimates_btw_modes(self.nodes[0], high_feerate, low_feerate)
 
-    def test_sub_1s_per_vb_estimates(self):
-        feerate_0_5_s_per_vb = MIN_BUCKET_FEERATE * 5
-        feerate_1_s_per_vb = Decimal(1000) / Decimal(COIN)
+    def test_estimates_above_factor_floor(self):
+        low_feerate = MIN_BUCKET_FEERATE * 5
+        high_feerate = MIN_BUCKET_FEERATE * 10
         for i in range(6):
-            self.broadcast_and_maybe_mine(self.nodes[1], feerate_0_5_s_per_vb, TXS_COUNT)
-            self.broadcast_and_maybe_mine(self.nodes[1], feerate_1_s_per_vb, TXS_COUNT, 1, self.nodes[2])
-        assert_equal(feerate_0_5_s_per_vb, self.nodes[0].estimatesmartfee(1, "economical", {"fee_rate_estimator": "block_policy"})["feerate"])
+            self.broadcast_and_maybe_mine(self.nodes[1], low_feerate, TXS_COUNT)
+            self.broadcast_and_maybe_mine(self.nodes[1], high_feerate, TXS_COUNT, 1, self.nodes[2])
+        assert_equal(low_feerate, self.nodes[0].estimatesmartfee(1, "economical", {"fee_rate_estimator": "block_policy"})["feerate"])
 
 
     def test_estimatesmartfee_return_mempool_estimates(self):
@@ -616,12 +627,14 @@ class EstimateFeeTest(BitcoinTestFramework):
         assert "feerate" in block_policy_estimate
         # With an empty but healthy mempool the mempool estimator has no percentile data,
         # so it falls back to the fee rate floor: the max of minrelaytxfee and mempoolminfee.
-        # That floor is lower than the block policy estimate, so the combined estimator returns it.
         mempool_info = node0.getmempoolinfo()
         floor = max(mempool_info["minrelaytxfee"], mempool_info["mempoolminfee"])
+        mempool_estimate = node0.estimatesmartfee(1, "economical", {"fee_rate_estimator": "mempool_policy"})
+        verify_estimate_response(mempool_estimate, floor, [])
         combined_estimate = node0.estimatesmartfee(1, "economical", {"fee_rate_estimator": "auto"})
         verify_estimate_response(combined_estimate, floor, [])
-        assert_equal(combined_estimate["estimator"], "mempool_policy")
+        expected_estimator = "mempool_policy" if floor < block_policy_estimate["feerate"] else "block_policy"
+        assert_equal(combined_estimate["estimator"], expected_estimator)
 
     def test_fallback_to_block_policy_on_low_coverage(self):
         self.clear_estimates()
@@ -731,7 +744,7 @@ class EstimateFeeTest(BitcoinTestFramework):
         self.log.info("This test is time consuming, please be patient")
         self.log.info("Splitting inputs so we can generate tx's")
 
-        # Split two coinbases into many small utxos
+        # Split mature FACTOR coinbases into funded fee-test inputs.
         self.start_node(0)
         self.wallet = MiniWallet(self.nodes[0])
         self.initial_split(self.nodes[0])
@@ -768,7 +781,7 @@ class EstimateFeeTest(BitcoinTestFramework):
         self.test_old_fee_estimate_file()
 
         # Earlier congestion leaves a variable number of adequately funded
-        # outputs. Split two mature FACTOR rewards again so RBF always has
+        # outputs. Split mature FACTOR rewards again so RBF always has
         # enough inputs, then reset estimator history for this independent case.
         self.initial_split(self.nodes[0])
         self.clear_estimates()
@@ -781,8 +794,8 @@ class EstimateFeeTest(BitcoinTestFramework):
         self.test_estimation_modes()
 
         self.clear_estimates()
-        self.log.info("Test that estimatesmartfee returns a sub 1s/vb fee rate estimate")
-        self.test_sub_1s_per_vb_estimates()
+        self.log.info("Test that estimatesmartfee returns a fee rate above FACTOR's estimator floor")
+        self.test_estimates_above_factor_floor()
 
         self.log.info("Test that estimatesmartfee returns mempool estimates when lower")
         # Fund the 250 standard-sized transactions needed to fill FACTOR's

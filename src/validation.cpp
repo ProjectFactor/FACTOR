@@ -868,7 +868,14 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
                 // Transaction conflicts with a mempool tx, but we're not allowing replacements in this context.
                 return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "bip125-replacement-disallowed");
             }
-            ws.m_conflicts.insert(ptxConflicting->GetHash());
+            if (!ws.m_conflicts.contains(ptxConflicting->GetHash())) {
+                // Preserve FACTOR v22's explicit opt-in policy for each direct conflict.
+                // An opt-in ancestor does not make an opt-out child replaceable.
+                if (!SignalsOptInRBF(*ptxConflicting)) {
+                    return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "txn-mempool-conflict");
+                }
+                ws.m_conflicts.insert(ptxConflicting->GetHash());
+            }
         }
     }
 
@@ -999,6 +1006,9 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
             if (args.m_allow_sibling_eviction && err->second != nullptr) {
                 // We should only be considering where replacement is considered valid as well.
                 Assume(args.m_allow_replacement);
+                if (!SignalsOptInRBF(*err->second)) {
+                    return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "txn-mempool-conflict");
+                }
                 // Potential sibling eviction. Add the sibling to our list of mempool conflicts to be
                 // included in RBF checks.
                 ws.m_conflicts.insert(err->second->GetHash());
@@ -1008,9 +1018,6 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
                 ws.m_iters_conflicting.insert(m_pool.GetIter(err->second->GetHash()).value());
                 ws.m_sibling_eviction = true;
                 // The sibling will be treated as part of the to-be-replaced set in ReplacementChecks.
-                // Note that we are not checking whether it opts in to replaceability via BIP125 or TRUC
-                // (which is normally done in PreChecks). However, the only way a TRUC transaction can
-                // have a non-TRUC and non-BIP125 descendant is due to a reorg.
             } else {
                 return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "TRUC-violation", err->first);
             }
@@ -2520,7 +2527,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     // upgrade from one software version to the next after a consensus rule
     // change is potentially tricky and issue-specific (see NeedsRedownload()
     // for one approach that was used for BIP 141 deployment).
-    // Also, currently the rule against blocks more than 2 hours in the future
+    // Also, currently the rule against blocks too far in the future
     // is enforced in ContextualCheckBlockHeader(); we wouldn't want to
     // re-enforce that rule here (at least until we make it impossible for
     // the clock to go backward).
@@ -4360,7 +4367,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     }
 
     // FACTOR v22 permits a 24-hour future window on regtest. Mainnet and
-    // testnet retain the normal two-hour bound. v22's GetAdjustedTime()
+    // testnet retain their 30-second bound. v22's GetAdjustedTime()
     // returns local time without a peer offset, matching v32's node clock.
     const auto max_future_time = std::chrono::seconds{chainman.GetParams().HeadersSync().max_future_block_time};
     if (block.Time() > NodeClock::now() + max_future_time) {

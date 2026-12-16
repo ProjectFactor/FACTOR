@@ -200,7 +200,9 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         tx.wit.vtxinwit.append(deepcopy(tx.wit.vtxinwit[0]))
         tx.vin[0].prevout = COutPoint(hash=int(txid_0, 16), n=0)
         tx.vin[1].prevout = COutPoint(hash=int(txid_1, 16), n=0)
-        reference_input = self.reward_amount('0.1')
+        # Fund the large OP_RETURN standardness cases at FACTOR's 1-unit/vB
+        # relay floor, including the maximum standard transaction size.
+        reference_input = self.reward_amount('0.5')
         tx.vout[0].nValue = int(reference_input * COIN)
         raw_tx_spend_both = tx.serialize().hex()
         txid_spend_both = self.wallet.sendrawtransaction(from_node=node, tx_hex=raw_tx_spend_both)

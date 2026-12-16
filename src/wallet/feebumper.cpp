@@ -40,6 +40,11 @@ static feebumper::Result PreconditionChecks(const CWallet& wallet, const CWallet
         return feebumper::Result::WALLET_ERROR;
     }
 
+    if (!SignalsOptInRBF(*wtx.GetTx())) {
+        errors.emplace_back(Untranslated("Transaction is not BIP 125 replaceable"));
+        return feebumper::Result::WALLET_ERROR;
+    }
+
     if (wtx.m_replaced_by_txid) {
         errors.push_back(Untranslated(strprintf("Cannot bump transaction %s which was already bumped by transaction %s", wtx.GetHash().ToString(), wtx.m_replaced_by_txid->ToString())));
         return feebumper::Result::WALLET_ERROR;
@@ -137,8 +142,11 @@ static CFeeRate EstimateFeeRate(const CWallet& wallet, const CWalletTx& wtx, con
     CFeeRate wallet_incremental_relay_fee = CFeeRate(WALLET_INCREMENTAL_RELAY_FEE);
     feerate += std::max(node_incremental_relay_fee, wallet_incremental_relay_fee);
 
-    // Fee rate must also be at least the wallet's GetMinimumFeeRate
-    CFeeRate min_feerate(GetMinimumFeeRate(wallet, coin_control).fee_rate);
+    // Fee rate must also be at least the wallet's required rate. When fee
+    // estimation and fallback are unavailable, GetMinimumFeeRate returns zero
+    // before applying the wallet's minimum fee.
+    const CFeeRate min_feerate{std::max(GetMinimumFeeRate(wallet, coin_control).fee_rate,
+                                      GetRequiredFeeRate(wallet))};
 
     // Set the required fee rate for the replacement transaction in coin control.
     return std::max(feerate, min_feerate);

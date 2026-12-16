@@ -29,10 +29,10 @@ from .wallet import (
     MiniWallet,
 )
 
-# Default for -minrelaytxfee in sat/kvB
-DEFAULT_MIN_RELAY_TX_FEE = 100
-# Default for -incrementalrelayfee in sat/kvB
-DEFAULT_INCREMENTAL_RELAY_FEE = 100
+# FACTOR default for -minrelaytxfee in base units/kvB
+DEFAULT_MIN_RELAY_TX_FEE = 1000
+# FACTOR default for -incrementalrelayfee in base units/kvB
+DEFAULT_INCREMENTAL_RELAY_FEE = 1000
 DEFAULT_CLUSTER_LIMIT = 64
 DEFAULT_CLUSTER_SIZE_LIMIT_KVB = 101
 

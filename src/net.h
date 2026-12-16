@@ -101,7 +101,7 @@ inline constexpr size_t MAX_PRIVATE_BROADCAST_CONNECTIONS{64};
 /** -listen default */
 inline constexpr bool DEFAULT_LISTEN = true;
 /** The maximum number of peer connections to maintain. */
-inline constexpr unsigned int DEFAULT_MAX_PEER_CONNECTIONS{200};
+inline constexpr unsigned int DEFAULT_MAX_PEER_CONNECTIONS{125};
 /** Maximum value of -maxconnections */
 inline constexpr int MAX_PEER_CONNECTIONS{2'000};
 /** Default percentage of inbound connection slots that tx-relaying peers can use */

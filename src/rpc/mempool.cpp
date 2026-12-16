@@ -1132,7 +1132,7 @@ UniValue MempoolInfoToJSON(const CTxMemPool& pool)
     ret.pushKV("limitclustersize", pool.m_opts.limits.cluster_size_vbytes);
     ret.pushKV("optimal", pool.m_txgraph->DoWork(0)); // 0 work is a quick check for known optimality
     if (IsDeprecatedRPCEnabled("fullrbf")) {
-        ret.pushKV("fullrbf", true);
+        ret.pushKV("fullrbf", false);
     }
     return ret;
 }
