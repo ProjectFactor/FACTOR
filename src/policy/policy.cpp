@@ -134,7 +134,7 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
         }
     }
 
-    unsigned int datacarrier_bytes_left = max_datacarrier_bytes.value_or(0);
+    bool has_datacarrier{false};
     TxoutType whichType;
     for (const CTxOut& txout : tx.vout) {
         if (!::IsStandard(txout.scriptPubKey, whichType)) {
@@ -143,12 +143,15 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
         }
 
         if (whichType == TxoutType::NULL_DATA) {
-            unsigned int size = txout.scriptPubKey.size();
-            if (size > datacarrier_bytes_left) {
+            if (has_datacarrier) {
+                reason = "multi-op-return";
+                return false;
+            }
+            has_datacarrier = true;
+            if (txout.scriptPubKey.size() > max_datacarrier_bytes.value_or(0)) {
                 reason = "datacarrier";
                 return false;
             }
-            datacarrier_bytes_left -= size;
         } else if ((whichType == TxoutType::MULTISIG) && (!permit_bare_multisig)) {
             reason = "bare-multisig";
             return false;

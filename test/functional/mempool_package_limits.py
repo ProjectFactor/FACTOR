@@ -41,7 +41,7 @@ class MempoolPackageLimitsTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        self.extra_args = [["-limitclustercount=25"]]
+        self.extra_args = [["-limitclustercount=25", "-datacarriersize=100000"]]  # Allow padded size-limit transactions.
 
     def run_test(self):
         self.wallet = MiniWallet(self.nodes[0])

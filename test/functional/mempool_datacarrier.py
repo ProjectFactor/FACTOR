@@ -21,14 +21,13 @@ from test_framework.wallet import MiniWallet
 
 from random import randbytes
 
-# The historical maximum, now used to test coverage
-CUSTOM_DATACARRIER_ARG = 83
+CUSTOM_DATACARRIER_ARG = 1024
 
 class DataCarrierTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 4
         self.extra_args = [
-            [], # default is uncapped
+            [], # FACTOR's default is 83 scriptPubKey bytes
             ["-datacarrier=0"], # no relay of datacarrier
             ["-datacarrier=1", f"-datacarriersize={CUSTOM_DATACARRIER_ARG}"],
             ["-datacarrier=1", "-datacarriersize=2"],
@@ -59,28 +58,34 @@ class DataCarrierTest(BitcoinTestFramework):
         assert_equal(self.nodes[2].getmempoolinfo()["maxdatacarriersize"], CUSTOM_DATACARRIER_ARG)
         assert_equal(self.nodes[3].getmempoolinfo()["maxdatacarriersize"], 2)
 
-        # By default, any size is allowed.
-
-        # If it is custom set to 83, the historical value,
-        # only 80 bytes are used for data (+1 for OP_RETURN, +2 for the pushdata opcodes).
-        custom_size_data = randbytes(CUSTOM_DATACARRIER_ARG - 3)
-        too_long_data = randbytes(CUSTOM_DATACARRIER_ARG - 2)
-        extremely_long_data = randbytes(MAX_OP_RETURN_RELAY - 200)
+        # At 83 bytes, 80 are available for data (+1 for OP_RETURN and +2 for OP_PUSHDATA1).
+        default_max_data = randbytes(MAX_OP_RETURN_RELAY - 3)
+        default_max_plus_one = randbytes(MAX_OP_RETURN_RELAY - 2)
+        # Larger pushes use OP_PUSHDATA2, making the script four bytes longer than the data.
+        custom_max_data = randbytes(CUSTOM_DATACARRIER_ARG - 4)
+        custom_max_plus_one = randbytes(CUSTOM_DATACARRIER_ARG - 3)
         one_byte = randbytes(1)
         zero_bytes = randbytes(0)
 
-        self.log.info("Testing a null data transaction succeeds for default arg regardless of size.")
-        self.test_null_data_transaction(node=self.nodes[0], data=too_long_data, success=True)
-        self.test_null_data_transaction(node=self.nodes[0], data=extremely_long_data, success=True)
+        self.log.info("Testing FACTOR's default 83-byte scriptPubKey limit.")
+        self.test_null_data_transaction(node=self.nodes[0], data=default_max_data, success=True)
+        self.test_null_data_transaction(node=self.nodes[0], data=default_max_plus_one, success=False)
 
         self.log.info("Testing a null data transaction with -datacarrier=false.")
-        self.test_null_data_transaction(node=self.nodes[1], data=custom_size_data, success=False)
+        self.test_null_data_transaction(node=self.nodes[1], data=default_max_data, success=False)
 
-        self.log.info("Testing a null data transaction with a size larger than accepted by -datacarriersize.")
-        self.test_null_data_transaction(node=self.nodes[2], data=too_long_data, success=False)
+        self.log.info("Testing a larger custom -datacarriersize limit.")
+        self.test_null_data_transaction(node=self.nodes[2], data=default_max_plus_one, success=True)
+        self.test_null_data_transaction(node=self.nodes[2], data=custom_max_data, success=True)
+        self.test_null_data_transaction(node=self.nodes[2], data=custom_max_plus_one, success=False)
 
-        self.log.info("Testing a null data transaction with a size equal to -datacarriersize.")
-        self.test_null_data_transaction(node=self.nodes[2], data=custom_size_data, success=True)
+        self.log.info("Testing that a second OP_RETURN is rejected at both limits.")
+        tx = self.wallet.create_self_transfer(fee_rate=0)["tx"]
+        tx.vout.extend([CTxOut(0, CScript([OP_RETURN])), CTxOut(0, CScript([OP_RETURN]))])
+        tx.vout[0].nValue -= tx.get_vsize()
+        for node in (self.nodes[0], self.nodes[2]):
+            assert_raises_rpc_error(-26, "multi-op-return", self.wallet.sendrawtransaction,
+                                    from_node=node, tx_hex=tx.serialize().hex())
 
         self.log.info("Testing a null data transaction with no data.")
         self.test_null_data_transaction(node=self.nodes[0], data=None, success=True)

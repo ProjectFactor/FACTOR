@@ -53,6 +53,7 @@ class MaxUploadTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.extra_args = [[
+            "-datacarriersize=100000",  # Allow the large transactions used by mine_large_block.
             f"-maxuploadtarget={UPLOAD_TARGET_MB}M",
         ]]
 

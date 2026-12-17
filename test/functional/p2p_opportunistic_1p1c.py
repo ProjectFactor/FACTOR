@@ -76,7 +76,8 @@ class PackageRelayTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.extra_args = [[
-            "-maxmempool=5","-inboundrelaypercent=100"
+            "-maxmempool=5","-inboundrelaypercent=100",
+            "-datacarriersize=100000",  # Allow the large transactions used by fill_mempool.
         ]]
 
     def create_tx_below_mempoolminfee(self, wallet, utxo_to_spend=None):

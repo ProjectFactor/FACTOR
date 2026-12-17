@@ -845,7 +845,7 @@ class HTTPBasicsTest (BitcoinTestFramework):
 
     def check_slow_read_throttle(self):
         self.log.info("Check that request processing is throttled if the client is not draining the socket")
-        self.restart_node(0, extra_args=["-rest=1"])
+        self.restart_node(0, extra_args=["-rest=1", "-datacarriersize=100000"])
         # Generate a big block
         self.wallet = MiniWallet(self.node)
         mine_large_block(self, self.wallet, self.node)

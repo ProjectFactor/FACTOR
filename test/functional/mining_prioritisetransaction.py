@@ -31,6 +31,7 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
         self.extra_args = [[
             "-printpriority=1",
             f"-blockmaxweight={self.block_max_weight}",
+            "-datacarriersize=100000",  # Allow large fee-bucket transactions.
         ]] * self.num_nodes
         self.supports_cli = False
 

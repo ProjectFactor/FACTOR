@@ -249,6 +249,10 @@ class MiningTest(BitcoinTestFramework):
 
     def test_block_max_weight(self):
         self.log.info("Test FACTOR block assembly weight limits with standard-sized transactions")
+        # The padded transactions use one OP_RETURN output beyond FACTOR's
+        # default relay size; allow it so this checks block assembly limits.
+        large_datacarrier = "-datacarriersize=100000"
+        self.restart_node(0, extra_args=[large_datacarrier])
         node = self.nodes[0]
         large_count = 10
         large_vsize = 8_000  # Under the 400,000-weight standard transaction limit.
@@ -270,7 +274,7 @@ class MiningTest(BitcoinTestFramework):
         custom_block_weight = (DEFAULT_BLOCK_RESERVED_WEIGHT
                                + sum(tx["weight"] for tx in large_txs[:5])
                                + sum(tx["weight"] for tx in normal_txs) + 1)
-        self.restart_node(0, extra_args=[f"-blockmaxweight={custom_block_weight}"])
+        self.restart_node(0, extra_args=[f"-blockmaxweight={custom_block_weight}", large_datacarrier])
         limited_txs = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)["transactions"]
         assert_equal({tx["txid"] for tx in limited_txs},
                      {tx["txid"] for tx in large_txs[:5] + normal_txs})
@@ -280,7 +284,7 @@ class MiningTest(BitcoinTestFramework):
         # A smaller reserve leaves more room without changing the consensus
         # bound. The same transactions still fit and the assembled weight falls.
         old_weight = node.getmininginfo()["currentblockweight"]
-        self.restart_node(0, extra_args=[f"-blockmaxweight={custom_block_weight}", "-blockreservedweight=4000"])
+        self.restart_node(0, extra_args=[f"-blockmaxweight={custom_block_weight}", "-blockreservedweight=4000", large_datacarrier])
         lower_reserve_txs = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)["transactions"]
         assert_equal({tx["txid"] for tx in lower_reserve_txs}, {tx["txid"] for tx in limited_txs})
         assert_equal(node.getmininginfo()["currentblockweight"], old_weight - 4000)

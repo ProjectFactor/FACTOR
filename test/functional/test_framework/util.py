@@ -660,9 +660,9 @@ def check_node_connections(*, node, num_in, num_out):
 #############################
 
 
-# Create large OP_RETURN txouts that can be appended to a transaction
-# to make it large (helper for constructing large transactions). The
-# total serialized size of the txouts is about 66k vbytes.
+# Create a large OP_RETURN txout that can be appended to a transaction
+# to make it large. Callers must enable -datacarriersize=100000 because
+# FACTOR's default only permits an 83-byte scriptPubKey.
 def gen_return_txouts():
     from .messages import CTxOut
     from .script import CScript, OP_RETURN

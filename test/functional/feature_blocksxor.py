@@ -23,6 +23,7 @@ class BlocksXORTest(BitcoinTestFramework):
         self.extra_args = [[
             '-blocksxor=1',
             '-fastprune=1',             # use smaller block files
+            '-datacarriersize=100000',  # allow the large transactions used to fill block files
         ]]
 
     def run_test(self):

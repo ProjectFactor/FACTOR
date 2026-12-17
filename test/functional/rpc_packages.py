@@ -460,6 +460,7 @@ class RPCPackagesTest(BitcoinTestFramework):
         self.restart_node(0, extra_args=[
             "-maxmempool=5",
             "-persistmempool=0",
+            "-datacarriersize=100000",  # Allow the large transactions used by fill_mempool.
         ])
         self.wallet.rescan_utxos()
 

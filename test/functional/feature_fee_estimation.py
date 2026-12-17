@@ -175,9 +175,9 @@ class EstimateFeeTest(BitcoinTestFramework):
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
         self.extra_args = [
-            [],
-            ["-blockmaxweight=72000"],
-            ["-blockmaxweight=36000"],
+            ["-datacarriersize=100000"],  # Allow padded transactions used for fee estimates.
+            ["-blockmaxweight=72000", "-datacarriersize=100000"],
+            ["-blockmaxweight=36000", "-datacarriersize=100000"],
         ]
 
     def setup_network(self):

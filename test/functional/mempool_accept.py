@@ -360,14 +360,20 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
             rawtxs=[tx.serialize().hex()],
         )
 
-        # Multiple OP_RETURN and more than 83 bytes, even if over MAX_SCRIPT_ELEMENT_SIZE
-        # are standard since v30
+        # FACTOR's default permits only one OP_RETURN scriptPubKey of at most 83 bytes.
+        tx = tx_from_hex(raw_tx_reference)
+        tx.vout.append(CTxOut(0, CScript([OP_RETURN, b'\xff' * 81])))
+        self.check_mempool_result(
+            result_expected=[{'txid': tx.txid_hex, 'allowed': False, 'reject-reason': 'datacarrier'}],
+            rawtxs=[tx.serialize().hex()],
+        )
+
         tx = tx_from_hex(raw_tx_reference)
         tx.vout.append(CTxOut(0, CScript([OP_RETURN, b'\xff'])))
         tx.vout.append(CTxOut(0, CScript([OP_RETURN, b'\xff' * 50000])))
 
         self.check_mempool_result(
-            result_expected=[{'txid': tx.txid_hex, 'allowed': True, 'vsize_adjusted': tx.get_vsize(), 'vsize': tx.get_vsize(), 'vsize_bip141': tx.get_vsize(), 'fees': {'base': reference_fee(tx)}}],
+            result_expected=[{'txid': tx.txid_hex, 'allowed': False, 'reject-reason': 'multi-op-return'}],
             rawtxs=[tx.serialize().hex()],
             maxfeerate=0
         )
@@ -379,11 +385,14 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         tx.vout[0].scriptPubKey = CScript([OP_RETURN, b'\xff'])
         tx.vout = [tx.vout[0]] * op_return_count
         self.check_mempool_result(
-            result_expected=[{"txid": tx.txid_hex, "allowed": True, "vsize_adjusted": tx.get_vsize(), "vsize": tx.get_vsize(), 'vsize_bip141': tx.get_vsize(), "fees": {"base": reference_fee(tx)}}],
+            result_expected=[{"txid": tx.txid_hex, "allowed": False, "reject-reason": "multi-op-return"}],
             rawtxs=[tx.serialize().hex()],
         )
 
-        self.log.info("A transaction with an OP_RETURN output that bumps into the max standardness tx size.")
+        # Keep the transaction-size boundary test by explicitly allowing one large
+        # datacarrier output. The one-output restriction still applies.
+        self.restart_node(0, extra_args=["-txindex", "-permitbaremultisig=0", "-datacarriersize=100000"])
+        self.log.info("A transaction with one custom-size OP_RETURN output at the max standardness tx size.")
         tx = tx_from_hex(raw_tx_reference)
         tx.vout[0].scriptPubKey = CScript([OP_RETURN])
         data_len = int(MAX_STANDARD_TX_WEIGHT / 4) - tx.get_vsize() - 5 - 4  # -5 for PUSHDATA4 and -4 for script size
@@ -399,6 +408,7 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
             result_expected=[{"txid": tx.txid_hex, "allowed": False, "reject-reason": "tx-size"}],
             rawtxs=[tx.serialize().hex()],
         )
+        self.restart_node(0, extra_args=["-txindex", "-permitbaremultisig=0"])
 
         self.log.info('A timelocked transaction')
         tx = tx_from_hex(raw_tx_reference)

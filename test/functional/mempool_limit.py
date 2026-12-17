@@ -31,6 +31,7 @@ class MempoolLimitTest(BitcoinTestFramework):
         self.num_nodes = 1
         self.extra_args = [[
             "-maxmempool=5",
+            "-datacarriersize=100000",  # Allow the large transactions used by fill_mempool.
         ]]
 
     def test_mid_package_eviction_success(self):
