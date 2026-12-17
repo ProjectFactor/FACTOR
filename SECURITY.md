@@ -33,6 +33,10 @@ the applicable release notes and consensus requirements before choosing a
 version. This v32.1 integration tree is pre-release: production startup is
 guarded, and validation binaries require isolated disposable data.
 
+The planned support policy ends critical security fixes for v22 on the actual
+v32 release date. No v32 release date has been set; the policy does not mean
+that v22 support has already ended.
+
 Protect wallet backups and credentials. Keep authenticated RPC off the
 public Internet. See the [official developer reference](https://projectfactor.io/knowledge/developer-reference.md)
 for FACTOR integration context.
