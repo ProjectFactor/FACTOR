@@ -3,8 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <merkleblock.h>
-#include <test/util/common.h>
-#include <test/util/setup_common.h>
+#include <test/util/factor_merkle.h>
 #include <uint256.h>
 
 #include <boost/test/unit_test.hpp>
@@ -20,15 +19,15 @@ BOOST_AUTO_TEST_SUITE(merkleblock_tests)
  */
 BOOST_AUTO_TEST_CASE(merkleblock_construct_from_txids_found)
 {
-    CBlock block = getBlock13b8a();
+    CBlock block = MakeFactorMerkleTestBlock();
 
     std::set<Txid> txids;
 
     // Last txn in block.
-    constexpr Txid txhash1{"74d681e0e03bafa802c8aa084379aa98d9fcd632ddc2ed9782b586ec87451f20"};
+    const Txid txhash1{block.vtx[8]->GetHash()};
 
     // Second txn in block.
-    constexpr Txid txhash2{"f9fc751cb7dc372406a9f8d738d5e6f8f63bab71986a39cf36ee70ee17036d07"};
+    const Txid txhash2{block.vtx[1]->GetHash()};
 
     txids.insert(txhash1);
     txids.insert(txhash2);
@@ -44,13 +43,14 @@ BOOST_AUTO_TEST_CASE(merkleblock_construct_from_txids_found)
     std::vector<unsigned int> vIndex;
 
     BOOST_CHECK_EQUAL(merkleBlock.txn.ExtractMatches(vMatched, vIndex).GetHex(), block.hashMerkleRoot.GetHex());
-    BOOST_CHECK_EQUAL(vMatched.size(), 2U);
+    BOOST_REQUIRE_EQUAL(vMatched.size(), 2U);
+    BOOST_REQUIRE_EQUAL(vIndex.size(), 2U);
 
     // Ordered by occurrence in depth-first tree traversal.
-    BOOST_CHECK_EQUAL(vMatched[0], txhash2);
+    BOOST_CHECK(vMatched[0] == txhash2);
     BOOST_CHECK_EQUAL(vIndex[0], 1U);
 
-    BOOST_CHECK_EQUAL(vMatched[1], txhash1);
+    BOOST_CHECK(vMatched[1] == txhash1);
     BOOST_CHECK_EQUAL(vIndex[1], 8U);
 }
 
@@ -61,10 +61,10 @@ BOOST_AUTO_TEST_CASE(merkleblock_construct_from_txids_found)
  */
 BOOST_AUTO_TEST_CASE(merkleblock_construct_from_txids_not_found)
 {
-    CBlock block = getBlock13b8a();
+    CBlock block = MakeFactorMerkleTestBlock();
 
     std::set<Txid> txids2;
-    txids2.insert(Txid{"c0ffee00003bafa802c8aa084379aa98d9fcd632ddc2ed9782b586ec87451f20"});
+    txids2.insert(Txid::FromUint256(uint256::ONE));
     CMerkleBlock merkleBlock(block, txids2);
 
     BOOST_CHECK_EQUAL(merkleBlock.header.GetHash().GetHex(), block.GetHash().GetHex());

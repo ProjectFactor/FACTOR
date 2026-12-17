@@ -274,6 +274,4 @@ private:
     DynSock::Queue m_accepted_sockets;
 };
 
-CBlock getBlock13b8a();
-
 #endif // BITCOIN_TEST_UTIL_SETUP_COMMON_H
