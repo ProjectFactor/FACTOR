@@ -21,6 +21,16 @@ make
 
 These are source-derived dependency instructions, not a validated package matrix. `--without-bdb` omits legacy Berkeley DB wallets; it does not disable SQLite descriptor wallets. A node without a wallet can use `--disable-wallet`; it can still serve mining templates.
 
+When using a newer Boost installation that supplies Boost.System only as headers (including the installed Ubuntu Boost 1.90 packages), skip the standalone System library check:
+
+```sh
+./configure --without-gui --without-bdb --without-boost-system
+make clean
+make -j8
+```
+
+Choose a job count that fits available memory. A clean rebuild is necessary after changing library versions so objects compiled against older headers are not reused. External signing retains the Boost.Process v1 API through its explicit compatibility header when available; see [implementation](../src/util/system.cpp) and [existing subprocess tests](../src/test/system_tests.cpp). [Port mapping](../src/mapport.cpp) supports both the older MiniUPnPc discovery signature and the additional arguments required by API version 18 and later.
+
 For a native build using the repository's pinned dependencies:
 
 ```sh

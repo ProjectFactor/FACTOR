@@ -11,7 +11,13 @@
 // For details see https://github.com/bitcoin/bitcoin/pull/22348.
 #define __kernel_entry
 #endif
+// Keep the existing subprocess API when Boost defaults to Process v2.
+#define BOOST_PROCESS_VERSION 1
+#if __has_include(<boost/process/v1.hpp>)
+#include <boost/process/v1.hpp>
+#else
 #include <boost/process.hpp>
+#endif
 #endif // ENABLE_EXTERNAL_SIGNER
 
 #include <chainparamsbase.h>
