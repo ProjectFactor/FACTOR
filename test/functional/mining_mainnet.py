@@ -115,6 +115,18 @@ class FactorAsertTest(BitcoinTestFramework):
         assert slow_bits < fast_bits, (slow_bits, fast_bits)
         self.log.info('Testnet3 ASERT nBits: 32 -> %s fast -> %s after delayed block', fast_bits, slow_bits)
 
+        # Rebuild this FACTOR testnet3 chain from its block files and verify
+        # that the tip, accumulated work, and UTXO set survive a reindex.
+        before = node.getblockchaininfo()
+        coins_before = node.gettxoutsetinfo()
+        self.restart_node(0, extra_args=['-reindex'])
+        after = node.getblockchaininfo()
+        coins_after = node.gettxoutsetinfo()
+        for key in ('blocks', 'bestblockhash', 'chainwork'):
+            assert_equal(after[key], before[key])
+        for key in ('height', 'bestblock', 'txouts', 'total_amount', 'hash_serialized_3'):
+            assert_equal(coins_after[key], coins_before[key])
+
 
 if __name__ == '__main__':
     FactorAsertTest(__file__).main()
