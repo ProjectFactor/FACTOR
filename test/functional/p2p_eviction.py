@@ -50,7 +50,8 @@ class P2PEvict(BitcoinTestFramework):
         # peers that don't play a role in this test.
         # 20 inbound peers are protected from eviction:
         # 4 by netgroup, 4 that sent us blocks, 4 that sent us transactions and 8 via lowest ping time
-        self.extra_args = [['-maxconnections=53']]
+        # Pin the 50% scenario; FACTOR's default is 100% (tested by p2p_connection_limits).
+        self.extra_args = [['-maxconnections=53', '-inboundrelaypercent=50']]
 
     def run_test(self):
         protected_peers = set()  # peers that we expect to be protected from eviction

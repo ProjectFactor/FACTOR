@@ -5,7 +5,7 @@
 #ifndef BITCOIN_MAPPORT_H
 #define BITCOIN_MAPPORT_H
 
-inline constexpr bool DEFAULT_NATPMP = true;
+inline constexpr bool DEFAULT_NATPMP = false;
 
 void StartMapPort(bool enable);
 void InterruptMapPort();

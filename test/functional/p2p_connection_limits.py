@@ -20,7 +20,7 @@ class P2PConnectionLimits(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         # scenario : we have 2 inbound slots and allow a maximum of 1 tx-relaying inbound peer
-        self.extra_args = [['-maxconnections=13']]  # 11 slots are reserved for outbounds, leaving 2 inbound slots
+        self.extra_args = [['-maxconnections=13', '-inboundrelaypercent=50']]  # 11 slots are reserved for outbounds, leaving 2 inbound slots
 
     def run_test(self):
         self.test_inbound_limits()
@@ -69,7 +69,7 @@ class P2PConnectionLimits(BitcoinTestFramework):
         self.wait_until(lambda: len(node.getpeerinfo()) == 2)
 
         self.log.info('Run with bloom filter support and check that a switch to tx relay during runtime can trigger eviction')
-        self.restart_node(0, ['-maxconnections=13', '-peerbloomfilters'])
+        self.restart_node(0, ['-maxconnections=13', '-inboundrelaypercent=50', '-peerbloomfilters'])
         peer1 = self.nodes[0].add_p2p_connection(P2PInterface(), send_version=False, wait_for_verack=False)
         peer1.send_without_ping(self.create_blocks_only_version())
         peer1.wait_for_verack()
@@ -84,6 +84,12 @@ class P2PConnectionLimits(BitcoinTestFramework):
         self.restart_node(0, ['-maxconnections=13', '-inboundrelaypercent=0'])
         with node.assert_debug_log(['failed to find a tx-relaying eviction candidate - connection dropped'], timeout=2):
             self.nodes[0].add_p2p_connection(P2PInterface(), expect_success=False, wait_for_verack=False)
+
+        self.log.info('Test FACTOR default: both inbound slots allow full relay')
+        self.restart_node(0, ['-maxconnections=13'])
+        node.add_p2p_connection(P2PInterface())
+        node.add_p2p_connection(P2PInterface())
+        self.wait_until(lambda: len(node.getpeerinfo()) == 2)
 
         self.restart_node(0, ['-maxconnections=13', '-inboundrelaypercent=100'])
         node.add_p2p_connection(P2PInterface())

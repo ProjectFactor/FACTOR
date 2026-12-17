@@ -105,7 +105,7 @@ inline constexpr unsigned int DEFAULT_MAX_PEER_CONNECTIONS{125};
 /** Maximum value of -maxconnections */
 inline constexpr int MAX_PEER_CONNECTIONS{2'000};
 /** Default percentage of inbound connection slots that tx-relaying peers can use */
-inline constexpr int DEFAULT_FULL_RELAY_INBOUND_PCT{50};
+inline constexpr int DEFAULT_FULL_RELAY_INBOUND_PCT{100};
 /** The default for -maxuploadtarget. 0 = Unlimited */
 inline const std::string DEFAULT_MAX_UPLOAD_TARGET{"0M"};
 /** Default for blocks only*/
