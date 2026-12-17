@@ -27,6 +27,7 @@ class P2PBlocksOnly(BitcoinTestFramework):
     def blocksonly_mode_tests(self):
         self.log.info("Tests with node running in -blocksonly mode")
         assert_equal(self.nodes[0].getnetworkinfo()['localrelay'], False)
+        assert_equal(self.nodes[0].getmempoolinfo()['maxmempool'], 5_000_000)
 
         self.nodes[0].add_p2p_connection(P2PInterface())
         tx, txid, wtxid, tx_hex = self.check_p2p_tx_violation()
@@ -77,6 +78,10 @@ class P2PBlocksOnly(BitcoinTestFramework):
 
         self.nodes[0].disconnect_p2ps()
         self.generate(self.nodes[0], 1)
+
+        self.log.info('Check that explicit -maxmempool overrides the blocksonly default')
+        self.restart_node(0, ['-blocksonly', '-maxmempool=20'])
+        assert_equal(self.nodes[0].getmempoolinfo()['maxmempool'], 20_000_000)
 
     def blocks_relay_conn_tests(self):
         self.log.info('Tests with node in normal mode with block-relay-only connections')
