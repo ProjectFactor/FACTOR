@@ -249,7 +249,8 @@ class SendHeadersTest(BitcoinTestFramework):
         test_node.check_last_headers_announcement(headers=[tip_hash])
 
         self.log.info("Verify getheaders with null locator and invalid hashstop does not return headers.")
-        block = create_block(int(tip["hash"], 16), height=tip["height"] + 1, ntime=tip["mediantime"] + 1)
+        # FACTOR requires the new timestamp to exceed the previous block's time.
+        block = create_block(int(tip["hash"], 16), height=tip["height"] + 1, ntime=tip["time"] + 1)
         block.solve()
         test_node.send_header_for_blocks([block])
         test_node.clear_block_announcements()
