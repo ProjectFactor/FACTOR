@@ -8,6 +8,7 @@ Version 1 compact blocks are pre-segwit (txids)
 Version 2 compact blocks are post-segwit (wtxids)
 """
 import random
+from decimal import Decimal
 
 from test_framework.blocktools import (
     COINBASE_MATURITY,
@@ -68,7 +69,7 @@ from test_framework.util import (
 
 # TestP2PConn: A peer we use to send messages to bitcoind, and store responses.
 class TestP2PConn(P2PInterface):
-    def __init__(self, cmpct_version):
+    def __init__(self, cmpct_version=2):
         super().__init__()
         self.last_sendcmpct = []
         self.block_announced = False
@@ -169,7 +170,8 @@ class CompactBlocksTest(BitcoinTestFramework):
         block = self.build_block_on_tip(self.nodes[0])
         self.segwit_node.send_and_ping(msg_no_witness_block(block))
         assert int(self.nodes[0].getbestblockhash(), 16) == block.sha256
-        self.nodes[0].generatetoaddress(COINBASE_MATURITY, self.nodes[0].getnewaddress(address_type="bech32"))
+        self.coinbase_address = self.nodes[0].getnewaddress(address_type="bech32")
+        self.nodes[0].generatetoaddress(COINBASE_MATURITY, self.coinbase_address)
 
         total_value = block.vtx[0].vout[0].nValue
         out_value = total_value // 10
@@ -300,11 +302,23 @@ class CompactBlocksTest(BitcoinTestFramework):
         # Generate a bunch of transactions.
         node.generate(COINBASE_MATURITY + 1)
         num_transactions = 25
-        address = node.getnewaddress()
+        address = node.getnewaddress(address_type="bech32")
+
+        txids = []
+        if use_witness_address:
+            # Choose a known Bech32 coinbase input. Sending to a Bech32
+            # destination alone does not make a transaction use witness data.
+            witness_utxo = node.listunspent(1, 9999999, [self.coinbase_address])[0]
+            raw_tx = node.createrawtransaction(
+                [{"txid": witness_utxo["txid"], "vout": witness_utxo["vout"]}],
+                {address: witness_utxo["amount"] - Decimal("0.0001")},
+            )
+            signed_tx = node.signrawtransactionwithwallet(raw_tx)["hex"]
+            txids.append(node.sendrawtransaction(signed_tx))
+        txids.extend(node.sendtoaddress(address, 0.1) for _ in range(num_transactions - len(txids)))
 
         segwit_tx_generated = False
-        for _ in range(num_transactions):
-            txid = node.sendtoaddress(address, 0.1)
+        for txid in txids:
             hex_tx = node.gettransaction(txid)["hex"]
             tx = tx_from_hex(hex_tx)
             if not tx.wit.is_null():
@@ -878,8 +892,9 @@ class CompactBlocksTest(BitcoinTestFramework):
         # Test the simple parallel download case...
         for num_missing in [1, 5, 20]:
 
-            # Remaining low-bandwidth peer is stalling_peer, who announces first
-            assert_equal([peer['bip152_hb_to'] for peer in node.getpeerinfo()], [False, True, True, True])
+            # The stalling and version-1 peers remain low bandwidth; the
+            # delivery, inbound and outbound peers have high bandwidth slots.
+            assert_equal([peer['bip152_hb_to'] for peer in node.getpeerinfo()], [False, False, True, True, True])
 
             block, cmpct_block = announce_cmpct_block(node, stalling_peer, num_missing)
 
@@ -925,6 +940,7 @@ class CompactBlocksTest(BitcoinTestFramework):
         self.segwit_node = self.nodes[0].add_p2p_connection(TestP2PConn(cmpct_version=2))
         self.old_node = self.nodes[0].add_p2p_connection(TestP2PConn(cmpct_version=1), services=NODE_NETWORK)
         self.additional_segwit_node = self.nodes[0].add_p2p_connection(TestP2PConn(cmpct_version=2))
+        self.onemore_inbound_node = self.nodes[0].add_p2p_connection(TestP2PConn(cmpct_version=2))
         self.outbound_node = self.nodes[0].add_outbound_p2p_connection(TestP2PConn(), p2p_idx=3, connection_type="outbound-full-relay")
 
         # We will need UTXOs to construct transactions in later tests.

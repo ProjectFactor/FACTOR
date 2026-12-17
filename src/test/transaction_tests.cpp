@@ -8,6 +8,7 @@
 
 #include <checkqueue.h>
 #include <clientversion.h>
+#include <consensus/consensus.h>
 #include <consensus/tx_check.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -380,6 +381,32 @@ BOOST_AUTO_TEST_CASE(basic_transaction_tests)
     // Check that duplicate txins fail
     tx.vin.push_back(tx.vin[0]);
     BOOST_CHECK_MESSAGE(!CheckTransaction(CTransaction(tx), state) || !state.IsValid(), "Transaction with duplicate txins should be invalid.");
+}
+
+BOOST_AUTO_TEST_CASE(transaction_weight_limit)
+{
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vin[0].prevout = COutPoint(uint256S("01"), 0);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    // Measure the serialization overhead with a five-byte CompactSize script length.
+    tx.vout[0].scriptPubKey.resize(0x10000);
+    const size_t serialization_overhead = GetSerializeSize(tx, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS) - tx.vout[0].scriptPubKey.size();
+    const size_t max_base_size = MAX_BLOCK_WEIGHT / WITNESS_SCALE_FACTOR;
+    tx.vout[0].scriptPubKey.resize(max_base_size - serialization_overhead);
+    BOOST_REQUIRE_EQUAL(GetSerializeSize(tx, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS), max_base_size);
+
+    TxValidationState at_limit_state;
+    const bool at_limit_valid = CheckTransaction(CTransaction(tx), at_limit_state);
+    BOOST_CHECK_MESSAGE(at_limit_valid, at_limit_state.GetRejectReason());
+    BOOST_CHECK(at_limit_state.IsValid());
+
+    tx.vout[0].scriptPubKey.push_back(OP_0);
+    TxValidationState over_limit_state;
+    BOOST_CHECK(!CheckTransaction(CTransaction(tx), over_limit_state));
+    BOOST_CHECK_EQUAL(over_limit_state.GetRejectReason(), "bad-txns-oversize");
 }
 
 BOOST_AUTO_TEST_CASE(test_Get)

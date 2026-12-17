@@ -77,7 +77,10 @@ std::shared_ptr<CBlock> MinerTestingSetup::Block(const uint256& prev_hash)
     txCoinbase.vout[1].scriptPubKey = P2WSH_OP_TRUE;
     txCoinbase.vout[1].nValue = txCoinbase.vout[0].nValue;
     txCoinbase.vout[0].nValue = 0;
-    txCoinbase.vin[0].scriptWitness.SetNull();
+    // These branches are built before their parents enter the block index.
+    // Give the coinbase the reserved witness value explicitly, so commitment
+    // generation is valid even when the previous block cannot be looked up.
+    txCoinbase.vin[0].scriptWitness.stack = {std::vector<unsigned char>(32, 0)};
     pblock->vtx[0] = MakeTransactionRef(std::move(txCoinbase));
 
     return pblock;
@@ -353,4 +356,68 @@ BOOST_AUTO_TEST_CASE(witness_commitment_index)
 
     BOOST_CHECK_EQUAL(GetWitnessCommitmentIndex(pblock), 2);
 }
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(validation_block_weight_tests, TestChain100Setup)
+
+BOOST_AUTO_TEST_CASE(exact_boundary)
+{
+    // A witness spend gives a one-byte adjustment to weight; the large
+    // unspendable coinbase output supplies the remaining stripped bytes.
+    const CScript witness_script = CScript{} << OP_DROP << OP_TRUE;
+    const CScript witness_program = GetScriptForDestination(WitnessV0ScriptHash(witness_script));
+    const CAmount funding_value = m_coinbase_txns[0]->vout[0].nValue - 1000;
+    const CMutableTransaction funding = CreateValidMempoolTransaction(
+        m_coinbase_txns[0], 0, 1, coinbaseKey, witness_program, funding_value, false);
+    const CBlock funding_block = CreateAndProcessBlock({funding}, CScript{} << OP_TRUE);
+    BOOST_REQUIRE_EQUAL(m_node.chainman->ActiveChain().Tip()->GetBlockHash(), funding_block.GetHash());
+
+    CMutableTransaction spend;
+    spend.vin.emplace_back(COutPoint{funding.GetHash(), 0});
+    spend.vin[0].scriptWitness.stack = {
+        std::vector<unsigned char>(8, 0),
+        std::vector<unsigned char>(witness_script.begin(), witness_script.end())};
+    spend.vout.emplace_back(funding_value - 1000, CScript{} << OP_TRUE);
+
+    CBlock block = BlockAssembler(m_node.chainman->ActiveChainstate(), *m_node.mempool, Params())
+                       .CreateNewBlock(CScript{} << OP_TRUE)->block;
+    CMutableTransaction coinbase(*block.vtx[0]);
+    coinbase.vout[0].scriptPubKey.resize(MAX_BLOCK_WEIGHT / WITNESS_SCALE_FACTOR - 1000);
+    coinbase.vout[0].scriptPubKey[0] = OP_RETURN;
+    block.vtx[0] = MakeTransactionRef(std::move(coinbase));
+    block.vtx.push_back(MakeTransactionRef(spend));
+    RegenerateCommitments(block, *m_node.chainman);
+
+    const int64_t remaining_weight = MAX_BLOCK_WEIGHT - GetBlockWeight(block);
+    BOOST_REQUIRE(remaining_weight > 0);
+    BOOST_REQUIRE(remaining_weight < 4000);
+
+    coinbase = CMutableTransaction(*block.vtx[0]);
+    coinbase.vout[0].scriptPubKey.resize(coinbase.vout[0].scriptPubKey.size() + remaining_weight / WITNESS_SCALE_FACTOR);
+    block.vtx[0] = MakeTransactionRef(std::move(coinbase));
+    spend.vin[0].scriptWitness.stack[0].resize(8 + remaining_weight % WITNESS_SCALE_FACTOR, 0);
+    block.vtx[1] = MakeTransactionRef(spend);
+    RegenerateCommitments(block, *m_node.chainman);
+
+    BOOST_REQUIRE_EQUAL(GetBlockWeight(block), MAX_BLOCK_WEIGHT);
+    {
+        LOCK(cs_main);
+        BlockValidationState state;
+        BOOST_CHECK(TestBlockValidity(state, Params(), m_node.chainman->ActiveChainstate(), block,
+                                      m_node.chainman->ActiveChain().Tip(), false, false));
+    }
+
+    spend.vin[0].scriptWitness.stack[0].push_back(0);
+    block.vtx[1] = MakeTransactionRef(spend);
+    RegenerateCommitments(block, *m_node.chainman);
+    BOOST_REQUIRE_EQUAL(GetBlockWeight(block), MAX_BLOCK_WEIGHT + 1);
+    {
+        LOCK(cs_main);
+        BlockValidationState state;
+        BOOST_CHECK(!TestBlockValidity(state, Params(), m_node.chainman->ActiveChainstate(), block,
+                                       m_node.chainman->ActiveChain().Tip(), false, false));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-blk-weight");
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

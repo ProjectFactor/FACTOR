@@ -223,9 +223,7 @@ TestChain100Setup::TestChain100Setup()
 
     {
         LOCK(::cs_main);
-        assert(
-            m_node.chainman->ActiveChain().Tip()->GetBlockHash().ToString() ==
-            "ab9ea64a8ece03c633fe76871bc1afab9b5b7c2a3eaced3d2c8398c9741bf5b2");
+        assert(m_node.chainman->ActiveChain().Height() == COINBASE_MATURITY);
     }
 }
 

@@ -13,10 +13,16 @@ if uploadtarget has been reached.
 from collections import defaultdict
 import time
 
-from test_framework.messages import CInv, MSG_BLOCK, msg_getdata
+from test_framework.messages import CInv, MAX_BLOCK_BASE_SIZE, MSG_BLOCK, msg_getdata
+from test_framework.blocktools import WITNESS_SCALE_FACTOR
 from test_framework.p2p import P2PInterface
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, mine_large_block
+
+# The node reserves one maximum-size serialized block for every 10-minute slot
+# remaining in its 24-hour upload cycle. FACTOR's block cap is 80 MB.
+MAX_BLOCK_SERIALIZED_SIZE = MAX_BLOCK_BASE_SIZE * WITNESS_SCALE_FACTOR
+UPLOAD_TARGET_MIB = 11000  # 11.52 GB reserved, leaving ~14 MB for old blocks
 
 class TestP2PConn(P2PInterface):
     def __init__(self):
@@ -36,7 +42,7 @@ class MaxUploadTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.extra_args = [[
-            "-maxuploadtarget=800",
+            f"-maxuploadtarget={UPLOAD_TARGET_MIB}",
             "-acceptnonstdtxn=1",
             "-peertimeout=9999",  # bump because mocktime might cause a disconnect otherwise
         ]]
@@ -90,35 +96,36 @@ class MaxUploadTest(BitcoinTestFramework):
         getdata_request = msg_getdata()
         getdata_request.inv.append(CInv(MSG_BLOCK, big_old_block))
 
-        max_bytes_per_day = 800*1024*1024
-        daily_buffer = 144 * 4000000
-        max_bytes_available = max_bytes_per_day - daily_buffer
-        success_count = max_bytes_available // old_block_size
+        uploadtarget = self.nodes[0].getnettotals()['uploadtarget']
+        daily_buffer = uploadtarget['timeframe'] // 600 * MAX_BLOCK_SERIALIZED_SIZE
+        assert old_block_size < uploadtarget['target'] - daily_buffer
 
-        # 576MB will be reserved for relaying new blocks, so expect this to
-        # succeed for ~235 tries.
-        for i in range(success_count):
+        # The mocktime jump starts a fresh upload cycle on the next outbound
+        # message. Request old blocks until the node's historical quota closes.
+        p2p_conns[0].sync_with_ping()
+        assert self.nodes[0].getnettotals()['uploadtarget']['serve_historical_blocks']
+        success_count = 0
+        while self.nodes[0].getnettotals()['uploadtarget']['serve_historical_blocks']:
             p2p_conns[0].send_and_ping(getdata_request)
-            assert_equal(p2p_conns[0].block_receive_map[big_old_block], i+1)
+            success_count += 1
+            assert_equal(p2p_conns[0].block_receive_map[big_old_block], success_count)
+            assert success_count < 100
+
+        assert success_count > 0
 
         assert_equal(len(self.nodes[0].getpeerinfo()), 3)
-        # At most a couple more tries should succeed (depending on how long
-        # the test has been running so far).
-        for _ in range(3):
-            p2p_conns[0].send_message(getdata_request)
+        p2p_conns[0].send_message(getdata_request)
         p2p_conns[0].wait_for_disconnect()
         assert_equal(len(self.nodes[0].getpeerinfo()), 2)
         self.log.info("Peer 0 disconnected after downloading old block too many times")
 
-        # Requesting the current block on p2p_conns[1] should succeed indefinitely,
-        # even when over the max upload target.
-        # We'll try 800 times
+        # A recent block stays available after the historical quota closes.
         getdata_request.inv = [CInv(MSG_BLOCK, big_new_block)]
-        for i in range(800):
+        for i in range(20):
             p2p_conns[1].send_and_ping(getdata_request)
             assert_equal(p2p_conns[1].block_receive_map[big_new_block], i+1)
 
-        self.log.info("Peer 1 able to repeatedly download new block")
+        self.log.info("Peer 1 able to repeatedly download recent block")
 
         # But if p2p_conns[1] tries for an old block, it gets disconnected too.
         getdata_request.inv = [CInv(MSG_BLOCK, big_old_block)]
@@ -134,6 +141,7 @@ class MaxUploadTest(BitcoinTestFramework):
         # and p2p_conns[2] should be able to retrieve the old block.
         self.nodes[0].setmocktime(int(time.time()))
         p2p_conns[2].sync_with_ping()
+        assert self.nodes[0].getnettotals()['uploadtarget']['serve_historical_blocks']
         p2p_conns[2].send_and_ping(getdata_request)
         assert_equal(p2p_conns[2].block_receive_map[big_old_block], 1)
 
@@ -141,13 +149,27 @@ class MaxUploadTest(BitcoinTestFramework):
 
         self.nodes[0].disconnect_p2ps()
 
-        self.log.info("Restarting node 0 with download permission and 1MB maxuploadtarget")
+        self.log.info("Recent blocks remain available beyond the 1 MiB total upload target")
+        self.restart_node(0, ["-maxuploadtarget=1"])
+
+        peer = self.nodes[0].add_p2p_connection(TestP2PConn())
+        getdata_request.inv = [CInv(MSG_BLOCK, big_new_block)]
+        for i in range(20):
+            peer.send_and_ping(getdata_request)
+            assert_equal(peer.block_receive_map[big_new_block], i + 1)
+        assert self.nodes[0].getnettotals()['uploadtarget']['target_reached']
+
+        getdata_request.inv = [CInv(MSG_BLOCK, big_old_block)]
+        peer.send_message(getdata_request)
+        peer.wait_for_disconnect()
+
+        self.log.info("Restarting node 0 with download permission and 1 MiB maxuploadtarget")
         self.restart_node(0, ["-whitelist=download@127.0.0.1", "-maxuploadtarget=1"])
 
         # Reconnect to self.nodes[0]
         peer = self.nodes[0].add_p2p_connection(TestP2PConn())
 
-        #retrieve 20 blocks which should be enough to break the 1MB limit
+        # Retrieve recent blocks beyond the 1 MiB limit.
         getdata_request.inv = [CInv(MSG_BLOCK, big_new_block)]
         for i in range(20):
             peer.send_and_ping(getdata_request)

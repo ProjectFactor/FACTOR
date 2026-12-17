@@ -47,7 +47,7 @@ from .script_util import (
 from .util import assert_equal
 
 WITNESS_SCALE_FACTOR = 4
-MAX_BLOCK_SIGOPS = 20000
+MAX_BLOCK_SIGOPS = 300000  # MAX_BLOCK_SIGOPS_COST / WITNESS_SCALE_FACTOR
 MAX_BLOCK_SIGOPS_WEIGHT = MAX_BLOCK_SIGOPS * WITNESS_SCALE_FACTOR
 
 # Genesis block time (regtest)

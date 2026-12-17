@@ -31,6 +31,7 @@ from test_framework.util import (
 VERSIONBITS_TOP_BITS = 0x20000000
 VERSIONBITS_DEPLOYMENT_TESTDUMMY_BIT = 28
 VERSIONBITS_DEPLOYMENT_INTERIM_DAA_BIT = 25
+VERSIONBITS_DEPLOYMENT_ASERT_BIT = 24
 
 BLOCKS_TO_MINE = 31 + 24 # Define takes 32 blocks incl. genesis & vote lock in takes 24 blocks
 
@@ -70,7 +71,7 @@ class MiningTest(BitcoinTestFramework):
         # assert_equal(1337, self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['version'])
         self.restart_node(0, extra_args=['-mocktime={}'.format(t)])
         self.connect_nodes(0, 1)
-        assert_equal(VERSIONBITS_TOP_BITS + (1 << VERSIONBITS_DEPLOYMENT_TESTDUMMY_BIT) + (1 << VERSIONBITS_DEPLOYMENT_INTERIM_DAA_BIT), self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['version'])
+        assert_equal(VERSIONBITS_TOP_BITS + (1 << VERSIONBITS_DEPLOYMENT_TESTDUMMY_BIT) + (1 << VERSIONBITS_DEPLOYMENT_INTERIM_DAA_BIT) + (1 << VERSIONBITS_DEPLOYMENT_ASERT_BIT), self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['version'])
         self.restart_node(0)
         self.connect_nodes(0, 1)
 
@@ -176,7 +177,7 @@ class MiningTest(BitcoinTestFramework):
 
         self.log.info("getblocktemplate: Test bad bits")
         bad_block = copy.deepcopy(block)
-        bad_block.nBits = 65535 # Above max (2048)
+        bad_block.nBits = 65535 # Above FACTOR's PoW maximum of 1023
         assert_template(node, bad_block, 'bad-diffbits')
 
         self.log.info("getblocktemplate: Test bad merkle root")

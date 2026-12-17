@@ -6,9 +6,12 @@
 
 import time
 
-from test_framework.messages import COIN, MAX_BLOCK_BASE_SIZE
+from test_framework.messages import COIN
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error, create_confirmed_utxos, create_lots_of_big_transactions, gen_return_txouts
+
+TEMPLATE_MAX_WEIGHT = 4_000_000
+TEMPLATE_MAX_VSIZE = TEMPLATE_MAX_WEIGHT // 4
 
 class PrioritiseTransactionTest(BitcoinTestFramework):
     def set_test_params(self):
@@ -17,6 +20,7 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
         self.extra_args = [[
             "-printpriority=1",
             "-acceptnonstdtxn=1",
+            f"-blockmaxweight={TEMPLATE_MAX_WEIGHT}",
         ]] * self.num_nodes
         self.supports_cli = False
 
@@ -60,16 +64,15 @@ class PrioritiseTransactionTest(BitcoinTestFramework):
             end_range = start_range + range_size
             txids[i] = create_lots_of_big_transactions(self.nodes[0], self.txouts, utxos[start_range:end_range], end_range - start_range, (i+1)*base_fee)
 
-        # Make sure that the size of each group of transactions exceeds
-        # MAX_BLOCK_BASE_SIZE -- otherwise the test needs to be revised to create
-        # more transactions.
+        # Limit the miner's template to 4M weight for this fee-selection test.
+        # Each fee bucket must exceed that configured size.
         mempool = self.nodes[0].getrawmempool(True)
         sizes = [0, 0, 0]
         for i in range(3):
             for j in txids[i]:
                 assert j in mempool
                 sizes[i] += mempool[j]['vsize']
-            assert sizes[i] > MAX_BLOCK_BASE_SIZE  # Fail => raise utxo_count
+            assert sizes[i] > TEMPLATE_MAX_VSIZE  # Fail => raise utxo_count
 
         # add a fee delta to something in the cheapest bucket and make sure it gets mined
         # also check that a different entry in the cheapest bucket is NOT mined
