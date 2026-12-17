@@ -33,6 +33,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <future>
@@ -167,6 +168,8 @@ private:
     std::unique_ptr<BaseIndex::DB> m_db;
     std::shared_future<void> m_blocker;
     int m_blocking_height;
+    std::atomic<bool> m_blocked{false};
+    std::atomic<int> m_removed{0};
 
 public:
     explicit IndexReorgCrash(std::unique_ptr<interfaces::Chain> chain, std::shared_future<void> blocker, int blocking_height, FakeNodeClock& clock)
@@ -179,17 +182,34 @@ public:
 
     bool AllowPrune() const override { return false; }
     BaseIndex::DB& GetDB() const override { return *m_db; }
+    bool Blocked() const { return m_blocked; }
+    int RemovedCount() const { return m_removed; }
+    void StoreLocator(const CBlockLocator& locator)
+    {
+        CDBBatch batch(*m_db);
+        m_db->WriteBestBlock(batch, locator);
+        m_db->WriteBatch(batch);
+    }
 
     bool CustomAppend(const interfaces::BlockInfo& block) override
     {
         // Simulate a delay so new blocks can get connected during the initial sync
-        if (block.height == m_blocking_height) m_blocker.wait();
+        if (block.height == m_blocking_height) {
+            m_blocked = true;
+            m_blocker.wait();
+        }
 
         // Move mock time forward so the best index gets updated only when we are not at the blocking height
         if (block.height == m_blocking_height - 1 || block.height > m_blocking_height) {
             m_clock += 31s;
         }
 
+        return true;
+    }
+
+    bool CustomRemove(const interfaces::BlockInfo&) override
+    {
+        ++m_removed;
         return true;
     }
 };
@@ -239,6 +259,95 @@ BOOST_FIXTURE_TEST_CASE(index_reorg_crash, TestChain100Setup)
     m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
     // shutdown sequence (c.f. Shutdown() in init.cpp)
     index.Stop();
+}
+
+BOOST_FIXTURE_TEST_CASE(index_reorg_to_shorter_chain_during_sync, TestChain100Setup)
+{
+    std::promise<void> promise;
+    std::shared_future<void> blocker(promise.get_future());
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    const int old_tip_height = WITH_LOCK(cs_main, return chainstate.m_chain.Height());
+
+    IndexReorgCrash index{interfaces::MakeChain(m_node), blocker, old_tip_height, m_clock};
+    BOOST_REQUIRE(index.Init());
+    BOOST_REQUIRE(index.StartBackgroundSync());
+
+    // Pause CustomAppend at the old tip, then invalidate six blocks. The
+    // indexed cursor will be beyond the shorter active tip when it resumes.
+    const auto pause_deadline = std::chrono::steady_clock::now() + 5s;
+    while (!index.Blocked() && std::chrono::steady_clock::now() < pause_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    if (!index.Blocked()) {
+        promise.set_value();
+        index.Stop();
+        BOOST_FAIL("Timed out waiting for index to pause at the old tip");
+    }
+
+    CBlockIndex* first_removed = WITH_LOCK(cs_main, return chainstate.m_chain[old_tip_height - 5]);
+    BlockValidationState state;
+    const bool invalidated = chainstate.InvalidateBlock(state, first_removed);
+    const uint256 new_tip_hash = WITH_LOCK(cs_main, return chainstate.m_chain.Tip()->GetBlockHash());
+    promise.set_value();
+    BOOST_REQUIRE_MESSAGE(invalidated, state.ToString());
+
+    const auto sync_deadline = std::chrono::steady_clock::now() + 5s;
+    while (!index.GetSummary().synced && std::chrono::steady_clock::now() < sync_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    const IndexSummary summary = index.GetSummary();
+    BOOST_CHECK(summary.synced);
+    BOOST_CHECK_EQUAL(summary.best_block_height, old_tip_height - 6);
+    BOOST_CHECK(summary.best_block_hash == new_tip_hash);
+    BOOST_CHECK_EQUAL(index.RemovedCount(), 6);
+
+    m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
+    index.Stop();
+}
+
+BOOST_FIXTURE_TEST_CASE(index_locator_checks_required_successor_data, TestChain100Setup)
+{
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    CBlockLocator genesis_locator;
+    genesis_locator.vHave.push_back(WITH_LOCK(cs_main, return chainstate.m_chain.Genesis()->GetBlockHash()));
+    std::promise<void> promise;
+    std::shared_future<void> blocker(promise.get_future());
+
+    // A saved genesis locator is valid without genesis block data: indexing
+    // resumes at its successor, so only successor data is required.
+    CBlockIndex* genesis = WITH_LOCK(cs_main, return chainstate.m_chain.Genesis());
+    IndexReorgCrash complete{interfaces::MakeChain(m_node), blocker, /*blocking_height=*/100, m_clock};
+    complete.StoreLocator(genesis_locator);
+    uint32_t saved_genesis_status;
+    {
+        LOCK(cs_main);
+        saved_genesis_status = genesis->nStatus;
+        genesis->nStatus &= ~BLOCK_HAVE_DATA;
+    }
+    const bool complete_init = complete.Init();
+    {
+        LOCK(cs_main);
+        genesis->nStatus = saved_genesis_status;
+    }
+    BOOST_CHECK(complete_init);
+    complete.Stop();
+
+    CBlockIndex* successor = WITH_LOCK(cs_main, return chainstate.m_chain[1]);
+    IndexReorgCrash missing{interfaces::MakeChain(m_node), blocker, /*blocking_height=*/100, m_clock};
+    missing.StoreLocator(genesis_locator);
+    uint32_t saved_successor_status;
+    {
+        LOCK(cs_main);
+        saved_successor_status = successor->nStatus;
+        successor->nStatus &= ~BLOCK_HAVE_DATA;
+    }
+    const bool missing_init = missing.Init();
+    {
+        LOCK(cs_main);
+        successor->nStatus = saved_successor_status;
+    }
+    BOOST_CHECK(!missing_init);
+    missing.Stop();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

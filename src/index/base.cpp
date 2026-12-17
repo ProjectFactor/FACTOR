@@ -137,6 +137,17 @@ bool BaseIndex::Init()
 
     // Child init
     const CBlockIndex* start_block = m_best_block_index.load();
+    // Sync resumes after the saved locator (or its active-chain fork). Check
+    // every block it will read, including the first successor after genesis.
+    // Checking the locator itself would incorrectly reject a pruned genesis
+    // even when the index has already processed it.
+    const CBlockIndex* replay_from = start_block && !index_chain.Contains(*start_block)
+        ? index_chain.FindFork(*start_block) : start_block;
+    for (const CBlockIndex* block = index_chain.Tip(); block != replay_from; block = block->pprev) {
+        if (!block || !(block->nStatus & BLOCK_HAVE_DATA)) {
+            return InitError(Untranslated(strprintf("%s cannot resume because required block data is pruned. Restore full block data and reindex.", GetName())));
+        }
+    }
     if (!CustomInit(start_block ? std::make_optional(interfaces::BlockRef{start_block->GetBlockHash(), start_block->nHeight}) : std::nullopt)) {
         return false;
     }
@@ -225,9 +236,19 @@ void BaseIndex::Sync()
             }
 
             const CBlockIndex* pindex_next = WITH_LOCK(cs_main, return NextSyncBlock(pindex, m_chainstate->m_chain));
-            // If pindex_next is null, it means pindex is the chain tip, so
-            // commit data indexed so far.
+            // A reorg can leave the active chain shorter than the index cursor.
+            // In that case NextSyncBlock has no successor even though pindex is
+            // stale. Rewind before committing or marking the index synced.
             if (!pindex_next) {
+                const CBlockIndex* fork = WITH_LOCK(cs_main, return pindex && !m_chainstate->m_chain.Contains(*pindex)
+                    ? m_chainstate->m_chain.FindFork(*pindex) : nullptr);
+                if (fork) {
+                    if (!Rewind(pindex, fork)) {
+                        FatalErrorf("Failed to rewind %s to a shorter chain tip", GetName());
+                        return;
+                    }
+                    pindex = fork;
+                }
                 SetBestBlockIndex(pindex);
                 // No need to handle errors in Commit. See rationale above.
                 Commit();
@@ -240,8 +261,13 @@ void BaseIndex::Sync()
                 LOCK(::cs_main);
                 pindex_next = NextSyncBlock(pindex, m_chainstate->m_chain);
                 if (!pindex_next) {
-                    m_synced = true;
-                    break;
+                    if (pindex == m_chainstate->m_chain.Tip()) {
+                        m_synced = true;
+                        break;
+                    }
+                    // The chain shortened while Commit ran. Reevaluate and
+                    // rewind the cursor outside cs_main on the next iteration.
+                    continue;
                 }
             }
             if (pindex_next->pprev != pindex && !Rewind(pindex, pindex_next->pprev)) {
