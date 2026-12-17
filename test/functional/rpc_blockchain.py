@@ -24,6 +24,7 @@ Tests correspond to code in rpc/blockchain.cpp.
 
 from decimal import Decimal
 import http.client
+import math
 import os
 import subprocess
 import textwrap
@@ -485,6 +486,7 @@ class BlockchainTest(BitcoinTestFramework):
         assert_is_hash_string(header['hash'])
         assert_is_hash_string(header['previousblockhash'])
         assert_is_hash_string(header['merkleroot'])
+        assert_is_hash_string(header['nP1'], length=256)
         assert_equal(header['bits'], nbits_str(REGTEST_N_BITS))
         assert_equal(header['difficulty'], REGTEST_N_BITS)
         assert isinstance(header['nP1'], str)
@@ -495,13 +497,20 @@ class BlockchainTest(BitcoinTestFramework):
         assert isinstance(header['version'], int)
         assert isinstance(int(header['versionHex'], 16), int)
         assert_equal(header['difficulty'], REGTEST_N_BITS)
+        assert_equal(header['chainwork'], node.getblockchaininfo()['chainwork'])
+        previous_header = node.getblockheader(secondbesthash)
+        assert_greater_than(int(header['chainwork'], 16), int(previous_header['chainwork'], 16))
 
         # Test with verbose=False, which should return the header as hex.
         header_hex = node.getblockheader(blockhash=besthash, verbose=False)
         assert_is_hex_string(header_hex)
 
-        header = from_hex(CBlockHeader(), header_hex)
-        assert_equal(header.hash_hex, besthash)
+        parsed_header = from_hex(CBlockHeader(), header_hex)
+        assert_equal(parsed_header.hash_hex, besthash)
+        assert_equal(header['nP1'], f'{parsed_header.nP1:0256x}')
+        assert_equal(header['wOffset'], parsed_header.wOffset)
+        assert_equal(int(header['bits']), parsed_header.nBits)
+        assert_equal(header['nonce'], parsed_header.nNonce)
 
         assert 'previousblockhash' not in node.getblockheader(node.getblockhash(0))
         assert 'nextblockhash' not in node.getblockheader(node.getbestblockhash())
@@ -552,6 +561,12 @@ class BlockchainTest(BitcoinTestFramework):
         # FACTOR reports chainwork per second for its factoring challenge.
         hashes_per_second = self.nodes[0].getnetworkhashps()
         assert hashes_per_second > 0
+        tip = self.nodes[0].getblockheader(self.nodes[0].getbestblockhash())
+        start = self.nodes[0].getblockheader(self.nodes[0].getblockhash(HEIGHT - 120))
+        work = int(tip['chainwork'], 16) - int(start['chainwork'], 16)
+        elapsed = tip['time'] - start['time']
+        assert_greater_than(elapsed, 0)
+        assert math.isclose(float(hashes_per_second), float(work) / elapsed, rel_tol=1e-12, abs_tol=1e-8)
 
         # Test setting the first param of getnetworkhashps to -1 returns the average network
         # hashes per second from the last difficulty change.
