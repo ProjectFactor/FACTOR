@@ -72,7 +72,11 @@ def bctest(testDir, testObj, buildenv):
     are not as expected. Error is caught by bctester() and reported.
     """
     # Get the exec names and arguments
-    execprog = os.path.join(buildenv["BUILDDIR"], "src", testObj["exec"] + buildenv["EXEEXT"])
+    # The inherited vectors name Bitcoin Core tools; FACTOR retains their
+    # interfaces under its own executable names.
+    tool_names = {"./bitcoin-tx": "factorn-tx", "./bitcoin-util": "factorn-util"}
+    exec_name = tool_names.get(testObj["exec"], testObj["exec"])
+    execprog = os.path.join(buildenv["BUILDDIR"], "src", exec_name + buildenv["EXEEXT"])
     execargs = testObj['args']
     execrun = [execprog] + execargs
 
