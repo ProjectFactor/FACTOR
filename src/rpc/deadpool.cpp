@@ -182,6 +182,9 @@ static RPCHelpMan getdeadpoolentry()
     if (!g_deadpoolindex) {
       throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index not available");
     }
+    if (!g_deadpoolindex->WaitForCurrentChain()) {
+      throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index is catching up");
+    }
 
     std::vector<DeadpoolIndexEntry> entries;
     if (!g_deadpoolindex->FindEntries(deadpoolId, entries)) {
@@ -314,6 +317,9 @@ static RPCHelpMan listdeadpoolentries()
 
     if (!g_deadpoolindex) {
         throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index not available");
+    }
+    if (!g_deadpoolindex->WaitForCurrentChain()) {
+        throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index is catching up");
     }
 
     int target_height;
@@ -686,9 +692,17 @@ static RPCHelpMan claimdeadpoolid()
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
 
-    LOCK(cs_main);
     const NodeContext& node = EnsureAnyNodeContext(request.context);
     ChainstateManager& chainman = EnsureChainman(node);
+
+    if (!g_deadpoolindex) {
+      throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index not available");
+    }
+    if (!g_deadpoolindex->WaitForCurrentChain()) {
+      throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index is catching up");
+    }
+
+    LOCK(cs_main);
 
     if (!IsDeadpoolActivated(chainman)) {
         throw JSONRPCError(RPC_MISC_ERROR, "Deadpool feature is not yet activated");
@@ -717,10 +731,6 @@ static RPCHelpMan claimdeadpoolid()
     uint256 deadpoolId = ParseHashV(request.params[0], "parameter 1");
 
     // query the index for all entries
-    if (!g_deadpoolindex) {
-      throw JSONRPCError(RPC_MISC_ERROR, "Deadpool index not available");
-    }
-
     std::vector<DeadpoolIndexEntry> entries;
     if (!g_deadpoolindex->FindEntries(deadpoolId, entries)) {
       throw JSONRPCError(RPC_MISC_ERROR, "Unable to query deadpool index");

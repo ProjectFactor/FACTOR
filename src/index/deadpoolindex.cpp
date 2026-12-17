@@ -7,12 +7,25 @@
 #include <deadpool/deadpool.h>
 #include <deadpool/index_common.h>
 #include <logging.h>
+#include <node/ui_interface.h>
 #include <script/standard.h>
 #include <script/bignum.h>
+#include <shutdown.h>
+#include <tinyformat.h>
+#include <util/translation.h>
+#include <validation.h>
+#include <warnings.h>
+
+#include <set>
 
 constexpr uint8_t DB_DEADPOOL_ENTRY{'d'};
 constexpr uint8_t DB_DEADPOOL_ANNOUNCE{'a'};
 constexpr uint8_t DB_DEADPOOL_CLAIMS{'c'};
+constexpr uint8_t DB_DEADPOOL_COMPLETE{'F'};
+constexpr uint8_t DB_DEADPOOL_VERSION{'v'};
+constexpr uint32_t DEADPOOL_INDEX_REBUILDING{1};
+constexpr uint32_t DEADPOOL_INDEX_VERSION{2};
+constexpr int DEADPOOL_COMPLETION_INTERVAL{256};
 
 std::unique_ptr<DeadpoolIndex> g_deadpoolindex;
 
@@ -54,6 +67,17 @@ public:
 
     // determine whether an entry remains unclaimed
     bool IsUnclaimedEntry(const COutPoint& outpoint, uint256& deadpoolId) const;
+
+    // The completion marker is written only after all records for a block.
+    bool ReadCompletedBlock(uint256& hash) const;
+    bool WriteCompletedBlock(const uint256& hash);
+
+    // Old databases have no rollback support; rebuild them once from blocks.
+    bool NeedsRebuild() const;
+    bool InitializeSchema();
+
+    // Remove records above height and atomically persist the fork locator.
+    bool RollbackToHeight(int height, const CBlockLocator& locator, const uint256& completed_hash);
 
 private:
 
@@ -224,16 +248,213 @@ bool DeadpoolIndex::DB::IsUnclaimedEntry(const COutPoint& outpoint, uint256& dea
     return false;
 }
 
+bool DeadpoolIndex::DB::ReadCompletedBlock(uint256& hash) const
+{
+    return Read(DB_DEADPOOL_COMPLETE, hash);
+}
+
+bool DeadpoolIndex::DB::NeedsRebuild() const
+{
+    uint32_t version{0};
+    uint256 completed_hash;
+    return !Read(DB_DEADPOOL_VERSION, version) || version != DEADPOOL_INDEX_VERSION || !ReadCompletedBlock(completed_hash);
+}
+
+bool DeadpoolIndex::DB::WriteCompletedBlock(const uint256& hash)
+{
+    return Write(DB_DEADPOOL_COMPLETE, hash);
+}
+
+bool DeadpoolIndex::DB::RollbackToHeight(int height, const CBlockLocator& locator, const uint256& completed_hash)
+{
+    using EntryKey = std::pair<std::pair<uint8_t, uint256>, COutPoint>;
+    using EntryValue = std::pair<int, CTxOut>;
+    using ClaimKey = std::pair<uint8_t, std::pair<COutPoint, uint256>>;
+    using ClaimValue = std::pair<std::pair<int, uint256>, std::pair<uint256, std::vector<unsigned char>>>;
+
+    CDBBatch batch(*this);
+    std::set<COutPoint> removed_entries;
+
+    // An entry and its claim record have different keys. Remember entries
+    // removed at this fork so their claim records can be removed as well.
+    {
+        std::unique_ptr<CDBIterator> it(NewIterator());
+        for (it->Seek(DB_DEADPOOL_ENTRY); it->Valid(); it->Next()) {
+            uint8_t type;
+            if (!it->GetKey(type)) return error("%s: invalid Deadpool entry prefix", __func__);
+            if (type != DB_DEADPOOL_ENTRY) break;
+            EntryKey key;
+            if (!it->GetKey(key)) return error("%s: invalid Deadpool entry key", __func__);
+            EntryValue value;
+            if (!it->GetValue(value)) return error("%s: invalid Deadpool entry value", __func__);
+            if (height < 0 || value.first > height) {
+                batch.Erase(key);
+                removed_entries.insert(key.second);
+            }
+        }
+    }
+
+    {
+        std::unique_ptr<CDBIterator> it(NewIterator());
+        for (it->Seek(DB_DEADPOOL_ANNOUNCE); it->Valid(); it->Next()) {
+            uint8_t type;
+            if (!it->GetKey(type)) return error("%s: invalid Deadpool announcement prefix", __func__);
+            if (type != DB_DEADPOOL_ANNOUNCE) break;
+            EntryKey key;
+            if (!it->GetKey(key)) return error("%s: invalid Deadpool announcement key", __func__);
+            EntryValue value;
+            if (!it->GetValue(value)) return error("%s: invalid Deadpool announcement value", __func__);
+            if (height < 0 || value.first > height) batch.Erase(key);
+        }
+    }
+
+    {
+        std::unique_ptr<CDBIterator> it(NewIterator());
+        for (it->Seek(DB_DEADPOOL_CLAIMS); it->Valid(); it->Next()) {
+            uint8_t type;
+            if (!it->GetKey(type)) return error("%s: invalid Deadpool claim prefix", __func__);
+            if (type != DB_DEADPOOL_CLAIMS) break;
+            ClaimKey key;
+            if (!it->GetKey(key)) return error("%s: invalid Deadpool claim key", __func__);
+            ClaimValue value;
+            if (!it->GetValue(value)) return error("%s: invalid Deadpool claim value", __func__);
+            if (height < 0 || removed_entries.count(key.second.first)) {
+                batch.Erase(key);
+            } else if (value.first.first > height) {
+                const ClaimValue unclaimed{{0, uint256::ZERO}, {uint256::ZERO, {}}};
+                batch.Write(key, unclaimed);
+            }
+        }
+    }
+
+    // Persist the fork and the data changes in one LevelDB batch. The base
+    // index writes the locator again after this method returns.
+    WriteBestBlock(batch, locator);
+    batch.Write(DB_DEADPOOL_COMPLETE, completed_hash);
+    return WriteBatch(batch, true);
+}
+
+bool DeadpoolIndex::DB::InitializeSchema()
+{
+    uint32_t version{0};
+    uint256 completed_hash;
+    const bool has_version = Read(DB_DEADPOOL_VERSION, version);
+    if (has_version && version > DEADPOOL_INDEX_VERSION) {
+        return error("%s: unsupported Deadpool discovery index version %u", __func__, version);
+    }
+    if (has_version && version == DEADPOOL_INDEX_VERSION && ReadCompletedBlock(completed_hash)) {
+        return true;
+    }
+
+    // Old index data may include disconnected records. Mark the rebuild as
+    // incomplete before deleting anything, so an interrupted upgrade retries.
+    LogPrintf("Rebuilding Deadpool discovery index for reorg-safe storage\n");
+    CBlockLocator null_locator;
+    null_locator.SetNull();
+    CDBBatch batch(*this);
+    batch.Write(DB_DEADPOOL_VERSION, DEADPOOL_INDEX_REBUILDING);
+    WriteBestBlock(batch, null_locator);
+    batch.Write(DB_DEADPOOL_COMPLETE, uint256::ZERO);
+    if (!WriteBatch(batch, true)) return false;
+    if (!RollbackToHeight(-1, null_locator, uint256::ZERO)) return false;
+    return Write(DB_DEADPOOL_VERSION, DEADPOOL_INDEX_VERSION, true);
+}
+
 DeadpoolIndex::DeadpoolIndex(size_t n_cache_size, bool f_memory, bool f_wipe)
     : m_db(std::make_unique<DeadpoolIndex::DB>(n_cache_size, f_memory, f_wipe))
 {}
 
 DeadpoolIndex::~DeadpoolIndex() {}
 
+bool DeadpoolIndex::Init()
+{
+    const auto have_required_blocks = [this](const CBlockIndex* indexed_tip) {
+        LOCK(cs_main);
+        for (const CBlockIndex* block = m_chainstate->m_chain.Tip(); block != indexed_tip; block = block->pprev) {
+            if (!block || !(block->nStatus & BLOCK_HAVE_DATA)) return false;
+        }
+        return true;
+    };
+
+    // An old discovery index cannot be upgraded in place: its records have
+    // heights but no block hashes, and an earlier reorg may have left records
+    // from another branch. Preserve a pruned node's database if the blocks
+    // needed for a deterministic rebuild are unavailable.
+    if (m_db->NeedsRebuild() && !have_required_blocks(nullptr)) {
+        return InitError(Untranslated("Deadpool discovery index needs a full rebuild, but historical block data is pruned. Restore full block data and reindex."));
+    }
+    if (!m_db->InitializeSchema()) return false;
+
+    CBlockLocator persisted_locator;
+    m_db->ReadBestBlock(persisted_locator);
+    uint256 completed_hash;
+    if (!m_db->ReadCompletedBlock(completed_hash)) return false;
+
+    const CBlockIndex* safe_tip{nullptr};
+    CBlockLocator safe_locator;
+    {
+        LOCK(cs_main);
+        CChain& active_chain = m_chainstate->m_chain;
+        const CBlockIndex* locator_fork = persisted_locator.IsNull() ? nullptr
+            : m_chainstate->m_blockman.FindForkInGlobalIndex(active_chain, persisted_locator);
+        const CBlockIndex* completed_index = completed_hash.IsNull() ? nullptr
+            : m_chainstate->m_blockman.LookupBlockIndex(completed_hash);
+        const CBlockIndex* completed_fork = completed_index ? active_chain.FindFork(completed_index) : nullptr;
+        if (locator_fork && completed_fork) {
+            safe_tip = locator_fork->nHeight <= completed_fork->nHeight ? locator_fork : completed_fork;
+        }
+        if (safe_tip) {
+            safe_locator = active_chain.GetLocator(safe_tip);
+        } else {
+            safe_locator.SetNull();
+        }
+    }
+
+    // The base index may commit its locator before WriteBlock completes.
+    // Rewind to the earlier of that locator and the last completed block, and
+    // discard any partial or disconnected records before normal replay.
+    if (!have_required_blocks(safe_tip)) {
+        return InitError(Untranslated("Deadpool discovery index cannot resume because required historical block data is pruned. Restore full block data and reindex."));
+    }
+    if (!m_db->RollbackToHeight(safe_tip ? safe_tip->nHeight : -1, safe_locator,
+                                safe_tip ? safe_tip->GetBlockHash() : uint256::ZERO)) {
+        return false;
+    }
+    return BaseIndex::Init();
+}
+
+bool DeadpoolIndex::Rewind(const CBlockIndex* current_tip, const CBlockIndex* new_tip)
+{
+    CBlockLocator locator;
+    {
+        LOCK(cs_main);
+        locator = m_chainstate->m_chain.GetLocator(new_tip);
+    }
+    if (!m_db->RollbackToHeight(new_tip->nHeight, locator, new_tip->GetBlockHash())) return false;
+    return BaseIndex::Rewind(current_tip, new_tip);
+}
+
+void DeadpoolIndex::BlockDisconnected(const std::shared_ptr<const CBlock>&, const CBlockIndex* pindex)
+{
+    if (!GetSummary().synced) return;
+    const CBlockIndex* indexed_tip = CurrentIndex();
+    // The historical sync thread may have advanced past queued notifications.
+    // Rewind only if the disconnected block is in the indexed branch.
+    if (!indexed_tip || indexed_tip->GetAncestor(pindex->nHeight) != pindex) return;
+    if (!Rewind(indexed_tip, pindex->pprev)) {
+        const std::string message = strprintf("%s: Failed to rewind Deadpool index after disconnecting block %s",
+                                              __func__, pindex->GetBlockHash().ToString());
+        SetMiscWarning(Untranslated(message));
+        LogPrintf("*** %s\n", message);
+        AbortError(_("A fatal internal error occurred, see debug.log for details"));
+        StartShutdown();
+    }
+}
+
 bool DeadpoolIndex::WriteBlock(const CBlock& block, const CBlockIndex* pindex)
 {
     // Exclude genesis block transaction because outputs are not spendable.
-    if (pindex->nHeight == 0) return true;
+    if (pindex->nHeight == 0) return m_db->WriteCompletedBlock(pindex->GetBlockHash());
 
     size_t nAnns = 0;
     size_t nEntries = 0;
@@ -298,10 +519,25 @@ bool DeadpoolIndex::WriteBlock(const CBlock& block, const CBlockIndex* pindex)
     LogPrint(BCLog::IDX, "DeadpoolIndex: hash=%s height=%d anns=%d entries=%d claims=%d\n",
         pindex->GetBlockHash().ToString(), pindex->nHeight, nAnns, nEntries, nClaims);
 
+    // Empty blocks do not change index records. A periodic marker bounds how
+    // many of them must be replayed if the locator advances before shutdown.
+    if (nAnns || nEntries || nClaims || pindex->nHeight % DEADPOOL_COMPLETION_INTERVAL == 0) {
+        return m_db->WriteCompletedBlock(pindex->GetBlockHash());
+    }
     return true;
 }
 
 BaseIndex::DB& DeadpoolIndex::GetDB() const { return *m_db; }
+
+bool DeadpoolIndex::WaitForCurrentChain() const
+{
+    AssertLockNotHeld(cs_main);
+    if (!GetSummary().synced) return false;
+    // A reorg can leave the old indexed tip ahead of the active tip. The
+    // BaseIndex fast path would return before its queued rewind is processed.
+    SyncWithValidationInterfaceQueue();
+    return GetSummary().synced;
+}
 
 bool DeadpoolIndex::FindEntries(const uint256& deadpoolId, std::vector<DeadpoolIndexEntry> &list) const
 {

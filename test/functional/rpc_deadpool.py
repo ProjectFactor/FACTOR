@@ -13,8 +13,6 @@ from test_framework.test_framework import BitcoinTestFramework
 
 from test_framework.util import (
     assert_equal,
-    try_rpc,
-    assert_raises_rpc_error
 )
 
 ANNOUNCE_MATURITY = 5 # regtest confirmations needed to mature an announcement
@@ -53,10 +51,10 @@ class DeadpoolTest(BitcoinTestFramework):
         self.log.info("Create wallets")
         self.init_wallet(0)
 
-        self.log.info("Check that rpc functions error out before activation")
-        assert_raises_rpc_error(-1, "Deadpool feature is not yet activated", self.nodes[0].listdeadpoolentries)
+        self.log.info("Deadpool is active for the next regtest block at genesis")
+        assert_equal(self.nodes[0].listdeadpoolentries(), [])
 
-        self.log.info("Generate 128 blocks to trigger the softfork.")
+        self.log.info("Generate 128 blocks to mature wallet funds.")
         for _ in range(4):
             self.nodes[0].generate(32)
 
@@ -90,7 +88,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.wait_for_async_indexer(hash_of_n, 4)
         n_entries = self.nodes[0].getdeadpoolentry(hash_of_n)
         assert int(n_entries['n']) == n
-        len(n_entries['entries']) == 4
+        assert_equal(len(n_entries['entries']), 4)
 
         entry_list = self.nodes[0].listdeadpoolentries()
         found_entry = False
@@ -113,7 +111,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.wait_for_async_indexer(hash_of_n, 4, 1)
         n_entries = self.nodes[0].getdeadpoolentry(hash_of_n)
         assert int(n_entries['n']) == n
-        len(n_entries['announcements']) == 1
+        assert_equal(len(n_entries['announcements']), 1)
 
         entry_list = self.nodes[0].listdeadpoolentries()
         found_entry = False

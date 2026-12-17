@@ -42,7 +42,13 @@ private:
     const std::unique_ptr<DB> m_db;
 
 protected:
+    bool Init() override;
+
+    void BlockDisconnected(const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex) override;
+
     bool WriteBlock(const CBlock& block, const CBlockIndex* pindex) override;
+
+    bool Rewind(const CBlockIndex* current_tip, const CBlockIndex* new_tip) override;
 
     BaseIndex::DB& GetDB() const override;
 
@@ -54,6 +60,10 @@ public:
 
     // Destructor is declared because this class contains a unique_ptr to an incomplete type.
     virtual ~DeadpoolIndex() override;
+
+    /// Drain validation callbacks before a discovery-index RPC reads records.
+    /// Returns false while the initial historical sync is still running.
+    bool WaitForCurrentChain() const LOCKS_EXCLUDED(::cs_main);
 
     /// Find deadpool entries by hash of N.
     ///
