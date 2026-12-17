@@ -157,6 +157,7 @@ target_json_data_sources(test_factorn
   data/base58_encode_decode.json
   data/bip341_wallet_vectors.json
   data/factor_header_vectors.json
+  data/factor_historical_vectors.json
   data/key_io_invalid.json
   data/key_io_valid.json
   data/script_tests.json

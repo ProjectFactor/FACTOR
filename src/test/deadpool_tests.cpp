@@ -2,6 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <test/data/factor_historical_vectors.json.h>
+
 #include <deadpool/deadpool.h>
 #include <deadpool/announcedb.h>
 #include <chain.h>
@@ -11,8 +13,10 @@
 #include <consensus/validation.h>
 #include <node/miner.h>
 #include <primitives/block.h>
+#include <script/bignum.h>
 #include <script/interpreter.h>
 #include <script/script.h>
+#include <streams.h>
 #include <sync.h>
 #include <test/util/mining.h>
 #include <util/strencodings.h>
@@ -27,6 +31,7 @@
 #include <tuple>
 #include <vector>
 #include <util/check.h>
+#include <univalue.h>
 
 BOOST_FIXTURE_TEST_SUITE(deadpool_tests, BasicTestingSetup)
 
@@ -34,6 +39,80 @@ const std::vector<uint8_t> valid_N = ParseHex("000000000000000000000000000000000
 const uint256 valid_N_hash{"d634e2a1705d474f5e9a84dfed0ec631b92a630716da83b2943762acd2be202e"};
 const uint256 padded_N_hash{"f420a33d1d42b28791c03e9a14e04d6b6f7dafa03e45cecc5292ff6559c9663a"};
 const uint256 unpadded_N_hash{"cadb7d0d071506edc955a377b26875136bd74bbaa48eb85bf3f090dfeddb17b3"};
+
+BOOST_AUTO_TEST_CASE(historical_entry_announcement_and_claim)
+{
+  UniValue vectors;
+  BOOST_REQUIRE(vectors.read(json_tests::factor_historical_vectors));
+  const UniValue& record{vectors["deadpool_claim"]};
+  const UniValue& entry_row{record["entry"]};
+  const UniValue& announcement_row{record["announcement"]};
+  const UniValue& claim_row{record["claim"]};
+
+  const auto read_tx = [](const UniValue& row) {
+    DataStream input{ParseHex(row["raw_tx"].get_str())};
+    CMutableTransaction mutable_tx;
+    input >> TX_WITH_WITNESS(mutable_tx);
+    const CTransaction tx{mutable_tx};
+    BOOST_CHECK(input.empty());
+    BOOST_CHECK_EQUAL(tx.GetHash().GetHex(), row["txid"].get_str());
+    DataStream output;
+    output << TX_WITH_WITNESS(tx);
+    BOOST_CHECK_EQUAL(HexStr(output), row["raw_tx"].get_str());
+    return tx;
+  };
+
+  const CTransaction entry{read_tx(entry_row)};
+  const CTransaction announcement{read_tx(announcement_row)};
+  const CTransaction claim{read_tx(claim_row)};
+  const unsigned entry_vout{static_cast<unsigned>(entry_row["vout"].getInt<int>())};
+  const unsigned announcement_vout{static_cast<unsigned>(announcement_row["vout"].getInt<int>())};
+  BOOST_REQUIRE_GT(entry.vout.size(), entry_vout);
+  BOOST_REQUIRE_GT(announcement.vout.size(), announcement_vout);
+  BOOST_REQUIRE_EQUAL(claim.vin.size(), 1U);
+  BOOST_REQUIRE_EQUAL(claim.vout.size(), 1U);
+
+  const CTxOut& entry_out{entry.vout[entry_vout]};
+  BOOST_CHECK_EQUAL(entry_out.nValue, entry_row["amount_base_units"].getInt<int64_t>());
+  BOOST_CHECK(IsDeadpoolEntry(entry_out));
+  BOOST_CHECK_EQUAL(GetEntryNHash(entry_out).GetHex(), record["deadpoolid"].get_str());
+  const CScriptBignum recorded_n{record["n"].get_str()};
+  const CScriptBignum recorded_divisor{record["divisor"].get_str()};
+  BOOST_REQUIRE(recorded_n.IsValid());
+  BOOST_REQUIRE(recorded_divisor.IsValid());
+  BOOST_REQUIRE(recorded_divisor > 1);
+  std::vector<unsigned char> entry_n_bytes;
+  GetEntryN(entry_out, entry_n_bytes);
+  const CScriptBignum entry_n{entry_n_bytes};
+  BOOST_REQUIRE(entry_n.IsValid());
+  BOOST_CHECK(entry_n == recorded_n);
+
+  const CTxOut& announcement_out{announcement.vout[announcement_vout]};
+  BOOST_CHECK_EQUAL(announcement_out.nValue, announcement_row["burn_base_units"].getInt<int64_t>());
+  const CAnnounce parsed{announcement_out, announcement_row["height"].getInt<int>()};
+  BOOST_CHECK_EQUAL(parsed.NHash().GetHex(), record["deadpoolid"].get_str());
+
+  BOOST_CHECK(claim.vin[0].prevout.hash == entry.GetHash());
+  BOOST_CHECK_EQUAL(claim.vin[0].prevout.n, entry_vout);
+  BOOST_CHECK_EQUAL(claim.vout[0].nValue, claim_row["payout_base_units"].getInt<int64_t>());
+  BOOST_CHECK_EQUAL(claim_row["height"].getInt<int>() - announcement_row["height"].getInt<int>(), 100);
+
+  CScript::const_iterator position{claim.vin[0].scriptSig.begin()};
+  opcodetype opcode;
+  std::vector<unsigned char> claim_hash;
+  BOOST_REQUIRE(claim.vin[0].scriptSig.GetOp(position, opcode, claim_hash));
+  BOOST_REQUIRE_EQUAL(claim_hash.size(), 32U);
+  BOOST_CHECK(parsed.ClaimHash() == uint256{claim_hash});
+  std::vector<unsigned char> factor_bytes;
+  BOOST_REQUIRE(claim.vin[0].scriptSig.GetOp(position, opcode, factor_bytes));
+  BOOST_CHECK(position == claim.vin[0].scriptSig.end());
+  const CScriptBignum submitted_divisor{factor_bytes};
+  BOOST_REQUIRE(submitted_divisor.IsValid());
+  BOOST_CHECK(factor_bytes == recorded_divisor.Serialize());
+  BOOST_CHECK(submitted_divisor == recorded_divisor);
+  BOOST_CHECK(GetSolutionFromScriptSig(claim.vin[0]) == recorded_divisor);
+  BOOST_CHECK((entry_n % submitted_divisor) == 0);
+}
 
 BOOST_AUTO_TEST_CASE(deadpool_entry)
 {

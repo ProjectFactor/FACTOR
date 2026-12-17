@@ -22,6 +22,7 @@ TEST_FRAMEWORK_MODULES = [
     "crypto.chacha20",
     "crypto.ellswift",
     "extendedkey",
+    "factor_historical_claim",
     "key",
     "messages",
     "crypto.muhash",
