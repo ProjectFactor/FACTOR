@@ -88,15 +88,13 @@ bool BaseIndex::Init()
                 block_to_test = active_chain.FindFork(block_to_test);
             }
             const CBlockIndex* block = active_chain.Tip();
-            prune_violation = true;
-            // check backwards from the tip if we have all block data until we reach the indexes bestblock
-            while (block_to_test && block->pprev && (block->pprev->nStatus & BLOCK_HAVE_DATA)) {
-                if (block_to_test == block) {
-                    prune_violation = false;
-                    break;
-                }
+            // Indexing resumes after block_to_test. Check every block that
+            // must still be read, including the first block after genesis.
+            // Reaching genesis itself is valid even if its data is absent.
+            while (block && block != block_to_test && (block->nStatus & BLOCK_HAVE_DATA)) {
                 block = block->pprev;
             }
+            prune_violation = !block_to_test || block != block_to_test;
         }
         if (prune_violation) {
             return InitError(strprintf(Untranslated("%s best block of the index goes beyond pruned data. Please disable the index or reindex (which will download the whole blockchain again)"), GetName()));
@@ -143,16 +141,35 @@ void BaseIndex::ThreadSync()
                 LOCK(cs_main);
                 const CBlockIndex* pindex_next = NextSyncBlock(pindex, m_chainstate->m_chain);
                 if (!pindex_next) {
+                    // The active chain can shrink while historical syncing is
+                    // in progress. With no successor on the new chain,
+                    // NextSyncBlock returns null even when pindex is stale.
+                    if (pindex && !m_chainstate->m_chain.Contains(pindex)) {
+                        const CBlockIndex* fork = m_chainstate->m_chain.FindFork(pindex);
+                        m_best_block_index = pindex;
+                        if (!Rewind(pindex, fork)) {
+                            FatalError("%s: Failed to rewind index %s to a previous chain tip",
+                                       __func__, GetName());
+                            return;
+                        }
+                        pindex = fork;
+                    }
                     m_best_block_index = pindex;
                     m_synced = true;
                     // No need to handle errors in Commit. See rationale above.
                     Commit();
                     break;
                 }
-                if (pindex_next->pprev != pindex && !Rewind(pindex, pindex_next->pprev)) {
-                    FatalError("%s: Failed to rewind index %s to a previous chain tip",
-                               __func__, GetName());
-                    return;
+                if (pindex_next->pprev != pindex) {
+                    // During initial sync, pindex advances for each block but
+                    // m_best_block_index is updated only when the locator is
+                    // committed. Rewind needs the actual indexed tip.
+                    m_best_block_index = pindex;
+                    if (!Rewind(pindex, pindex_next->pprev)) {
+                        FatalError("%s: Failed to rewind index %s to a previous chain tip",
+                                   __func__, GetName());
+                        return;
+                    }
                 }
                 pindex = pindex_next;
             }
