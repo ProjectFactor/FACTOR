@@ -8,8 +8,8 @@ Test case is:
 4 nodes. 1 2 and 3 send transactions between each other,
 fourth node is a miner.
 1 2 3 each mine a block to start, then
-Miner creates 100 blocks so 1 2 3 each have 50 mature
-coins to spend.
+Miner creates 100 blocks so 1 2 3 each have one mature
+FACTOR coinbase reward to spend.
 Then 5 iterations of 1/2/3 sending coins amongst
 themselves to get transactions in the wallets,
 and the miner mining one block.
@@ -21,7 +21,7 @@ Miner then generates 101 more blocks, so any
 transaction fees paid mature.
 
 Sanity check:
-  Sum(1,2,3,4 balances) == 114*50
+  Sum(1,2,3,4 balances) == 114 mature regtest rewards
 
 1/2/3 are shutdown, and their wallets erased.
 Then restore using wallet.dat backup. And
@@ -70,7 +70,7 @@ class WalletBackupTest(BitcoinTestFramework):
 
     def one_send(self, from_node, to_address):
         if (randint(1,2) == 1):
-            amount = Decimal(randint(1,10)) / Decimal(10)
+            amount = (self.coinbase_reward * Decimal(randint(1,10)) / Decimal(500)).quantize(Decimal('0.00000001'))
             self.nodes[from_node].sendtoaddress(to_address, amount)
 
     def do_one_round(self):
@@ -119,6 +119,7 @@ class WalletBackupTest(BitcoinTestFramework):
     def run_test(self):
         self.log.info("Generating initial blockchain")
         self.nodes[0].generate(1)
+        self.coinbase_reward = self.nodes[0].getblock(self.nodes[0].getblockhash(1), 2)['tx'][0]['vout'][0]['value']
         self.sync_blocks()
         self.nodes[1].generate(1)
         self.sync_blocks()
@@ -127,9 +128,9 @@ class WalletBackupTest(BitcoinTestFramework):
         self.nodes[3].generate(COINBASE_MATURITY)
         self.sync_blocks()
 
-        assert_equal(self.nodes[0].getbalance(), 50)
-        assert_equal(self.nodes[1].getbalance(), 50)
-        assert_equal(self.nodes[2].getbalance(), 50)
+        assert_equal(self.nodes[0].getbalance(), self.coinbase_reward)
+        assert_equal(self.nodes[1].getbalance(), self.coinbase_reward)
+        assert_equal(self.nodes[2].getbalance(), self.coinbase_reward)
         assert_equal(self.nodes[3].getbalance(), 0)
 
         self.log.info("Creating transactions")
@@ -163,8 +164,9 @@ class WalletBackupTest(BitcoinTestFramework):
         total = balance0 + balance1 + balance2 + balance3
 
         # At this point, there are 214 blocks (103 for setup, then 10 rounds, then 101.)
-        # 114 are mature, so the sum of all wallets should be 114 * 50 = 5700.
-        assert_equal(total, 5700)
+        # 114 coinbases are mature; fees paid between these wallets were mined
+        # into mature blocks and do not change the combined balance.
+        assert_equal(total, 114 * self.coinbase_reward)
 
         ##
         # Test restoring spender wallets from backups

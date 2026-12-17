@@ -8,6 +8,7 @@ from decimal import Decimal, getcontext
 from itertools import product
 
 from test_framework.authproxy import JSONRPCException
+from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.descriptors import descsum_create
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -22,8 +23,8 @@ class WalletSendTest(BitcoinTestFramework):
         self.num_nodes = 2
         # whitelist all peers to speed up tx relay / mempool sync
         self.extra_args = [
-            ["-whitelist=127.0.0.1","-walletrbf=1"],
-            ["-whitelist=127.0.0.1","-walletrbf=1"],
+            ["-whitelist=127.0.0.1","-walletrbf=1", "-mintxfee=0.00001"],
+            ["-whitelist=127.0.0.1","-walletrbf=1", "-mintxfee=0.00001"],
         ]
         getcontext().prec = 8 # Satoshi precision for Decimal
 
@@ -174,6 +175,11 @@ class WalletSendTest(BitcoinTestFramework):
         self.log.info("Setup wallets...")
         # w0 is a wallet with coinbase rewards
         w0 = self.nodes[0].get_wallet_rpc(self.default_wallet_name)
+        # FACTOR's regtest coinbase is about 0.158 FACT. Mature enough outputs
+        # to fund the RPC amounts exercised throughout this test.
+        self.nodes[0].generate(COINBASE_MATURITY + 200)
+        self.sync_blocks()
+        self.block_reward = self.nodes[0].getblock(self.nodes[0].getblockhash(1), 2)['tx'][0]['vout'][0]['value']
         # w1 is a regular wallet
         self.nodes[1].createwallet(wallet_name="w1")
         w1 = self.nodes[1].get_wallet_rpc("w1")
@@ -327,7 +333,8 @@ class WalletSendTest(BitcoinTestFramework):
 
         res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, arg_fee_rate=4.531, add_to_wallet=False)
         fee = self.nodes[1].decodepsbt(res["psbt"])["fee"]
-        assert_fee_amount(fee, Decimal(len(res["hex"]) / 2), Decimal("0.00004531"))
+        # CFeeRate truncates the fractional satoshi on this transaction size.
+        assert_fee_amount(fee + Decimal("0.00000001"), Decimal(len(res["hex"]) / 2), Decimal("0.00004531"))
 
         res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, arg_fee_rate=3, add_to_wallet=False)
         fee = self.nodes[1].decodepsbt(res["psbt"])["fee"]
@@ -398,15 +405,16 @@ class WalletSendTest(BitcoinTestFramework):
         # assert_fee_amount(fee, Decimal(len(res["hex"]) / 2), Decimal("0.000001"))
 
         self.log.info("If inputs are specified, do not automatically add more...")
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[], add_to_wallet=False)
+        two_input_amount = self.block_reward + Decimal('0.01')
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_amount, inputs=[], add_to_wallet=False)
         assert res["complete"]
-        utxo1 = w0.listunspent()[0]
-        assert_equal(utxo1["amount"], 50)
-        self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1],
+        utxo1 = next(utxo for utxo in w0.listunspent() if utxo["amount"] == self.block_reward)
+        assert_equal(utxo1["amount"], self.block_reward)
+        self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_amount, inputs=[utxo1],
                        expect_error=(-4, "Insufficient funds"))
-        self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1], add_inputs=False,
+        self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_amount, inputs=[utxo1], add_inputs=False,
                        expect_error=(-4, "Insufficient funds"))
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1], add_inputs=True, add_to_wallet=False)
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_amount, inputs=[utxo1], add_inputs=True, add_to_wallet=False)
         assert res["complete"]
 
         self.log.info("Manual change address and position...")
@@ -448,13 +456,14 @@ class WalletSendTest(BitcoinTestFramework):
 
         self.log.info("Lock unspents...")
         utxo1 = w0.listunspent()[0]
-        assert_greater_than(utxo1["amount"], 1)
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, inputs=[utxo1], add_to_wallet=False, lock_unspents=True)
+        locked_amount = (self.block_reward / 2).quantize(Decimal("0.00000001"))
+        assert_greater_than(utxo1["amount"], locked_amount)
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=locked_amount, inputs=[utxo1], add_to_wallet=False, lock_unspents=True)
         assert res["complete"]
         locked_coins = w0.listlockunspent()
         assert_equal(len(locked_coins), 1)
         # Locked coins are automatically unlocked when manually selected
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, inputs=[utxo1], add_to_wallet=False)
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=locked_amount, inputs=[utxo1], add_to_wallet=False)
         assert res["complete"]
 
         self.log.info("Replaceable...")
