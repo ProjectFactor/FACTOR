@@ -66,7 +66,8 @@ Funding/signing uses a loaded wallet and available funds. Bounty publication and
 | `submitblock hexdata [dummy]` | Full FACTOR serialized block; returns JSON null on acceptance or a rejection/status string, or raises a decoding/validation error. Valid factorization alone is insufficient. |
 | `submitheader hexdata` | FACTOR serialized header; throws on invalidity, returns null on success. |
 | `getnetworkhashps [nblocks=120] [height=-1]` | Number derived from chainwork difference / timestamp span; inherited name is not a literal hash-rate measurement. |
-| `getblockchaininfo` | Chain state and deployment reporting, including ASERT at this HEAD; earlier release output may omit it. |
+| `getblockchaininfo` | Chain state, integer `bits`, and chainwork. The v32 port reports deployment state through `getdeploymentinfo`. |
+| `getdeploymentinfo [blockhash]` | The guarded v32 port reports FACTOR buried activations, including Taproot, Deadpool, and hard-difficulty removal, plus the interim DAA and ASERT BIP9 states. Its `interim_daa` BIP9 status can remain active after the time-limited difficulty rule expires; check the [deployment gate](../src/deploymentstatus.h) for the effective rule. |
 
 `getmininginfo`, fee estimation, raw transaction, wallet and networking RPCs are inherited interfaces with FACTOR-specific data. They remain version-dependent; consult registered help and [raw transaction source](../src/rpc/rawtransaction.cpp) or [wallet source](../src/wallet/rpc/wallet.cpp). REST is separate and unauthenticated; see [REST reference](REST-interface.md).
 

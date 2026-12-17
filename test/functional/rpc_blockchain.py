@@ -220,6 +220,9 @@ class BlockchainTest(BitcoinTestFramework):
             'bip65': {'type': 'buried', 'active': True, 'height': 4},
             'csv': {'type': 'buried', 'active': True, 'height': 5},
             'segwit': {'type': 'buried', 'active': True, 'height': 6},
+            'taproot': {'type': 'buried', 'active': True, 'height': 1},
+            'deadpool': {'type': 'buried', 'active': True, 'height': 1},
+            'hard_diff_removal': {'type': 'buried', 'active': True, 'height': 1},
             'testdummy': {
                 'type': 'bip9',
                 'height': 96,
@@ -227,6 +230,32 @@ class BlockchainTest(BitcoinTestFramework):
                 'bip9': {
                     'start_time': 0,
                     'timeout': 0x7fffffffffffffff,  # testdummy does not have a timeout so is set to the max int64 value
+                    'min_activation_height': 0,
+                    'status': 'active',
+                    'status_next': 'active',
+                    'since': 96,
+                },
+            },
+            'interim_daa': {
+                'type': 'bip9',
+                'height': 126,
+                'active': True,
+                'bip9': {
+                    'start_time': 0,
+                    'timeout': 0x7fffffffffffffff,
+                    'min_activation_height': 0,
+                    'status': 'active',
+                    'status_next': 'active',
+                    'since': 126,
+                },
+            },
+            'asert': {
+                'type': 'bip9',
+                'height': 96,
+                'active': True,
+                'bip9': {
+                    'start_time': 0,
+                    'timeout': 0x7fffffffffffffff,
                     'min_activation_height': 0,
                     'status': 'active',
                     'status_next': 'active',
