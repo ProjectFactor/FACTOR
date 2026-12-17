@@ -69,6 +69,17 @@ FUZZ_TARGET(integer, .init = initialize_integer)
     const uint64_t u64_2{fuzzed_data_provider.ConsumeIntegral<uint64_t>()};
 
     // FACTOR proof of work consumes the full header and is fuzzed in pow.cpp.
+    if (u64 <= static_cast<uint64_t>(MAX_MONEY)) {
+        // FACTOR amounts above the legacy compressor's range use an extended
+        // on-disk encoding. Exercise the complete serializer, not just codes
+        // that fit in a uint64_t.
+        const CAmount amount{static_cast<CAmount>(u64)};
+        DataStream encoded{};
+        encoded << Using<AmountCompression>(amount);
+        CAmount decoded{-1};
+        encoded >> Using<AmountCompression>(decoded);
+        assert(decoded == amount);
+    }
     uint64_t compressed_money_amount;
     if (TryCompressAmount(u64, compressed_money_amount)) {
         assert(u64 == DecompressAmount(compressed_money_amount));

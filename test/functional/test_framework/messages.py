@@ -720,8 +720,12 @@ class CTransaction:
         return uint256_from_str(self.txid)
 
     def is_valid(self):
+        value_out = 0
         for tout in self.vout:
             if tout.nValue < 0 or tout.nValue > MAX_MONEY:
+                return False
+            value_out += tout.nValue
+            if value_out > MAX_MONEY:
                 return False
         return True
 
@@ -2003,6 +2007,19 @@ class msg_feature:
 
 
 class TestFrameworkScript(unittest.TestCase):
+    def test_factor_transaction_money_range(self):
+        def check_amounts(amounts, expected):
+            tx = CTransaction()
+            tx.vout = [CTxOut(nValue=amount) for amount in amounts]
+            self.assertEqual(tx.is_valid(), expected)
+
+        check_amounts([0], True)
+        check_amounts([MAX_MONEY], True)
+        check_amounts([MAX_MONEY - 1, 1], True)
+        check_amounts([-1], False)
+        check_amounts([MAX_MONEY + 1], False)
+        check_amounts([MAX_MONEY, 1], False)
+
     def test_addrv2_encode_decode(self):
         def check_addrv2(ip, net):
             addr = CAddress()
