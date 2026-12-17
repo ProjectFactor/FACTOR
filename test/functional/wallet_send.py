@@ -202,6 +202,7 @@ class WalletSendTest(BitcoinTestFramework):
         self.log.info("Setup wallets...")
         # w0 is a wallet with coinbase rewards
         w0 = self.nodes[0].get_wallet_rpc(self.default_wallet_name)
+        self.block_reward = self.nodes[0].getblock(self.nodes[0].getblockhash(1), 2)['tx'][0]['vout'][0]['value']
         # w1 is a regular wallet
         self.nodes[1].createwallet(wallet_name="w1")
         w1 = self.nodes[1].get_wallet_rpc("w1")
@@ -375,17 +376,19 @@ class WalletSendTest(BitcoinTestFramework):
         # assert_fee_amount(fee, Decimal(len(res["hex"]) / 2), Decimal("0.000001"))
 
         self.log.info("If inputs are specified, do not automatically add more...")
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[], add_to_wallet=False)
+        two_input_value = self.block_reward + Decimal('0.01')
+        two_input_request = two_input_value * 100  # test_send scales amounts by 100.
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_request, inputs=[], add_to_wallet=False)
         assert res["complete"]
-        utxo1 = w0.listunspent()[0]
-        assert 0 < utxo1["amount"] < Decimal("0.51")
+        utxo1 = next(utxo for utxo in w0.listunspent() if utxo["amount"] == self.block_reward)
+        assert 0 < utxo1["amount"] < two_input_value
         ERR_NOT_ENOUGH_PRESET_INPUTS = "The preselected coins total amount does not cover the transaction target. " \
                                        "Please allow other inputs to be automatically selected or include more coins manually"
-        self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1],
+        self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_request, inputs=[utxo1],
                        expect_error=(-4, ERR_NOT_ENOUGH_PRESET_INPUTS))
-        self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1], add_inputs=False,
+        self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_request, inputs=[utxo1], add_inputs=False,
                        expect_error=(-4, ERR_NOT_ENOUGH_PRESET_INPUTS))
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=51, inputs=[utxo1], add_inputs=True, add_to_wallet=False)
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=two_input_request, inputs=[utxo1], add_inputs=True, add_to_wallet=False)
         assert res["complete"]
 
         self.log.info("Manual change address and position...")
@@ -425,14 +428,16 @@ class WalletSendTest(BitcoinTestFramework):
         assert_equal(self.nodes[0].gettransaction(txid)["confirmations"], 1)
 
         self.log.info("Lock unspents...")
-        utxo1 = w0.listunspent()[0]
-        assert_greater_than(utxo1["amount"], Decimal("0.01"))
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, inputs=[utxo1], add_to_wallet=False, lock_unspents=True)
+        utxo1 = next(utxo for utxo in w0.listunspent() if utxo["amount"] == self.block_reward)
+        locked_value = (self.block_reward / 2).quantize(Decimal("0.00000001"))
+        locked_request = locked_value * 100
+        assert_greater_than(utxo1["amount"], locked_value)
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=locked_request, inputs=[utxo1], add_to_wallet=False, lock_unspents=True)
         assert res["complete"]
         locked_coins = w0.listlockunspent()
         assert_equal(len(locked_coins), 1)
         # Locked coins are automatically unlocked when manually selected
-        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=1, inputs=[utxo1], add_to_wallet=False)
+        res = self.test_send(from_wallet=w0, to_wallet=w1, amount=locked_request, inputs=[utxo1], add_to_wallet=False)
         assert res["complete"]
 
         self.log.info("Subtract fee from output")
