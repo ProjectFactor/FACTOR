@@ -107,7 +107,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.log.info("Create wallets")
         self.init_wallet(0)
 
-        self.log.info("Generate 128 blocks to trigger the softfork.")
+        self.log.info("Generate 128 blocks to mature wallet funds.")
         for _ in range(4):
             self.nodes[0].generate(32)
 

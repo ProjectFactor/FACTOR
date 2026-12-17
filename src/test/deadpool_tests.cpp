@@ -13,7 +13,9 @@
 BOOST_FIXTURE_TEST_SUITE(deadpool_tests, BasicTestingSetup)
 
 const std::vector<uint8_t> valid_N = ParseHex("000000000000000000000000000000000000013f");
-const uint256 valid_N_hash = uint256S("cadb7d0d071506edc955a377b26875136bd74bbaa48eb85bf3f090dfeddb17b3");
+const uint256 valid_N_hash = uint256S("d634e2a1705d474f5e9a84dfed0ec631b92a630716da83b2943762acd2be202e");
+const uint256 padded_N_hash = uint256S("f420a33d1d42b28791c03e9a14e04d6b6f7dafa03e45cecc5292ff6559c9663a");
+const uint256 unpadded_N_hash = uint256S("cadb7d0d071506edc955a377b26875136bd74bbaa48eb85bf3f090dfeddb17b3");
 
 BOOST_AUTO_TEST_CASE(deadpool_entry)
 {
@@ -51,14 +53,15 @@ BOOST_AUTO_TEST_CASE(deadpool_entry)
   auto type_padded = Solver(padded_out.scriptPubKey, dummy);
   BOOST_CHECK(type_padded == TxoutType::DEADPOOL_ENTRY);
   BOOST_CHECK(IsDeadpoolEntry(padded_out));
-  BOOST_CHECK_EQUAL(HashNValue(extrapadded_N).GetHex(), valid_N_hash.GetHex());
-  BOOST_CHECK(GetEntryNHash(padded_out).GetHex() == valid_N_hash.GetHex());
+  BOOST_CHECK_EQUAL(HashNValue(extrapadded_N).GetHex(), padded_N_hash.GetHex());
+  BOOST_CHECK(GetEntryNHash(padded_out).GetHex() == padded_N_hash.GetHex());
+  BOOST_CHECK(padded_N_hash != valid_N_hash);
 
   vout.clear();
   ids.clear();
   vout.push_back(padded_out);
   BOOST_CHECK(ExtractDeadpoolEntryIds(vout, ids));
-  BOOST_CHECK(ids.count(valid_N_hash) == 1);
+  BOOST_CHECK(ids.count(padded_N_hash) == 1);
 
   // rainy case
   s.clear();
@@ -86,8 +89,8 @@ BOOST_AUTO_TEST_CASE(deadpool_entry)
   auto type_unpadded = Solver(unpadded_out.scriptPubKey, dummy);
   BOOST_CHECK(type_unpadded == TxoutType::NONSTANDARD);                    // fails standard check
   BOOST_CHECK(!IsDeadpoolEntry(unpadded_out));
-  BOOST_CHECK_EQUAL(HashNValue(unpadded_N).GetHex(), valid_N_hash.GetHex()); // hash does equal
-  BOOST_CHECK(GetEntryNHash(unpadded_out).GetHex() == valid_N_hash.GetHex());
+  BOOST_CHECK_EQUAL(HashNValue(unpadded_N).GetHex(), unpadded_N_hash.GetHex());
+  BOOST_CHECK(GetEntryNHash(unpadded_out).GetHex() == unpadded_N_hash.GetHex());
 
   vout.clear();
   ids.clear();

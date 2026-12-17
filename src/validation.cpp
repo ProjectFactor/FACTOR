@@ -1685,7 +1685,8 @@ int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out)
 
 /** Undo the effects of this block (with given index) on the UTXO set represented by coins.
  *  When FAILED is returned, view is left in an indeterminate state. */
-DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view)
+DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view,
+                                               bool update_announcement_db)
 {
     bool fClean = true;
     std::vector<CLocdAnnouncement> undoAnnounces;
@@ -1742,7 +1743,7 @@ DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockI
 
     // Remove all announcements from the AnnounceDB
     // We do this regardless of activation state
-    if (undoAnnounces.size() > 0) {
+    if (update_announcement_db && !undoAnnounces.empty()) {
         if (!m_announce_db->RemoveAnnouncements(undoAnnounces)) {
             fClean = false;
         }
@@ -2150,29 +2151,6 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
     int64_t nTime3 = GetTimeMicros(); nTimeConnect += nTime3 - nTime2;
     LogPrint(BCLog::BENCH, "      - Connect %u transactions: %.2fms (%.3fms/tx, %.3fms/txin) [%.2fs (%.2fms/blk)]\n", (unsigned)block.vtx.size(), MILLI * (nTime3 - nTime2), MILLI * (nTime3 - nTime2) / block.vtx.size(), nInputs <= 1 ? 0 : MILLI * (nTime3 - nTime2) / (nInputs-1), nTimeConnect * MICRO, nTimeConnect * MILLI / nBlocksTotal);
 
-    // Write the announcements from the processed block(s) to the announcedb
-    // if this is not just a check if the block can be connected
-    // do this regardless of activation state
-    if (!fJustCheck && newAnnouncements.size() > 0) {
-
-        // Make sure the burn amount is higher than the minimum for this chain
-        for (auto it = newAnnouncements.begin(); it != newAnnouncements.end();) {
-            if (it->announcement.out.nValue < m_params.GetConsensus().nDeadpoolAnnounceMinBurn) {
-                it = newAnnouncements.erase(it);
-            } else {
-                ++it;
-            }
-        }
-
-        // Add announcements to the announcedb
-        if (!m_announce_db->AddAnnouncements(newAnnouncements)) {
-            return false;
-        }
-    }
-
-    int64_t nTime3a = GetTimeMicros(); nTimeAnnounce += nTime3a - nTime3;
-    LogPrint(BCLog::BENCH, "      - Write %u announcements to db: %.2fms (%.3fms/ann) [%.2fs (%.2fms/blk)]\n", (unsigned)newAnnouncements.size(), MILLI * (nTime3a - nTime3), MILLI * (nTime3a - nTime3) / newAnnouncements.size(), nTimeAnnounce * MICRO, nTimeAnnounce * MILLI / nBlocksTotal);
-
     CAmount blockReward = nFees + GetBlockSubsidy(pindex->GetBlockHeader());
     if (block.vtx[0]->GetValueOut() > blockReward) {
         LogPrintf("ERROR: ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)\n", block.vtx[0]->GetValueOut(), blockReward);
@@ -2192,6 +2170,26 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
     if (!WriteUndoDataForBlock(blockundo, state, pindex, m_params)) {
         return false;
     }
+
+    // Persist announcements only after all block validity checks and the undo
+    // write succeed. A rejected block must never authorize a later claim.
+    const int64_t nTimeAnnStart = GetTimeMicros();
+    for (auto it = newAnnouncements.begin(); it != newAnnouncements.end();) {
+        if (it->announcement.out.nValue < m_params.GetConsensus().nDeadpoolAnnounceMinBurn) {
+            it = newAnnouncements.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!newAnnouncements.empty() && !m_announce_db->AddAnnouncements(newAnnouncements)) {
+        return false;
+    }
+    const int64_t nTimeAnnEnd = GetTimeMicros();
+    nTimeAnnounce += nTimeAnnEnd - nTimeAnnStart;
+    LogPrint(BCLog::BENCH, "      - Write %u announcements to db: %.2fms (%.3fms/ann) [%.2fs (%.2fms/blk)]\n",
+             (unsigned)newAnnouncements.size(), MILLI * (nTimeAnnEnd - nTimeAnnStart),
+             newAnnouncements.empty() ? 0 : MILLI * (nTimeAnnEnd - nTimeAnnStart) / newAnnouncements.size(),
+             nTimeAnnounce * MICRO, nTimeAnnounce * MILLI / nBlocksTotal);
 
     if (!pindex->IsValid(BLOCK_VALID_SCRIPTS)) {
         pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
@@ -4179,7 +4177,9 @@ bool CVerifyDB::VerifyDB(
 
         if (nCheckLevel >= 3 && curr_coins_usage <= chainstate.m_coinstip_cache_size_bytes) {
             assert(coins.GetBestBlock() == pindex->GetBlockHash());
-            DisconnectResult res = chainstate.DisconnectBlock(block, pindex, coins);
+            // VerifyDB disconnects only a temporary UTXO cache. Leave the
+            // persistent announcement database at the active chain tip.
+            DisconnectResult res = chainstate.DisconnectBlock(block, pindex, coins, /*update_announcement_db=*/false);
             if (res == DISCONNECT_FAILED) {
                 return error("VerifyDB(): *** irrecoverable inconsistency in block data at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
             }
@@ -4234,14 +4234,28 @@ bool CChainState::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& i
         return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
     }
 
+    std::vector<CLocdAnnouncement> newAnnouncements;
     for (const CTransactionRef& tx : block.vtx) {
         if (!tx->IsCoinBase()) {
             for (const CTxIn &txin : tx->vin) {
                 inputs.SpendCoin(txin.prevout);
             }
+            // ReplayBlocks also has to restore the auxiliary consensus state.
+            // ConnectBlock indexes announcements regardless of activation.
+            ExtractAnnouncements(*tx, pindex->nHeight, newAnnouncements);
         }
         // Pass check = true as every addition may be an overwrite.
         AddCoins(inputs, *tx, pindex->nHeight, true);
+    }
+    for (auto it = newAnnouncements.begin(); it != newAnnouncements.end();) {
+        if (it->announcement.out.nValue < m_params.GetConsensus().nDeadpoolAnnounceMinBurn) {
+            it = newAnnouncements.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!newAnnouncements.empty() && !m_announce_db->AddAnnouncements(newAnnouncements)) {
+        return error("ReplayBlock(): failed to restore announcements at height %d", pindex->nHeight);
     }
     return true;
 }
