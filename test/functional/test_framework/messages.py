@@ -33,6 +33,7 @@ import time
 from test_framework.siphash import siphash256
 from test_framework.util import hex_str_to_bytes, assert_equal
 from test_framework.ghash import ghash_from_cblockheader
+from sympy import isprime
 
 import ctypes
 from math import gcd
@@ -834,8 +835,16 @@ class CBlock(CBlockHeader):
 
     def is_valid(self):
         self.calc_sha256()
-        target = uint256_from_compact(self.nBits)
-        if self.sha256 > target:
+        if not 1 <= self.nBits <= 1023 or abs(self.wOffset) > 16 * self.nBits:
+            return False
+        n = ghash_from_cblockheader(self, CParams().hashRounds) + self.wOffset
+        p = self.nP1
+        if n <= 0 or n.bit_length() != self.nBits or p <= 1:
+            return False
+        if p.bit_length() != (self.nBits + 1) // 2 or n % p:
+            return False
+        q = n // p
+        if p > q or not isprime(p) or not isprime(q):
             return False
         for tx in self.vtx:
             if not tx.is_valid():
@@ -921,53 +930,26 @@ class CBlock(CBlockHeader):
 
             #Sieve survivors for block solution
             for n in candidates:
+                if n.bit_length() != self.nBits:
+                    continue
                 #Get factors for this candidate
                 factors = all_factors[n]
 
-                #Factors Integer.
-                factorList = [ int(a) for a in factors ]
+                # A square of a prime has one unique factor but two prime factors.
+                factorList = [int(factor) for factor, count in factors.items() for _ in range(count)]
 
                 #Important as the FACTOR Blockchain requires the smallest be submitted.
                 factorList.sort()
 
-                #Check we only have two prime factors
-                if len(factorList) == 2:
-                    #Check they have the same number of binary digits
-                    if ( factorList[0].bit_length() == factorList[1].bit_length()):
-                        #Check they have the expected number of binary digits
-                        if ( self.nBits//2 + ( self.nBits&1) == factorList[0].bit_length() ):
-                            # print( factorList[0].bit_length(), factorList[1].bit_length() )
-
-                            #Update values for the found block
-                            self.nP1     = factorList[0]
-                            self.nNonce  = nonce
-                            self.wOffset = n - W
-
-                            #Update block hash
-                            self.calc_sha256()
-                            
-                            #Update flag
-                            DONE = True
-
-                            """
-                            print("Python solved:")
-                            print()
-                            print("      nP1: ", self.nP1)
-                            print(" PrevHash: ", hex(self.hashPrevBlock))
-                            print(" MerkRoot: ", hex(self.hashMerkleRoot))
-                            print("  version: ", self.nVersion)
-                            print("    nBits: ", self.nBits)
-                            print("  wOffset: ", self.wOffset)
-                            print("   nNonce: ", self.nNonce)
-                            print("    nTime: ", self.nTime)
-                            print("        W: ", W )
-                            print("BlockHash: ", self.hash, flush=True )
-                            print("factor[0].bit_length() : ", factorList[0].bit_length() ) 
-                            """
-
-
-                            #Exit inner loop
-                            break
+                # The submitted prime must have ceil(nBits/2) bits; the
+                # cofactor may have a different bit length.
+                if len(factorList) == 2 and factorList[0].bit_length() == (self.nBits + 1) // 2:
+                    self.nP1 = factorList[0]
+                    self.nNonce = nonce
+                    self.wOffset = n - W
+                    self.calc_sha256()
+                    DONE = True
+                    break
 
 
     def __repr__(self):

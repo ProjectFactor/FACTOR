@@ -132,14 +132,11 @@ def create_coinbase(height, pubkey=None, extra_output_script=None, fees=0, nValu
     coinbaseoutput = CTxOut()
     if height == 0:
         coinbaseoutput.nValue = 0
-    elif nValue:
-        if nValue == 50*COIN:
-            coinbaseoutput.nValue = 15809535
-        else:
-            coinbaseoutput.nValue = nValue
+    elif nValue is not None:
+        coinbaseoutput.nValue = nValue
     else:
-        coinbaseoutput.nValue = floor(22357200*pow(2, (nBits>>1)/32 - 1)) | 1023
-    # print("Python GetBlockSubsidy: ", coinbaseoutput.nValue )
+        factor_bits = (nBits + 1) // 2
+        coinbaseoutput.nValue = (floor(11178600 * pow(2, factor_bits / 32.0)) | 1023) + fees
 
     if pubkey is not None:
         coinbaseoutput.scriptPubKey = CScript([pubkey, OP_CHECKSIG])
