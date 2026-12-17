@@ -356,6 +356,7 @@ BOOST_AUTO_TEST_CASE(tx_oversized)
     auto createTransaction =[](size_t payloadSize) {
         CMutableTransaction tx;
         tx.vin.resize(1);
+        tx.vin[0].prevout = COutPoint{Txid::FromUint256(uint256::ONE), 0};
         tx.vout.emplace_back(1, CScript() << OP_RETURN << std::vector<unsigned char>(payloadSize));
         return CTransaction(tx);
     };
@@ -365,8 +366,9 @@ BOOST_AUTO_TEST_CASE(tx_oversized)
     auto maxPayloadSize = maxTransactionSize - oversizedTransactionBaseSize;
     {
         TxValidationState state;
-        CheckTransaction(createTransaction(maxPayloadSize), state);
-        BOOST_CHECK(state.GetRejectReason() != "bad-txns-oversize");
+        BOOST_REQUIRE_EQUAL(::GetSerializeSize(TX_NO_WITNESS(createTransaction(maxPayloadSize))), maxTransactionSize);
+        BOOST_CHECK_MESSAGE(CheckTransaction(createTransaction(maxPayloadSize), state), state.GetRejectReason());
+        BOOST_CHECK(state.IsValid());
     }
 
     maxPayloadSize += 1;
