@@ -6,11 +6,15 @@
 #ifndef BITCOIN_COMPRESSOR_H
 #define BITCOIN_COMPRESSOR_H
 
+#include <amount.h>
 #include <prevector.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
 #include <serialize.h>
 #include <span.h>
+
+#include <ios>
+#include <type_traits>
 
 /**
  * This saves us from making many heap allocations when serializing
@@ -34,11 +38,22 @@ bool DecompressScript(CScript& script, unsigned int nSize, const CompressedScrip
  * a CAmount (int64_t), make sure to properly handle the case where the amount
  * is negative before calling CompressAmount(...).
  *
- * @pre Function defined only for 0 <= nAmount <= MAX_MONEY.
+ * The legacy uint64_t code does not fit for every valid FACTOR amount. Use
+ * AmountCompression when serializing a CAmount to disk. This direct function
+ * throws for an out-of-range amount or an unrepresentable legacy code.
  */
 uint64_t CompressAmount(uint64_t nAmount);
-
 uint64_t DecompressAmount(uint64_t nAmount);
+
+/** Checked legacy compression/decompression. False means the value cannot be
+ * represented as one canonical legacy amount code in FACTOR's MoneyRange. */
+bool TryCompressAmount(uint64_t amount, uint64_t& compressed);
+bool TryDecompressAmount(uint64_t compressed, uint64_t& amount);
+
+/** First exponent-9 amount code above MAX_MONEY. Codes for exponents 0..8
+ * end in 1..9, so no MoneyRange-valid legacy amount can emit this code. */
+static constexpr uint64_t AMOUNT_COMPRESSION_ESCAPE = 46116860190ULL;
+static_assert(AMOUNT_COMPRESSION_ESCAPE == (static_cast<uint64_t>(MAX_MONEY) / 1000000000ULL + 1) * 10ULL);
 
 /** Compact serializer for scripts.
  *
@@ -99,13 +114,35 @@ struct AmountCompression
 {
     template<typename Stream, typename I> void Ser(Stream& s, I val)
     {
-        s << VARINT(CompressAmount(val));
+        static_assert(std::is_same<I, CAmount>::value, "AmountCompression requires CAmount");
+        const uint64_t amount = static_cast<uint64_t>(val);
+        if (amount > static_cast<uint64_t>(MAX_MONEY)) {
+            throw std::ios_base::failure("AmountCompression: amount out of range");
+        }
+        uint64_t compressed;
+        if (TryCompressAmount(amount, compressed)) {
+            s << VARINT(compressed);
+        } else {
+            s << VARINT(AMOUNT_COMPRESSION_ESCAPE);
+            s << amount;
+        }
     }
     template<typename Stream, typename I> void Unser(Stream& s, I& val)
     {
-        uint64_t v;
-        s >> VARINT(v);
-        val = DecompressAmount(v);
+        static_assert(std::is_same<I, CAmount>::value, "AmountCompression requires CAmount");
+        uint64_t compressed;
+        s >> VARINT(compressed);
+        uint64_t amount;
+        if (compressed == AMOUNT_COMPRESSION_ESCAPE) {
+            s >> amount;
+            uint64_t legacy_code;
+            if (amount > static_cast<uint64_t>(MAX_MONEY) || TryCompressAmount(amount, legacy_code)) {
+                throw std::ios_base::failure("AmountCompression: invalid extended amount");
+            }
+        } else if (!TryDecompressAmount(compressed, amount)) {
+            throw std::ios_base::failure("AmountCompression: invalid legacy amount");
+        }
+        val = static_cast<I>(amount);
     }
 };
 

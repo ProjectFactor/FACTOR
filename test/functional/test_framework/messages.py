@@ -42,7 +42,7 @@ MAX_BLOCK_BASE_SIZE = 1000000
 MAX_BLOOM_FILTER_SIZE = 36000
 MAX_BLOOM_HASH_FUNCS = 50
 
-COIN = 100000000  # 1 btc in satoshis
+COIN = 100000000  # 1 FACT in base units
 MAX_MONEY = 46116860184 * COIN
 
 BIP125_SEQUENCE_NUMBER = 0xfffffffd  # Sequence number that is rbf-opt-in (BIP 125) and csv-opt-out (BIP 68)
@@ -609,8 +609,12 @@ class CTransaction:
 
     def is_valid(self):
         self.calc_sha256()
+        value_out = 0
         for tout in self.vout:
-            if tout.nValue < 0 or tout.nValue > 21000000 * COIN:
+            if tout.nValue < 0 or tout.nValue > MAX_MONEY:
+                return False
+            value_out += tout.nValue
+            if value_out > MAX_MONEY:
                 return False
         return True
 

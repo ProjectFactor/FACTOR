@@ -4,6 +4,7 @@
 
 #include <amount.h>
 #include <arith_uint256.h>
+#include <clientversion.h>
 #include <compressor.h>
 #include <consensus/merkle.h>
 #include <core_io.h>
@@ -69,20 +70,29 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
     //Replace by equivalent for the FACTor blokcchian
     //(void)CheckProofOfWork(u256, u32, consensus_params);
 
-    if (u64 <= MAX_MONEY) {
-        const uint64_t compressed_money_amount = CompressAmount(u64);
-        assert(u64 == DecompressAmount(compressed_money_amount));
-        static const uint64_t compressed_money_amount_max = CompressAmount(MAX_MONEY - 1);
-        assert(compressed_money_amount <= compressed_money_amount_max);
+    uint64_t compressed_money_amount;
+    if (u64 <= static_cast<uint64_t>(MAX_MONEY)) {
+        const CAmount money_amount = static_cast<CAmount>(u64);
+        CDataStream stream(SER_DISK, CLIENT_VERSION);
+        stream << Using<AmountCompression>(money_amount);
+        CAmount roundtrip_amount{-1};
+        stream >> Using<AmountCompression>(roundtrip_amount);
+        assert(roundtrip_amount == money_amount);
+        if (TryCompressAmount(u64, compressed_money_amount)) {
+            assert(u64 == DecompressAmount(compressed_money_amount));
+        }
     } else {
-        (void)CompressAmount(u64);
+        assert(!TryCompressAmount(u64, compressed_money_amount));
     }
     static const uint256 u256_min(uint256S("0000000000000000000000000000000000000000000000000000000000000000"));
     static const uint256 u256_max(uint256S("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"));
     const std::vector<uint256> v256{u256, u256_min, u256_max};
     (void)ComputeMerkleRoot(v256);
     (void)CountBits(u64);
-    (void)DecompressAmount(u64);
+    uint64_t decompressed_money_amount;
+    if (TryDecompressAmount(u64, decompressed_money_amount)) {
+        assert(CompressAmount(decompressed_money_amount) == u64);
+    }
     (void)FormatISO8601Date(i64);
     (void)FormatISO8601DateTime(i64);
     {
