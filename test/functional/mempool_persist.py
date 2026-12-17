@@ -38,6 +38,7 @@ Test is as follows:
 from decimal import Decimal
 import os
 import time
+from pathlib import Path
 
 from test_framework.p2p import P2PTxInvStore
 from test_framework.test_framework import BitcoinTestFramework
@@ -111,6 +112,7 @@ class MempoolPersistTest(BitcoinTestFramework):
 
         self.log.debug("Stop-start the nodes. Verify that node0 has the transactions in its mempool and node1 does not. Verify that node2 calculates its balance correctly after loading wallet transactions.")
         self.stop_nodes()
+        assert_equal(int.from_bytes((self.nodes[0].chain_path / "mempool.dat").read_bytes()[:8], "little"), 1)
         # Give this node a head-start, so we can be "extra-sure" that it didn't load anything later
         # Also don't store the mempool, to keep the datadir clean
         self.start_node(1, extra_args=["-persistmempool=0"])
@@ -173,10 +175,19 @@ class MempoolPersistTest(BitcoinTestFramework):
         assert self.nodes[0].getmempoolinfo()["loaded"]
         assert_equal(len(self.nodes[0].getrawmempool()), 7)
 
+        self.log.info("Check that v2 writing is opt-in and v32 can reload it")
+        self.restart_node(0, extra_args=["-persistmempoolv1=0"])
+        assert_equal(len(self.nodes[0].getrawmempool()), 7)
+        self.stop_node(0)
+        assert_equal(int.from_bytes(Path(mempooldat0).read_bytes()[:8], "little"), 2)
+        self.start_node(0)
+        assert_equal(len(self.nodes[0].getrawmempool()), 7)
+
         self.log.debug("Remove the mempool.dat file. Verify that savemempool to disk via RPC re-creates it")
         os.remove(mempooldat0)
         result0 = self.nodes[0].savemempool()
         assert os.path.isfile(mempooldat0)
+        assert_equal(int.from_bytes(Path(mempooldat0).read_bytes()[:8], "little"), 1)
         assert_equal(result0['filename'], mempooldat0)
 
         self.log.debug("Stop nodes, make node1 use mempool.dat from node0. Verify it has 7 transactions")

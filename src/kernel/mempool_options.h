@@ -21,8 +21,8 @@ inline constexpr unsigned int DEFAULT_MAX_MEMPOOL_SIZE_MB{300};
 inline constexpr unsigned int DEFAULT_BLOCKSONLY_MAX_MEMPOOL_SIZE_MB{5};
 /** Default for -mempoolexpiry, expiration time for mempool transactions in hours */
 inline constexpr unsigned int DEFAULT_MEMPOOL_EXPIRY_HOURS{336};
-/** Whether to fall back to legacy V1 serialization when writing mempool.dat */
-inline constexpr bool DEFAULT_PERSIST_V1_DAT{false};
+/** Write v22-compatible v1 mempool.dat by default; v2 XOR is opt-in. */
+inline constexpr bool DEFAULT_PERSIST_V1_DAT{true};
 /** Default for -acceptnonstdtxn */
 inline constexpr bool DEFAULT_ACCEPT_NON_STD_TXN{false};
 

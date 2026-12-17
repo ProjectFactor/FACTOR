@@ -4,7 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test mempool.dat compatibility between FACTOR v22 and v32.
 
-Both versions support the unencrypted version-1 mempool format. A local v22
+Both versions support the non-XOR version-1 mempool format. A local v22
 daemon is provided through FACTOR_V22_BIN.
 """
 
@@ -69,7 +69,8 @@ class MempoolCompatibilityTest(BitcoinTestFramework):
         old_node_mempool.rename(new_node_mempool)
 
         self.log.info("Start new node and verify mempool contains the tx")
-        self.start_node(1, extra_args=["-persistmempoolv1=1"])
+        # FACTOR v32 writes v22-compatible v1 by default.
+        self.start_node(1)
         assert old_tx_hash in new_node.getrawmempool()
 
         self.log.info("Add unbroadcasted tx to mempool on new node and shutdown")
