@@ -35,8 +35,10 @@ static void DuplicateInputs(benchmark::Bench& bench)
     coinbaseTx.vin.resize(1);
     coinbaseTx.vin[0].prevout.SetNull();
     coinbaseTx.vout.resize(1);
+    // CheckBlock checks the coinbase output before the duplicate input below.
+    // A miner may claim less than the subsidy, so zero is valid here.
+    coinbaseTx.vout[0].nValue = 0;
     coinbaseTx.vout[0].scriptPubKey = SCRIPT_PUB;
-    //coinbaseTx.vout[0].nValue = GetBlockSubsidy(nHeight, chainparams.GetConsensus()); FACTOR_TODO: Update this function.
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
 
 
