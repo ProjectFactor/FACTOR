@@ -280,6 +280,7 @@ if(BUILD_GUI_TESTS)
     main.cpp
     ../init/bitcoin-qt.cpp
   )
+  add_windows_application_manifest(factorn-qt-validation)
   target_compile_definitions(factorn-qt-validation PRIVATE FACTOR_VALIDATION_RUNTIME=1)
   target_link_libraries(factorn-qt-validation
     core_interface
@@ -294,6 +295,7 @@ if(ENABLE_IPC)
     main.cpp
     ../init/bitcoin-gui.cpp
   )
+  add_windows_application_manifest(factorn-gui)
   target_link_libraries(factorn-gui
     core_interface
     bitcoinqt

@@ -187,6 +187,7 @@ if(ENABLE_WALLET)
         init/bitcoin-wallet.cpp
         wallet/wallettool.cpp
       )
+      add_windows_application_manifest(factorn-wallet-validation)
       target_compile_definitions(factorn-wallet-validation PRIVATE FACTOR_WALLET_VALIDATION=1)
       target_link_libraries(factorn-wallet-validation
         core_interface
@@ -358,6 +359,7 @@ if(BUILD_DAEMON AND BUILD_TESTS)
     bitcoind-res.rc
     init/bitcoind.cpp
   )
+  add_windows_application_manifest(factornd-validation)
   target_compile_definitions(factornd-validation PRIVATE FACTOR_VALIDATION_RUNTIME=1)
   target_link_libraries(factornd-validation
     core_interface
@@ -370,6 +372,7 @@ if(ENABLE_IPC AND BUILD_DAEMON)
     bitcoind.cpp
     init/bitcoin-node.cpp
   )
+  add_windows_application_manifest(factorn-node)
   target_link_libraries(factorn-node
     core_interface
     bitcoin_node
@@ -383,6 +386,7 @@ if(ENABLE_IPC AND BUILD_DAEMON)
       bitcoind.cpp
       init/bitcoin-node.cpp
     )
+    add_windows_application_manifest(factorn-node-validation)
     target_compile_definitions(factorn-node-validation PRIVATE FACTOR_VALIDATION_RUNTIME=1)
     target_link_libraries(factorn-node-validation
       core_interface
