@@ -2,26 +2,22 @@
 # Copyright (c) 2015-2020 The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test CSV soft fork activation.
+"""Test CSV rules after activation on FACTOR regtest.
 
-This soft fork will activate the following BIPS:
+CSV activates at height 1 on FACTOR regtest. There are no mature spendable
+outputs before activation, so this configuration cannot test pre-activation
+behavior. The tests below exercise the active rules for:
 BIP 68  - nSequence relative lock times
 BIP 112 - CHECKSEQUENCEVERIFY
 BIP 113 - MedianTimePast semantics for nLockTime
 
-mine 83 blocks whose coinbases will be used to generate inputs for our tests
-mine 344 blocks and seed block chain with the 83 inputs used for our tests at height 427
-mine 2 blocks and verify soft fork not yet activated
-mine 1 block and test that soft fork is activated (rules enforced for next block)
-Test BIP 113 is enforced
-Mine 4 blocks so next height is 580 and test BIP 68 is enforced for time and height
-Mine 1 block so next height is 581 and test BIP 68 now passes time but not height
-Mine 1 block so next height is 582 and test BIP 68 now passes time and height
-Test that BIP 112 is enforced
+Mine 83 blocks whose coinbases provide inputs for the test transactions, mature
+them, and establish an evenly spaced block time history. Then confirm the
+inputs and advance three blocks. Test BIP 113, advance four blocks, and test
+BIP 68 before and after its time and height locks mature.
+Finally test BIP 112.
 
-Various transactions will be used to test that the BIPs rules are not enforced before the soft fork activates
-And that after the soft fork activates transactions pass and fail as they should according to the rules.
-For each BIP, transactions of versions 1 and 2 will be tested.
+For each BIP, transactions of versions 1 and 2 are tested.
 ----------------
 BIP 113:
 bip113tx - modify the nLocktime variable
@@ -41,6 +37,7 @@ from itertools import product
 import time
 
 from test_framework.blocktools import (
+    COINBASE_MATURITY,
     create_block,
     create_coinbase,
 )
@@ -63,7 +60,6 @@ from test_framework.wallet import (
 TESTING_TX_COUNT = 83  # Number of testing transactions: 1 BIP113 tx, 16 BIP68 txs, 66 BIP112 txs (see comments above)
 COINBASE_BLOCK_COUNT = TESTING_TX_COUNT  # Number of coinbase blocks we need to generate as inputs for our txs
 BASE_RELATIVE_LOCKTIME = 10
-CSV_ACTIVATION_HEIGHT = 1
 SEQ_DISABLE_FLAG = 1 << 31
 SEQ_RANDOM_HIGH_BIT = 1 << 25
 SEQ_TYPE_FLAG = 1 << 22
@@ -187,23 +183,21 @@ class BIP68_112_113Test(BitcoinTestFramework):
         self.miniwallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.RAW_P2PK)
 
         self.log.info("Generate blocks in the past for coinbase outputs.")
-        long_past_time = int(time.time()) - 60 * 60*24  # enough to build up to 1000 blocks 10 minutes apart without worrying about getting into the future
-        self.nodes[0].setmocktime(long_past_time - 100)  # enough so that the generated blocks will still all be before long_past_time
+        long_past_time = int(time.time()) - 60 * 60 * 24  # leave time for this test's ten-minute blocks
+        self.nodes[0].setmocktime(long_past_time - 100)  # mine funding and maturity blocks in the past
         self.coinbase_blocks = self.miniwallet.generate(COINBASE_BLOCK_COUNT)  # blocks generated for inputs
+        self.nodes[0].generate(COINBASE_MATURITY)  # mature even the newest coinbase input
+        assert softfork_active(self.nodes[0], 'csv')
         self.nodes[0].setmocktime(0)  # set time back to present so yielded blocks aren't in the future as we advance last_block_time
-        self.tipheight = COINBASE_BLOCK_COUNT  # height of the next block to build
+        self.tipheight = self.nodes[0].getblockcount()
         self.last_block_time = long_past_time
         self.tip = int(self.nodes[0].getbestblockhash(), 16)
 
-        # Activation height is hardcoded
-        # We advance to block height five below BIP112 activation for the following tests
-        test_blocks = self.generate_blocks(CSV_ACTIVATION_HEIGHT-5 - COINBASE_BLOCK_COUNT)
-        self.send_blocks(test_blocks)
-        assert not softfork_active(self.nodes[0], 'csv')
+        # Sequence locks compare median times. Space 11 blocks before the
+        # funding block so both sides of the comparison use 600-second steps.
+        self.send_blocks(self.generate_blocks(11))
 
-        # Inputs at height = 431
-        #
-        # Put inputs for all tests in the chain at height 431 (tip now = 430) (time increases by 600s per block)
+        # Confirm inputs for all tests in one block (time increases by 600s per block).
         # Note we reuse inputs for v1 and v2 txs so must test these separately
         # 16 normal inputs
         bip68inputs = []
@@ -235,20 +229,17 @@ class BIP68_112_113Test(BitcoinTestFramework):
         bip113input = self.send_generic_input_tx(self.coinbase_blocks)
 
         self.nodes[0].setmocktime(self.last_block_time + 600)
-        inputblockhash = self.nodes[0].generate(1)[0]  # 1 block generated for inputs to be in chain at height 431
+        inputblockhash = self.nodes[0].generate(1)[0]
         self.nodes[0].setmocktime(0)
         self.tip = int(inputblockhash, 16)
         self.tipheight += 1
         self.last_block_time += 600
         assert_equal(len(self.nodes[0].getblock(inputblockhash, True)["tx"]), TESTING_TX_COUNT + 1)
 
-        # 2 more version 4 blocks
-        test_blocks = self.generate_blocks(2)
+        # Keep the original relative ages of the inputs for the locktime tests.
+        test_blocks = self.generate_blocks(3)
         self.send_blocks(test_blocks)
-
-        assert_equal(self.tipheight, CSV_ACTIVATION_HEIGHT - 2)
-        self.log.info("Height = {}, CSV not yet active (will activate for block {}, not {})".format(self.tipheight, CSV_ACTIVATION_HEIGHT, CSV_ACTIVATION_HEIGHT - 1))
-        assert not softfork_active(self.nodes[0], 'csv')
+        assert softfork_active(self.nodes[0], 'csv')
 
         # Test both version 1 and version 2 transactions for all tests
         # BIP113 test transaction will be modified before each use to put in appropriate block time
@@ -283,56 +274,7 @@ class BIP68_112_113Test(BitcoinTestFramework):
         bip112tx_emptystack_v1 = self.create_bip112emptystack(bip112emptystackinput, 1)
         bip112tx_emptystack_v2 = self.create_bip112emptystack(bip112emptystackinput, 2)
 
-        self.log.info("TESTING")
-
-        self.log.info("Pre-Soft Fork Tests. All txs should pass.")
-        self.log.info("Test version 1 txs")
-
-        success_txs = []
-        # BIP113 tx, -1 CSV tx and empty stack CSV tx should succeed
-        bip113tx_v1.nLockTime = self.last_block_time - 600 * 5  # = MTP of prior block (not <) but < time put on current block
-        self.miniwallet.sign_tx(bip113tx_v1)
-        success_txs.append(bip113tx_v1)
-        success_txs.append(bip112tx_special_v1)
-        success_txs.append(bip112tx_emptystack_v1)
-        # add BIP 68 txs
-        success_txs.extend(all_rlt_txs(bip68txs_v1))
-        # add BIP 112 with seq=10 txs
-        success_txs.extend(all_rlt_txs(bip112txs_vary_nSequence_v1))
-        success_txs.extend(all_rlt_txs(bip112txs_vary_OP_CSV_v1))
-        # try BIP 112 with seq=9 txs
-        success_txs.extend(all_rlt_txs(bip112txs_vary_nSequence_9_v1))
-        success_txs.extend(all_rlt_txs(bip112txs_vary_OP_CSV_9_v1))
-        self.send_blocks([self.create_test_block(success_txs)])
-        self.nodes[0].invalidateblock(self.nodes[0].getbestblockhash())
-
-        self.log.info("Test version 2 txs")
-
-        success_txs = []
-        # BIP113 tx, -1 CSV tx and empty stack CSV tx should succeed
-        bip113tx_v2.nLockTime = self.last_block_time - 600 * 5  # = MTP of prior block (not <) but < time put on current block
-        self.miniwallet.sign_tx(bip113tx_v2)
-        success_txs.append(bip113tx_v2)
-        success_txs.append(bip112tx_special_v2)
-        success_txs.append(bip112tx_emptystack_v2)
-        # add BIP 68 txs
-        success_txs.extend(all_rlt_txs(bip68txs_v2))
-        # add BIP 112 with seq=10 txs
-        success_txs.extend(all_rlt_txs(bip112txs_vary_nSequence_v2))
-        success_txs.extend(all_rlt_txs(bip112txs_vary_OP_CSV_v2))
-        # try BIP 112 with seq=9 txs
-        success_txs.extend(all_rlt_txs(bip112txs_vary_nSequence_9_v2))
-        success_txs.extend(all_rlt_txs(bip112txs_vary_OP_CSV_9_v2))
-        self.send_blocks([self.create_test_block(success_txs)])
-        self.nodes[0].invalidateblock(self.nodes[0].getbestblockhash())
-
-        # 1 more version 4 block to get us to height 432 so the fork should now be active for the next block
-        assert not softfork_active(self.nodes[0], 'csv')
-        test_blocks = self.generate_blocks(1)
-        self.send_blocks(test_blocks)
-        assert softfork_active(self.nodes[0], 'csv')
-
-        self.log.info("Post-Soft Fork Tests.")
+        self.log.info("CSV active: test BIP 68, 112, and 113 rules")
 
         self.log.info("BIP 113 tests")
         # BIP 113 tests should now fail regardless of version number if nLockTime isn't satisfied by new rules
@@ -356,7 +298,7 @@ class BIP68_112_113Test(BitcoinTestFramework):
             self.send_blocks([self.create_test_block([bip113tx])])
             self.nodes[0].invalidateblock(self.nodes[0].getbestblockhash())
 
-        # Next block height = 437 after 4 blocks of random version
+        # Advance four blocks so the next candidate has input age eight.
         test_blocks = self.generate_blocks(4)
         self.send_blocks(test_blocks)
 
@@ -384,7 +326,7 @@ class BIP68_112_113Test(BitcoinTestFramework):
         for tx in bip68heighttxs:
             self.send_blocks([self.create_test_block([tx])], success=False, reject_reason='bad-txns-nonfinal')
 
-        # Advance one block to 438
+        # Advance one block so the next candidate has input age nine.
         test_blocks = self.generate_blocks(1)
         self.send_blocks(test_blocks)
 
@@ -395,7 +337,7 @@ class BIP68_112_113Test(BitcoinTestFramework):
         for tx in bip68heighttxs:
             self.send_blocks([self.create_test_block([tx])], success=False, reject_reason='bad-txns-nonfinal')
 
-        # Advance one block to 439
+        # Advance one block so the next candidate has input age ten.
         test_blocks = self.generate_blocks(1)
         self.send_blocks(test_blocks)
 

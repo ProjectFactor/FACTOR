@@ -4,11 +4,11 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test BIP68 implementation."""
 
+import random
 import time
 
 from test_framework.blocktools import (
     NORMAL_GBT_REQUEST_PARAMS,
-    add_witness_commitment,
     create_block,
 )
 from test_framework.messages import (
@@ -22,7 +22,6 @@ from test_framework.messages import (
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
-    assert_greater_than,
     assert_raises_rpc_error,
     satoshi_round,
     softfork_active,
@@ -40,6 +39,7 @@ NOT_FINAL_ERROR = "non-BIP68-final"
 class BIP68Test(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
+        self.setup_clean_chain = True
         self.extra_args = [
             [
                 "-acceptnonstdtxn=1",
@@ -54,8 +54,12 @@ class BIP68Test(BitcoinTestFramework):
     def run_test(self):
         self.relayfee = self.nodes[0].getnetworkinfo()["relayfee"]
 
-        # Generate some coins
-        self.nodes[0].generate(110)
+        # FACTOR's regtest coinbase reward is factor-dependent and CSV is
+        # active from height 1. Mine enough mature rewards for the wallet
+        # transactions used by the post-activation tests.
+        self.nodes[0].generate(250)
+        self.sync_blocks()
+        assert softfork_active(self.nodes[0], 'csv')
 
         self.log.info("Running test disable flag")
         self.test_disable_flag()
@@ -65,15 +69,12 @@ class BIP68Test(BitcoinTestFramework):
 
         self.log.info("Running test sequence-lock-unconfirmed-inputs")
         self.test_sequence_lock_unconfirmed_inputs()
-
-        self.log.info("Running test BIP68 not consensus before activation")
-        self.test_bip68_not_consensus()
-
-        self.log.info("Activating BIP68 (and 112/113)")
-        self.activateCSV()
+        self.sync_blocks()
 
         self.log.info("Verifying nVersion=2 transactions are standard.")
-        self.log.info("Note that nVersion=2 transactions are always standard (independent of BIP68 activation status).")
+        self.nodes[0].sendtoaddress(self.nodes[1].getnewaddress(), 2)
+        self.nodes[0].generate(1)
+        self.sync_blocks()
         self.test_version2_relay()
 
         self.log.info("Passed")
@@ -83,7 +84,7 @@ class BIP68Test(BitcoinTestFramework):
     def test_disable_flag(self):
         # Create some unconfirmed inputs
         new_addr = self.nodes[0].getnewaddress()
-        self.nodes[0].sendtoaddress(new_addr, 2) # send 2 BTC
+        self.nodes[0].sendtoaddress(new_addr, 2) # send 2 FACT
 
         utxos = self.nodes[0].listunspent(0, 0)
         assert len(utxos) > 0
@@ -136,7 +137,6 @@ class BIP68Test(BitcoinTestFramework):
         while len(addresses) < max_outputs:
             addresses.append(self.nodes[0].getnewaddress())
         while len(self.nodes[0].listunspent()) < 200:
-            import random
             random.shuffle(addresses)
             num_outputs = random.randint(1, max_outputs)
             outputs = {}
@@ -332,15 +332,18 @@ class BIP68Test(BitcoinTestFramework):
         # This would cause tx2 to be added back to the mempool, which in turn causes
         # tx3 to be removed.
         for i in range(2):
+            # FACTOR requires each block timestamp to exceed its direct
+            # parent's time, including for a side branch.
+            parent_time = self.nodes[0].getblockheader(tmpl['previousblockhash'])['time']
+            cur_time = max(cur_time, parent_time) + 1
             block = create_block(tmpl=tmpl, ntime=cur_time)
             block.rehash()
             block.solve()
             tip = block.sha256
             assert_equal(None if i == 1 else 'inconclusive', self.nodes[0].submitblock(block.serialize().hex()))
             tmpl = self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
-            tmpl['previousblockhash'] = '%x' % tip
+            tmpl['previousblockhash'] = f'{tip:064x}'
             tmpl['transactions'] = []
-            cur_time += 1
 
         mempool = self.nodes[0].getrawmempool()
         assert tx3.hash not in mempool
@@ -349,65 +352,9 @@ class BIP68Test(BitcoinTestFramework):
         # Reset the chain and get rid of the mocktimed-blocks
         self.nodes[0].setmocktime(0)
         self.nodes[0].invalidateblock(self.nodes[0].getblockhash(cur_height+1))
-        self.nodes[0].generate(10)
-
-    # Make sure that BIP68 isn't being used to validate blocks prior to
-    # activation height.  If more blocks are mined prior to this test
-    # being run, then it's possible the test has activated the soft fork, and
-    # this test should be moved to run earlier, or deleted.
-    def test_bip68_not_consensus(self):
-        assert not softfork_active(self.nodes[0], 'csv')
-        txid = self.nodes[0].sendtoaddress(self.nodes[0].getnewaddress(), 2)
-
-        tx1 = tx_from_hex(self.nodes[0].getrawtransaction(txid))
-        tx1.rehash()
-
-        # Make an anyone-can-spend transaction
-        tx2 = CTransaction()
-        tx2.nVersion = 1
-        tx2.vin = [CTxIn(COutPoint(tx1.sha256, 0), nSequence=0)]
-        tx2.vout = [CTxOut(int(tx1.vout[0].nValue - self.relayfee*COIN), DUMMY_P2WPKH_SCRIPT)]
-
-        # sign tx2
-        tx2_raw = self.nodes[0].signrawtransactionwithwallet(tx2.serialize().hex())["hex"]
-        tx2 = tx_from_hex(tx2_raw)
-        tx2.rehash()
-
-        self.nodes[0].sendrawtransaction(tx2.serialize().hex())
-
-        # Now make an invalid spend of tx2 according to BIP68
-        sequence_value = 100 # 100 block relative locktime
-
-        tx3 = CTransaction()
-        tx3.nVersion = 2
-        tx3.vin = [CTxIn(COutPoint(tx2.sha256, 0), nSequence=sequence_value)]
-        tx3.vout = [CTxOut(int(tx2.vout[0].nValue - self.relayfee * COIN), DUMMY_P2WPKH_SCRIPT)]
-        tx3.rehash()
-
-        assert_raises_rpc_error(-26, NOT_FINAL_ERROR, self.nodes[0].sendrawtransaction, tx3.serialize().hex())
-
-        # make a block that violates bip68; ensure that the tip updates
-        block = create_block(tmpl=self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS))
-        block.vtx.extend([tx1, tx2, tx3])
-        block.hashMerkleRoot = block.calc_merkle_root()
-        block.rehash()
-        add_witness_commitment(block)
-        block.solve()
-
-        assert_equal(None, self.nodes[0].submitblock(block.serialize().hex()))
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash)
-
-    def activateCSV(self):
-        # activation should happen at block height 432 (3 periods)
-        # getblockchaininfo will show CSV as active at block 431 (144 * 3 -1) since it's returning whether CSV is active for the next block.
-        min_activation_height = 432
-        height = self.nodes[0].getblockcount()
-        assert_greater_than(min_activation_height - height, 2)
-        self.nodes[0].generate(min_activation_height - height - 2)
-        assert not softfork_active(self.nodes[0], 'csv')
-        self.nodes[0].generate(1)
-        assert softfork_active(self.nodes[0], 'csv')
-        self.sync_blocks()
+        # Node 1 still knows the original 12-block branch. Overtake it so
+        # both nodes can synchronize before the relay-policy check.
+        self.nodes[0].generate(13)
 
     # Use self.nodes[1] to test that version 2 transactions are standard.
     def test_version2_relay(self):

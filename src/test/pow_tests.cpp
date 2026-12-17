@@ -167,6 +167,75 @@ BOOST_AUTO_TEST_CASE(output_always_even) {
 
 BOOST_AUTO_TEST_SUITE_END()
 
+struct RegtestTestingSetup : public BasicTestingSetup {
+    RegtestTestingSetup() : BasicTestingSetup(CBaseChainParams::REGTEST) {}
+};
+
+
+// Regtest deliberately disables retargeting. Use a copy of its parameters to
+// exercise the historical interim DAA without changing the regtest network.
+BOOST_FIXTURE_TEST_SUITE(pow_interim_daa_tests, RegtestTestingSetup)
+
+BOOST_AUTO_TEST_CASE(interim_adjustment_bands) {
+    Consensus::Params params = Params().GetConsensus();
+    params.fPowNoRetargeting = false;
+
+    const struct {
+        uint16_t bits;
+        int64_t spacing;
+        int expected_delta;
+    } cases[] = {
+        {100, 1800, 0}, {100, 27 * 60 - 1, 2}, {100, 31 * 60 + 1, -2},
+        {100, 20 * 60 - 1, 4}, {100, 45 * 60 + 1, -4},
+        {100, 15 * 60 - 1, 6}, {100, 60 * 60 + 1, -6},
+        {101, 1800, -1}, {101, 15 * 60 - 1, 5}, {101, 60 * 60 + 1, -7},
+    };
+
+    for (const auto& test : cases) {
+        auto chain = BuildMockChain(1650443545, test.bits, Consensus::INTERIM_DAA_PERIOD, test.spacing);
+        const uint16_t next_bits = CalculateNextWorkRequired(
+            &chain.back(), chain.front().GetBlockTime(), params,
+            (Consensus::INTERIM_DAA_PERIOD - 1) * params.nPowTargetSpacing, true);
+        BOOST_CHECK_MESSAGE(next_bits == test.bits + test.expected_delta,
+                            "bits=" << test.bits << " spacing=" << test.spacing << " next_bits=" << next_bits);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(interim_activation_and_expiry) {
+    Consensus::Params params = Params().GetConsensus();
+    params.fPowNoRetargeting = false;
+    params.vDeployments[Consensus::DEPLOYMENT_ASERT].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+    g_versionbitscache.Clear();
+
+    // Period 0 is DEFINED; blocks 42-83 signal in STARTED, blocks 84-125
+    // are LOCKED_IN, and block 126 is the first ACTIVE block.
+    auto chain = BuildMockChain(1650443545, 100, 2016, 1);
+    for (int height = 0; height < static_cast<int>(chain.size()); ++height) {
+        chain[height].nVersion = (height >= 42 && height < 84)
+            ? VERSIONBITS_TOP_BITS | (1 << 25) : VERSIONBITS_TOP_BITS;
+        chain[height].BuildSkip();
+    }
+    CBlockHeader header;
+
+    BOOST_CHECK_EQUAL(g_versionbitscache.StateSinceHeight(&chain[125], params,
+        Consensus::DEPLOYMENT_INTERIM_DAA), 126);
+    BOOST_CHECK(!TimeLimitedDeploymentActive(&chain[83], params, Consensus::DEPLOYMENT_INTERIM_DAA));
+    BOOST_CHECK(TimeLimitedDeploymentActive(&chain[125], params, Consensus::DEPLOYMENT_INTERIM_DAA));
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain[83], &header, params), 100);
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain[125], &header, params), 106);
+
+    const int first_reverted = 126 + Consensus::INTERIM_DAA_MAX_ACTIVE;
+    BOOST_CHECK(TimeLimitedDeploymentActive(&chain[first_reverted - 2], params, Consensus::DEPLOYMENT_INTERIM_DAA));
+    BOOST_CHECK(!TimeLimitedDeploymentActive(&chain[first_reverted - 1], params, Consensus::DEPLOYMENT_INTERIM_DAA));
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain[first_reverted - 1], &header, params), 100);
+    // At the next normal 672-block boundary, the pre-interim DAA applies.
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain[2015], &header, params), 104);
+
+    g_versionbitscache.Clear();
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
 
 // ============================================================================
 // Anchor discovery tests — exercises GetASERTAnchorBlock via regtest params
@@ -214,16 +283,13 @@ static std::vector<CBlockIndex> BuildBIP9ActivatedChain(int64_t genesis_time,
 
 static const int ANCHOR_HEIGHT = 95;
 
-struct RegtestTestingSetup : public BasicTestingSetup {
-    RegtestTestingSetup() : BasicTestingSetup(CBaseChainParams::REGTEST) {}
-};
-
 BOOST_FIXTURE_TEST_SUITE(pow_anchor_tests, RegtestTestingSetup)
 
 // Verify that GetASERTAnchorBlock finds block 95 (last block of the
 // LOCKED_IN period) as the anchor after real BIP9 activation.
 BOOST_AUTO_TEST_CASE(anchor_discovery_at_boundary) {
-    const Consensus::Params& params = Params().GetConsensus();
+    Consensus::Params params = Params().GetConsensus();
+    params.fPowNoRetargeting = false;
     CBlockHeader header;
     ResetASERTAnchorBlockCache();
 
@@ -245,7 +311,8 @@ BOOST_AUTO_TEST_CASE(anchor_discovery_at_boundary) {
 // Two independent chains with different anchor nBits. The atomic cache
 // must be invalidated when switching chains (different pointer identity).
 BOOST_AUTO_TEST_CASE(anchor_cache_reorg) {
-    const Consensus::Params& params = Params().GetConsensus();
+    Consensus::Params params = Params().GetConsensus();
+    params.fPowNoRetargeting = false;
     CBlockHeader header;
     ResetASERTAnchorBlockCache();
 
@@ -275,7 +342,8 @@ BOOST_AUTO_TEST_CASE(anchor_cache_reorg) {
 
 // Post-activation blocks arriving near-instantly → difficulty increases.
 BOOST_AUTO_TEST_CASE(anchor_fast_blocks) {
-    const Consensus::Params& params = Params().GetConsensus();
+    Consensus::Params params = Params().GetConsensus();
+    params.fPowNoRetargeting = false;
     CBlockHeader header;
     ResetASERTAnchorBlockCache();
 
@@ -292,7 +360,8 @@ BOOST_AUTO_TEST_CASE(anchor_fast_blocks) {
 
 // Post-activation blocks at double spacing → difficulty decreases.
 BOOST_AUTO_TEST_CASE(anchor_slow_blocks) {
-    const Consensus::Params& params = Params().GetConsensus();
+    Consensus::Params params = Params().GetConsensus();
+    params.fPowNoRetargeting = false;
     CBlockHeader header;
     ResetASERTAnchorBlockCache();
 

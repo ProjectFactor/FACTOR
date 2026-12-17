@@ -2,11 +2,7 @@
 # Copyright (c) 2015-2020 The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test BIP65 (CHECKLOCKTIMEVERIFY).
-
-Test that the CHECKLOCKTIMEVERIFY soft-fork activates at (regtest) block height
-1351.
-"""
+"""Test CHECKLOCKTIMEVERIFY after FACTOR regtest activation at height 1."""
 
 from test_framework.blocktools import (
     create_block,
@@ -47,7 +43,7 @@ def cltv_modify_tx(tx, prepend_scriptsig, nsequence=None, nlocktime=None):
     tx.rehash()
 
 
-def cltv_invalidate(tx, failure_reason):
+def cltv_invalidate(tx, failure_reason, chain_height, genesis_time):
     # Modify the signature in vin 0 and nSequence/nLockTime of the tx to fail CLTV
     #
     # According to BIP65, OP_CHECKLOCKTIMEVERIFY can fail due the following reasons:
@@ -63,9 +59,9 @@ def cltv_invalidate(tx, failure_reason):
         # +-------------------------------------------------+------------+--------------+
         [[OP_CHECKLOCKTIMEVERIFY],                            None,       None],
         [[OP_1NEGATE, OP_CHECKLOCKTIMEVERIFY, OP_DROP],       None,       None],
-        [[CScriptNum(1000), OP_CHECKLOCKTIMEVERIFY, OP_DROP], 0,          1296688602],  # timestamp of genesis block
-        [[CScriptNum(1000), OP_CHECKLOCKTIMEVERIFY, OP_DROP], 0,          500],
-        [[CScriptNum(500),  OP_CHECKLOCKTIMEVERIFY, OP_DROP], 0xffffffff, 500],
+        [[CScriptNum(1000), OP_CHECKLOCKTIMEVERIFY, OP_DROP], 0, genesis_time],
+        [[CScriptNum(chain_height), OP_CHECKLOCKTIMEVERIFY, OP_DROP], 0, chain_height - 1],
+        [[CScriptNum(chain_height - 1), OP_CHECKLOCKTIMEVERIFY, OP_DROP], 0xffffffff, chain_height - 1],
     ][failure_reason]
 
     cltv_modify_tx(tx, prepend_scriptsig=scheme[0], nsequence=scheme[1], nlocktime=scheme[2])
@@ -102,53 +98,25 @@ class BIP65Test(BitcoinTestFramework):
         wallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.RAW_OP_TRUE)
 
         self.test_cltv_info(is_active=True)
-
-        self.log.info("Mining %d blocks", CLTV_HEIGHT - 2)
+        self.log.info("Mining mature outputs for post-activation CLTV checks")
         wallet.generate(10)
-        self.nodes[0].generate(CLTV_HEIGHT )
-
-        self.log.info("Test that invalid-according-to-CLTV transactions can still appear in a block")
-
-        # create one invalid tx per CLTV failure reason (5 in total) and collect them
-        invalid_cltv_txs = []
-        for i in range(5):
-            spendtx = wallet.create_self_transfer(from_node=self.nodes[0])['tx']
-            cltv_invalidate(spendtx, i)
-            invalid_cltv_txs.append(spendtx)
+        self.nodes[0].generate(100)
+        next_height = self.nodes[0].getblockcount() + 1
+        genesis_time = self.nodes[0].getblockheader(self.nodes[0].getblockhash(0))['time']
 
         tip = self.nodes[0].getbestblockhash()
-        block_time = self.nodes[0].getblockheader(tip)['mediantime'] + 1
-        block = create_block(int(tip, 16), create_coinbase(CLTV_HEIGHT - 1), block_time)
-        block.nVersion = 3
-        block.vtx.extend(invalid_cltv_txs)
-        block.hashMerkleRoot = block.calc_merkle_root()
-        block.solve()
-
-        self.test_cltv_info(is_active=False)  # Not active as of current tip and next block does not need to obey rules
-        peer.send_and_ping(msg_block(block))
-        self.test_cltv_info(is_active=True)  # Not active as of current tip, but next block must obey rules
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash)
-
-        self.log.info("Test that blocks must now be at least version 4")
-        tip = block.sha256
-        block_time += 1
-        block = create_block(tip, create_coinbase(CLTV_HEIGHT), block_time)
-        block.nVersion = 3
-        block.solve()
-
-        with self.nodes[0].assert_debug_log(expected_msgs=['{}, bad-version(0x00000003)'.format(block.hash)]):
-            peer.send_and_ping(msg_block(block))
-            assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
-            peer.sync_with_ping()
-
-        self.log.info("Test that invalid-according-to-CLTV transactions cannot appear in a block")
+        # FACTOR requires a block timestamp strictly later than its parent.
+        block_time = self.nodes[0].getblockheader(tip)['time'] + 1
+        block = create_block(int(tip, 16), create_coinbase(next_height), block_time)
         block.nVersion = 4
         block.vtx.append(CTransaction()) # dummy tx after coinbase that will be replaced later
+
+        self.log.info("Test that invalid-according-to-CLTV transactions cannot appear in a block")
 
         # create and test one invalid tx per CLTV failure reason (5 in total)
         for i in range(5):
             spendtx = wallet.create_self_transfer(from_node=self.nodes[0])['tx']
-            cltv_invalidate(spendtx, i)
+            cltv_invalidate(spendtx, i, next_height - 1, genesis_time)
 
             expected_cltv_reject_reason = [
                 "non-mandatory-script-verify-flag (Operation not valid with the current stack size)",
@@ -177,20 +145,22 @@ class BIP65Test(BitcoinTestFramework):
             with self.nodes[0].assert_debug_log(expected_msgs=['CheckInputScripts on {} failed with {}'.format(
                                                 block.vtx[-1].hash, expected_cltv_reject_reason)]):
                 peer.send_and_ping(msg_block(block))
-                assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
+                assert_equal(self.nodes[0].getbestblockhash(), tip)
                 peer.sync_with_ping()
 
-        self.log.info("Test that a version 4 block with a valid-according-to-CLTV transaction is accepted")
-        cltv_validate(spendtx, CLTV_HEIGHT - 1)
+        self.log.info("Test that a version 3 block with a valid CLTV transaction is accepted")
+        cltv_validate(spendtx, next_height - 1)
 
+        # FACTOR enforces CLTV at height 1 without Bitcoin's version-4 block rule.
+        block.nVersion = 3
         block.vtx.pop(1)
         block.vtx.append(spendtx)
         block.hashMerkleRoot = block.calc_merkle_root()
         block.solve()
 
-        self.test_cltv_info(is_active=True)  # Not active as of current tip, but next block must obey rules
+        self.test_cltv_info(is_active=True)
         peer.send_and_ping(msg_block(block))
-        self.test_cltv_info(is_active=True)  # Active as of current tip
+        self.test_cltv_info(is_active=True)
         assert_equal(int(self.nodes[0].getbestblockhash(), 16), block.sha256)
 
 
