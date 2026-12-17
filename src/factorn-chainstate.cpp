@@ -9,9 +9,9 @@
 // DEVELOPER NOTE: Since this is a "demo-only", experimental, etc. executable,
 //                 it may diverge from Bitcoin Core's coding style.
 //
-// It is part of the libbitcoinkernel project.
+// It is part of the libfactorkernel project.
 
-#include <kernel/bitcoinkernel_wrapper.h>
+#include <kernel/factorkernel_wrapper.h>
 
 #include <cassert>
 #include <charconv>
@@ -24,7 +24,7 @@
 #include <string_view>
 #include <vector>
 
-using namespace btck;
+using namespace factorkernel;
 
 std::vector<std::byte> hex_string_to_byte_vec(std::string_view hex)
 {
@@ -170,12 +170,13 @@ static std::optional<std::filesystem::path> IsolatedDataDir(const char* path_tex
 int main(int argc, char* argv[])
 {
     // SETUP: Argument parsing and handling
-    const bool has_regtest_flag{argc == 3 && std::string(argv[1]) == "-regtest"};
-    if (argc < 2 || argc > 3 || (argc == 3 && !has_regtest_flag)) {
+    const bool has_regtest_flag{argc == 3 && std::string_view(argv[1]) == "-regtest"};
+    const bool has_testnet_flag{argc == 3 && std::string_view(argv[1]) == "-testnet"};
+    if (argc < 2 || argc > 3 || (argc == 3 && !has_regtest_flag && !has_testnet_flag)) {
         std::cerr
-            << "Usage: " << argv[0] << " [-regtest] DATADIR" << std::endl
+            << "Usage: " << argv[0] << " [-testnet|-regtest] DATADIR" << std::endl
             << "Display DATADIR information, and process hex-encoded blocks on standard input." << std::endl
-            << "Uses mainnet parameters by default, regtest with -regtest flag" << std::endl
+            << "Uses mainnet parameters by default, or FACTOR testnet/regtest with the corresponding flag." << std::endl
             << std::endl
             << "IMPORTANT: THIS EXECUTABLE IS EXPERIMENTAL AND MAY ONLY USE AN ISOLATED" << std::endl
             << "           DATADIR INSIDE FACTOR_VALIDATION_ROOT." << std::endl;
@@ -194,7 +195,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    btck_LoggingOptions logging_options = {
+    factorkernel_LoggingOptions logging_options = {
         .log_timestamps = true,
         .log_time_micros = false,
         .log_threadnames = false,
@@ -207,7 +208,9 @@ int main(int argc, char* argv[])
     Logger logger{std::make_unique<KernelLog>()};
 
     ContextOptions options{};
-    ChainParams params{has_regtest_flag ? ChainType::REGTEST : ChainType::MAINNET};
+    const ChainType chain_type{has_regtest_flag ? ChainType::REGTEST :
+                               has_testnet_flag ? ChainType::TESTNET : ChainType::MAINNET};
+    ChainParams params{chain_type};
     options.SetChainParams(params);
 
     options.SetNotifications(std::make_shared<TestKernelNotifications>());

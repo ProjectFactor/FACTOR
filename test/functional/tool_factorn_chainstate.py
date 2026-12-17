@@ -2,7 +2,7 @@
 # Copyright (c) 2022-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test the experimental FACTOR kernel chainstate tool on regtest blocks.
+"""Test the experimental FACTOR kernel chainstate tool on FACTOR networks.
 
 FACTOR does not configure assumeutxo snapshot anchors. Exercise block
 acceptance, persisted chainstate, duplicate handling, and malformed input.
@@ -10,6 +10,7 @@ acceptance, persisted chainstate, duplicate handling, and malformed input.
 
 import os
 import subprocess
+from pathlib import Path
 
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
@@ -49,6 +50,19 @@ class FactorChainstateTest(BitcoinTestFramework):
 
     def run_test(self):
         miner, target = self.nodes
+        testnet_dir = Path(self.options.tmpdir) / "tool_testnet"
+        testnet_start = subprocess.run(
+            self.get_binaries().chainstate_argv() + ["-testnet", str(testnet_dir)],
+            input="",
+            text=True,
+            capture_output=True,
+            timeout=30 * self.options.timeout_factor,
+            check=True,
+            env=dict(os.environ, FACTOR_VALIDATION_ROOT=self.options.tmpdir),
+        )
+        assert "38039464f800f026086985e81e6af3ceb35c2b93f042d79ab637d692eb002136" in testnet_start.stdout
+        assert (testnet_dir / "announcedb").is_dir()
+
         without_root = dict(os.environ)
         without_root.pop("FACTOR_VALIDATION_ROOT", None)
         guard = subprocess.run(

@@ -4,12 +4,12 @@
 
 include(GNUInstallDirs)
 
-# TODO: libbitcoinkernel is a work in progress consensus engine
+# TODO: libfactorkernel is a work in progress consensus engine
 #       library, as more and more modules are decoupled from the
 #       consensus engine, this list will shrink to only those
 #       which are absolutely necessary.
-add_library(bitcoinkernel
-  bitcoinkernel.cpp
+add_library(factorkernel
+  factorkernel.cpp
   chain.cpp
   checks.cpp
   chainparams.cpp
@@ -100,7 +100,7 @@ target_link_libraries(bitcoin_crypto PRIVATE kernel_warn_interface)
 target_link_libraries(leveldb PRIVATE kernel_warn_interface)
 target_link_libraries(crc32c PRIVATE kernel_warn_interface)
 
-target_link_libraries(bitcoinkernel
+target_link_libraries(factorkernel
   PRIVATE
     core_interface
     kernel_warn_interface
@@ -111,30 +111,43 @@ target_link_libraries(bitcoinkernel
     Boost::headers
 )
 
-target_include_directories(bitcoinkernel PRIVATE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/leveldb/include>)
+target_include_directories(factorkernel PRIVATE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/leveldb/include>)
 
-# Add a convenience libbitcoinkernel target as a synonym for bitcoinkernel.
-add_custom_target(libbitcoinkernel)
-add_dependencies(libbitcoinkernel bitcoinkernel)
+# Add a convenience libfactorkernel target as a synonym for factorkernel.
+add_custom_target(libfactorkernel)
+add_dependencies(libfactorkernel factorkernel)
 
-get_target_property(bitcoinkernel_type bitcoinkernel TYPE)
-if(bitcoinkernel_type STREQUAL "STATIC_LIBRARY")
-  target_compile_definitions(bitcoinkernel PUBLIC BITCOINKERNEL_STATIC)
+get_target_property(factorkernel_type factorkernel TYPE)
+if(factorkernel_type STREQUAL "STATIC_LIBRARY")
+  target_compile_definitions(factorkernel PUBLIC FACTORKERNEL_STATIC)
+  set(FACTORKERNEL_PC_CFLAGS "-DFACTORKERNEL_STATIC")
+  # A C caller using pkg-config may link with a C compiler. Include the
+  # C++ runtime and support libraries detected for this toolchain.
+  foreach(link_library IN LISTS CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+    if(IS_ABSOLUTE "${link_library}" OR link_library MATCHES "^-")
+      string(APPEND FACTORKERNEL_PC_CXX_LIBS " ${link_library}")
+    else()
+      string(APPEND FACTORKERNEL_PC_CXX_LIBS " -l${link_library}")
+    endif()
+  endforeach()
+endif()
+if(WIN32)
+  set(FACTORKERNEL_PC_PLATFORM_LIBS " -lbcrypt")
 endif()
 
-configure_file(${PROJECT_SOURCE_DIR}/libbitcoinkernel.pc.in ${PROJECT_BINARY_DIR}/libbitcoinkernel.pc @ONLY)
-install(FILES ${PROJECT_BINARY_DIR}/libbitcoinkernel.pc DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT libbitcoinkernel)
+configure_file(${PROJECT_SOURCE_DIR}/libfactorkernel.pc.in ${PROJECT_BINARY_DIR}/libfactorkernel.pc @ONLY)
+install(FILES ${PROJECT_BINARY_DIR}/libfactorkernel.pc DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT libfactorkernel)
 
-install(TARGETS bitcoinkernel
+install(TARGETS factorkernel
   RUNTIME
     DESTINATION ${CMAKE_INSTALL_BINDIR}
-    COMPONENT libbitcoinkernel
+    COMPONENT libfactorkernel
   LIBRARY
     DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    COMPONENT libbitcoinkernel
+    COMPONENT libfactorkernel
   ARCHIVE
     DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    COMPONENT libbitcoinkernel
+    COMPONENT libfactorkernel
 )
 
-install(FILES bitcoinkernel.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT libbitcoinkernel)
+install(FILES factorkernel.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT libfactorkernel)

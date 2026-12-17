@@ -6,6 +6,6 @@ includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 Name: @CLIENT_NAME@ kernel library
 Description: Experimental library for the @CLIENT_NAME@ validation engine.
 Version: @CLIENT_VERSION_STRING@
-Libs: -L${libdir} -lbitcoinkernel
-Libs.private: -lgmpxx -lgmp -lcryptopp
-Cflags: -I${includedir}
+Libs: -L${libdir} -lfactorkernel
+Libs.private: -lgmpxx -lgmp -lcryptopp@FACTORKERNEL_PC_PLATFORM_LIBS@@FACTORKERNEL_PC_CXX_LIBS@
+Cflags: -I${includedir} @FACTORKERNEL_PC_CFLAGS@

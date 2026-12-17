@@ -468,15 +468,15 @@ if(BUILD_KERNEL_LIB)
   endif()
   if(BUILD_UTIL_CHAINSTATE)
     add_executable(factorn-chainstate
-      bitcoin-chainstate.cpp
+      factorn-chainstate.cpp
     )
     add_windows_application_manifest(factorn-chainstate)
     target_link_libraries(factorn-chainstate
       PRIVATE
         core_interface
-        bitcoinkernel
+        factorkernel
     )
-    install_binary_component(factorn-chainstate INTERNAL)
+    install_binary_component(factorn-chainstate)
   endif()
 endif()
 
