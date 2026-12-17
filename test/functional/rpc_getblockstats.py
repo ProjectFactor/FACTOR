@@ -43,19 +43,23 @@ class GetblockstatsTest(BitcoinTestFramework):
     def generate_test_data(self, filename):
         from time import time
 
-        mocktime = 1645762070
+        # FACTOR regtest genesis is at 1650443545; the Bitcoin fixture's
+        # earlier mocktime makes new FACTOR blocks fail with time-too-new.
+        mocktime = 1650447145
         self.nodes[0].setmocktime(mocktime)
+        self.init_wallet(0)
         self.nodes[0].generate(COINBASE_MATURITY + 1)
 
         address = self.nodes[0].get_deterministic_priv_key().address
-        self.nodes[0].sendtoaddress(address=address, amount=10, subtractfeefromamount=True)
+        # Regtest factoring rewards are smaller than Bitcoin's 50 BTC subsidy.
+        self.nodes[0].sendtoaddress(address=address, amount=0.05, subtractfeefromamount=True)
         self.nodes[0].generate(1)
         self.sync_all()
 
-        self.nodes[0].sendtoaddress(address=address, amount=10, subtractfeefromamount=True)
-        self.nodes[0].sendtoaddress(address=address, amount=10, subtractfeefromamount=False)
+        self.nodes[0].sendtoaddress(address=address, amount=0.05, subtractfeefromamount=True)
+        self.nodes[0].sendtoaddress(address=address, amount=0.05, subtractfeefromamount=False)
         self.nodes[0].settxfee(amount=0.003)
-        self.nodes[0].sendtoaddress(address=address, amount=1, subtractfeefromamount=True)
+        self.nodes[0].sendtoaddress(address=address, amount=0.01, subtractfeefromamount=True)
         self.sync_all()
         self.nodes[0].generate(1)
 

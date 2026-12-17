@@ -128,7 +128,26 @@ class BlockchainTest(BitcoinTestFramework):
         assert_equal(res['prune_target_size'], 576716800)
         assert_greater_than(res['size_on_disk'], 0)
 
-        assert_equal(res['softforks'],{'bip34': {'type': 'buried', 'active': True, 'height': 1}, 'bip66': {'type': 'buried', 'active': True, 'height': 1}, 'bip65': {'type': 'buried', 'active': True, 'height': 1}, 'csv': {'type': 'buried', 'active': True, 'height': 1}, 'segwit': {'type': 'buried', 'active': True, 'height': 1}, 'testdummy': {'type': 'bip9', 'bip9': {'status': 'started', 'bit': 28, 'start_time': 0, 'timeout': 9223372036854775807, 'since': 144, 'statistics': {'period': 144, 'threshold': 108, 'elapsed': 57, 'count': 57, 'possible': True}, 'min_activation_height': 0}, 'active': False}, 'taproot': {'type': 'bip9', 'bip9': {'status': 'active', 'start_time': -1, 'timeout': 9223372036854775807, 'since': 0, 'min_activation_height': 0}, 'height': 0, 'active': True}}  ) 
+        softforks = res['softforks']
+        buried = {'bip34', 'bip66', 'bip65', 'csv', 'segwit', 'taproot', 'deadpool', 'hard_diff_removal'}
+        deployments = {'testdummy': 96, 'interim_daa': 126, 'asert': 96}
+        assert_equal(set(softforks), buried | set(deployments))
+        for name in buried:
+            assert_equal(softforks[name], {'type': 'buried', 'active': True, 'height': 1})
+        for name, height in deployments.items():
+            assert_equal(softforks[name], {
+                'type': 'bip9',
+                'bip9': {
+                    'status': 'active',
+                    'start_time': 0,
+                    'timeout': 9223372036854775807,
+                    'since': height,
+                    'min_activation_height': 0,
+                },
+                'height': height,
+                'active': True,
+            })
+        assert_equal(res['difficulty'], self.nodes[0].getdifficulty())
 
     def _test_getchaintxstats(self):
         self.log.info("Test getchaintxstats")
@@ -188,7 +207,11 @@ class BlockchainTest(BitcoinTestFramework):
         node = self.nodes[0]
         res = node.gettxoutsetinfo()
 
-        assert_equal(res['total_amount'], Decimal('31.61907000'))
+        # A 32-bit factoring target pays 0.15809535 FACT per block on regtest.
+        regtest_subsidy = Decimal('0.15809535')
+        first_coinbase = node.getblock(node.getblockhash(1), 2)['tx'][0]
+        assert_equal(first_coinbase['vout'][0]['value'], regtest_subsidy)
+        assert_equal(res['total_amount'], 200 * regtest_subsidy)
         assert_equal(res['transactions'], 200)
         assert_equal(res['height'], 200)
         assert_equal(res['txouts'], 200)
@@ -266,35 +289,51 @@ class BlockchainTest(BitcoinTestFramework):
         assert_is_hash_string(header['previousblockhash'])
         assert_is_hash_string(header['merkleroot'])
         assert_is_hash_string(header['bits'], length=None)
+        assert_is_hash_string(header['nP1'], length=256)
+        assert isinstance(header['wOffset'], int)
         assert isinstance(header['time'], int)
         assert isinstance(header['mediantime'], int)
         assert isinstance(header['nonce'], int)
         assert isinstance(header['version'], int)
         assert isinstance(int(header['versionHex'], 16), int)
         assert isinstance(header['difficulty'], int)
+        assert_equal(header['difficulty'], int(header['bits']))
+        assert_equal(header['chainwork'], node.getblockchaininfo()['chainwork'])
+        previous_header = node.getblockheader(secondbesthash)
+        assert_greater_than(int(header['chainwork'], 16), int(previous_header['chainwork'], 16))
 
         # Test with verbose=False, which should return the header as hex.
         header_hex = node.getblockheader(blockhash=besthash, verbose=False)
         assert_is_hex_string(header_hex)
 
-        header = from_hex(CBlockHeader(), header_hex)
-        header.calc_sha256()
-        assert_equal(header.hash, besthash)
+        parsed_header = from_hex(CBlockHeader(), header_hex)
+        parsed_header.calc_sha256()
+        assert_equal(parsed_header.hash, besthash)
+        assert_equal(header['nP1'], f'{parsed_header.nP1:0256x}')
+        assert_equal(header['wOffset'], parsed_header.wOffset)
+        assert_equal(int(header['bits']), parsed_header.nBits)
+        assert_equal(header['nonce'], parsed_header.nNonce)
 
         assert 'previousblockhash' not in node.getblockheader(node.getblockhash(0))
         assert 'nextblockhash' not in node.getblockheader(node.getbestblockhash())
 
     def _test_getdifficulty(self):
         difficulty = self.nodes[0].getdifficulty()
-        # 1 hash in 2 should be valid, so difficulty should be 1/2**31
-        # binary => decimal => binary math is why we do this check
-        assert difficulty == 32
+        # FACTOR reports the factoring target bit length, not a hash target ratio.
+        assert_equal(difficulty, 32)
+        assert_equal(difficulty, int(self.nodes[0].getblockheader(self.nodes[0].getbestblockhash())['bits']))
 
     def _test_getnetworkhashps(self):
-        hashes_per_second = self.nodes[0].getnetworkhashps()
-        # This should be 2 hashes every 10 minutes or 1/300
-        print("getnetworkhashps: ", hashes_per_second)
-        assert hashes_per_second < 4
+        node = self.nodes[0]
+        hashes_per_second = node.getnetworkhashps()
+        # This RPC divides FACTOR chainwork over the last 120 blocks by elapsed time.
+        tip = node.getblockheader(node.getbestblockhash())
+        start = node.getblockheader(node.getblockhash(80))
+        work = int(tip['chainwork'], 16) - int(start['chainwork'], 16)
+        elapsed = tip['time'] - start['time']
+        assert_greater_than(elapsed, 0)
+        expected = Decimal(work) / Decimal(elapsed)
+        assert abs(hashes_per_second - expected) < Decimal('0.00000001')
 
     def _test_stopatheight(self):
         assert_equal(self.nodes[0].getblockcount(), 200)

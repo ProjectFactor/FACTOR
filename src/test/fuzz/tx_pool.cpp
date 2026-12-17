@@ -128,9 +128,6 @@ FUZZ_TARGET_INIT(tx_pool_standard, initialize_tx_pool)
     }
     outpoints_rbf = outpoints_supply;
 
-    // The sum of the values of all spendable outpoints
-    constexpr CAmount SUPPLY_TOTAL{COINBASE_MATURITY * 50 * COIN};
-
     CTxMemPool tx_pool_{/* estimator */ nullptr, /* check_ratio */ 1};
     MockedTxPool& tx_pool = *static_cast<MockedTxPool*>(&tx_pool_);
 
@@ -141,6 +138,10 @@ FUZZ_TARGET_INIT(tx_pool_standard, initialize_tx_pool)
         Assert(amount_view.GetCoin(outpoint, c));
         return c.out.nValue;
     };
+    CAmount supply_total{0};
+    for (const auto& outpoint : outpoints_supply) {
+        supply_total += GetAmount(outpoint);
+    }
 
     while (fuzzed_data_provider.ConsumeBool()) {
         {
@@ -149,7 +150,7 @@ FUZZ_TARGET_INIT(tx_pool_standard, initialize_tx_pool)
             for (const auto& op : outpoints_supply) {
                 supply_now += GetAmount(op);
             }
-            Assert(supply_now == SUPPLY_TOTAL);
+            Assert(supply_now == supply_total);
         }
         Assert(!outpoints_supply.empty());
 
