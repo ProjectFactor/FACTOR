@@ -4,6 +4,10 @@ FACTOR, formerly **FACT0RN** (also styled FACTØRN), is an independent, open-sou
 
 ## Use FACTOR from an AI agent
 
+[![FACTOR — Integer Factorization as a Service MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/io.projectfactor/integer-factorization-as-a-service/badges/score.svg)](https://glama.ai/mcp/connectors/io.projectfactor/integer-factorization-as-a-service)
+
+The hosted MCP server is live and [listed on Glama](https://glama.ai/mcp/connectors/io.projectfactor/integer-factorization-as-a-service). Its December 6, 2026 contract exposes 12 tools for public bounty discovery, client credentials, requests, payment submission and publication tracking. See the [hosted integration reference](doc/factor-ifaas.md#hosted-gateway-rest-and-mcp) for the operation directory.
+
 **Which open bounty offers the largest FACT reward?**
 
 - **Hosted MCP:** [https://projectfactor.io/mcp](https://projectfactor.io/mcp), using Streamable HTTP.
@@ -13,20 +17,22 @@ FACTOR, formerly **FACT0RN** (also styled FACTØRN), is an independent, open-sou
 Try this public query without credentials:
 
 ```sh
-curl -fsS 'https://projectfactor.io/api/v1/bounties?status=unsolved&sortBy=bounty&order=desc&limit=1'
+curl -fsS 'https://projectfactor.io/api/v1/bounties?claim_status=unsolved&sort_by=bounty&sort_order=desc&limit=1'
 ```
 
 For MCP, initialize a Streamable HTTP connection to the hosted server, run `tools/list`, then use `tools/call` to invoke `list_bounties` with these **tool arguments**:
 
 ```json
-{"status":"unsolved","sortBy":"bounty","order":"desc","limit":1}
+{"claim_status":"unsolved","sort_by":"bounty","sort_order":"desc","limit":1}
 ```
 
-If `data` is nonempty, use `data[0].id` with `get_bounty` or `get_bounty_result`, passing `{"id":"<returned-native-id>"}`. Public reads are cached blockchain observations; a disclosed result can be absent and current chain confirmation requires independent verification. See the [hosted quickstart](https://projectfactor.io/agent-integration), [agent guide](https://projectfactor.io/docs/agents) and [machine-readable instructions](https://projectfactor.io/skill.md) for selection options and client setup.
+Read MCP results from `structuredContent` or the matching JSON text. If `data` is nonempty, use `data[0].bounty_id` with `get_bounty` or `get_bounty_result`, passing `{"bounty_id":"<returned-native-id>"}`. Continue listing with `next_offset` until null, keeping the other options unchanged. Public reads are indexed blockchain observations; a null `disclosed_divisor` means no divisor is recorded, and current chain confirmation requires independent verification. See the [hosted quickstart](https://projectfactor.io/agent-integration), [agent guide](https://projectfactor.io/docs/agents) and [machine-readable instructions](https://projectfactor.io/skill.md) for selection options and client setup.
 
 ### Request a factorization bounty
 
-Deadpool lets requesters offer FACT rewards for factoring integers they select. Through Gateway REST or MCP, an agent can create a client-scoped bounty request and track fulfillment. Creation requires a bearer token and a stable idempotency key (`Idempotency-Key` in REST; `idempotencyKey` in MCP). It creates an unpaid request. USDC payment on Base via x402 requires separate wallet approval; check [live capabilities](https://projectfactor.io/api/v1/capabilities) for payment availability. After payment verification, an operator publishes the native FACTOR bounty and records its identifiers. The Gateway request UUID, Base payment transaction ID and native Deadpool ID identify different records; payment, publication and a solver's claim are distinct events.
+Deadpool lets requesters offer FACT rewards for factoring integers they select. For hosted requests, call `issue_client_token` and securely configure the returned `client_token` as the connection's bearer credential. `create_bounty_request` requires that credential and a stable idempotency key (`Idempotency-Key` in REST; `idempotency_key` in MCP). It creates an unpaid request.
+
+Check [live capabilities](https://projectfactor.io/api/v1/capabilities), then read the invoice with `get_payment_invoice`. The wallet owner approves its exact terms and signs locally. `submit_payment` accepts the complete signed x402 payload with `approve_payment: true`; it is the only MCP tool that can initiate a USDC transfer. After a timeout or pending response, reconcile the original request with `get_payment_status` before any further payment action. After payment verification, an operator publishes the native FACTOR bounty; `get_bounty_publication` returns its identifiers. The Gateway request UUID, Base payment transaction ID and native Deadpool ID identify different records; payment, publication and a solver's claim are distinct events.
 
 For direct FACT funding, divisor announcements and native reward claims, use the [IFaaS utilities](https://github.com/ProjectFactor/IFaaS) and [Core RPC reference](doc/factor-rpc.md).
 

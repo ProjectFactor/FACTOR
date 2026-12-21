@@ -4,12 +4,16 @@
 
 This is an explicitly linked repository index, not an automatic github.com/llms.txt endpoint or an indexing guarantee. Reviewed December 2, 2026 against source e224c5277e3ce23677804e0eea6f5c836d30e5eb. Main-branch documentation links are mutable; implementation citations below are pinned.
 
+Hosted Gateway links and examples were refreshed for contract release `2026-12-06`, including live MCP discovery and public bounty reads. This service review does not change the source revision reviewed above.
+
 ## Hosted Gateway integration and native RPC
 
 - [Hosted agent quickstart](https://projectfactor.io/agent-integration): First public bounty query and hosted request workflows; [repository walkthrough](README.md#use-factor-from-an-ai-agent).
 - [Remote MCP server](https://projectfactor.io/mcp): Streamable HTTP; initialize, inspect `tools/list`, then call public tools without credentials.
+- [Glama MCP connector](https://glama.ai/mcp/connectors/io.projectfactor/integer-factorization-as-a-service): Live FACTOR Integer Factorization as a Service connector listing, tool definitions and endpoint-health badge.
+- [Hosted Gateway operation directory](doc/factor-ifaas.md#hosted-gateway-rest-and-mcp): Twelve REST/MCP operations; `get_service_capabilities`, `get_openapi_spec`, public `list_bounties`, invoice retrieval, wallet-authorized `submit_payment` and manual native publication.
 - [Gateway agent skill](https://projectfactor.io/skill.md): Maintained REST and MCP workflows, including bearer tokens, stable idempotency keys and separately authorized USDC payments on Base via x402.
-- [Gateway live capabilities](https://projectfactor.io/api/v1/capabilities): Current payment availability and `bountyListing` selection options, defaults, page limits and continuation examples.
+- [Gateway live capabilities](https://projectfactor.io/api/v1/capabilities): Current payment availability and `bounty_listing` defaults. Public listing uses `claim_status`, `sort_by`, `sort_order`, `limit` and `offset`; continue with `next_offset`. Detail/result tools take `bounty_id` from `data[].bounty_id`.
 - [Gateway OpenAPI specification](https://projectfactor.io/api/v1/openapi.json): Published hosted REST methods, authorization, query parameters, defaults and response schemas.
 - [Native node RPC reference](doc/factor-rpc.md): Source-versioned methods for your own authenticated FACTOR node; native solver announcements and claims use Core RPC. [Website RPC overview](https://projectfactor.io/docs/rpc).
 

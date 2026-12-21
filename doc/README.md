@@ -4,6 +4,8 @@ This repository is the engineering reference for FACTOR, formerly FACT0RN. Start
 
 Agent and developer entry points: [hosted quickstart](https://projectfactor.io/agent-integration) · [agent instructions](https://projectfactor.io/skill.md) · [live capabilities](https://projectfactor.io/api/v1/capabilities) · [OpenAPI schema](https://projectfactor.io/api/v1/openapi.json) · [Streamable HTTP MCP server](https://projectfactor.io/mcp) · [native node RPC reference](factor-rpc.md). The [README walkthrough](../README.md#use-factor-from-an-ai-agent) starts with a public bounty query; native RPC requires your own authenticated node.
 
+The live hosted MCP server is [listed on Glama](https://glama.ai/mcp/connectors/io.projectfactor/integer-factorization-as-a-service). The [Gateway REST and MCP reference](factor-ifaas.md#hosted-gateway-rest-and-mcp) covers its 12 operations and December 6, 2026 contract, verified against live discovery and public reads. Hosted service contracts are reviewed separately from Core consensus.
+
 ## FACTOR technical references
 
 The following guides describe source revision `e224c5277` (version fields 6.0.43), reviewed December 2, 2026. They link to implementation and existing tests; they do not assert live activation without chain evidence.
