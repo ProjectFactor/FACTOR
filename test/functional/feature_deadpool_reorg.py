@@ -17,6 +17,7 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.rpc_timeout = 60
+        self.uses_wallet = True
 
     def assert_record(self, deadpoolid, *, announcements, claimed):
         record = self.nodes[0].getdeadpoolentry(deadpoolid)
@@ -70,13 +71,22 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         funded = node.fundrawtransaction(raw_hex, {"fee_rate": 10})
         signed = node.signrawtransactionwithwallet(funded["hex"])
         assert_equal(signed["complete"], True)
-        return node.sendrawtransaction(signed["hex"], 0)
+        return node.sendrawtransaction(signed["hex"], 0, maxburnamount="0.01")
+
+    def crash_and_restart(self):
+        node = self.nodes[0]
+        # Persist the block index and UTXO tip first. An unflushed tip can be
+        # lost after SIGKILL, leaving no active block to recover the index from.
+        tip = node.getbestblockhash()
+        assert_equal(node.gettxoutsetinfo("none")["bestblock"], tip)
+        node.kill_process()
+        self.start_node(0)
+        assert_equal(node.getbestblockhash(), tip)
 
     def run_test(self):
         node = self.nodes[0]
-        self.init_wallet(0)
         for _ in range(4):
-            node.generate(32)
+            self.generate(node, 32)
 
         p = randprime(1 << 83, 1 << 84)
         q = randprime(1 << 83, 1 << 84)
@@ -84,26 +94,34 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         deadpoolid = sha256(bn2vch(n))[::-1].hex()
 
         entry_txid = self.fund_sign_send(node.createdeadpoolentry(0.1, str(n)))
-        entry_block = node.generate(1)[0]
+        entry_block = self.generate(node, 1)[0]
         record = self.wait_for_record(deadpoolid, announcements=0, claimed=False)
         assert_equal(record["entries"][0]["txid"], entry_txid)
 
         claim_address = node.getnewaddress()
         announce_txid = self.fund_sign_send(node.announcedeadpoolclaim(0.01, claim_address, str(n), str(p)))
-        announce_block = node.generate(1)[0]
+        announce_block = self.generate(node, 1)[0]
         record = self.wait_for_record(deadpoolid, announcements=1, claimed=False)
         assert_equal(record["announcements"][0]["txid"], announce_txid)
 
-        node.generate(5)  # Regtest announcement maturity.
+        self.log.info("Crash after the announcement block and recover its index")
+        self.crash_and_restart()
+        self.wait_for_record(deadpoolid, announcements=1, claimed=False)
+
+        self.generate(node, 5)  # Regtest announcement maturity.
         # Empty blocks advance the locator beyond the last index completion
         # marker. Startup must rewind to that marker and replay this gap.
         self.restart_node(0)
         self.wait_for_record(deadpoolid, announcements=1, claimed=False)
         claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))
         claim_txid = node.sendrawtransaction(claim_hex, 0)
-        claim_block = node.generate(1)[0]
+        claim_block = self.generate(node, 1)[0]
         record = self.wait_for_record(deadpoolid, announcements=1, claimed=True)
         assert_equal(record["entries"][0]["claim_txid"], claim_txid)
+
+        self.log.info("Crash after the claim block and recover its index")
+        self.crash_and_restart()
+        self.wait_for_record(deadpoolid, announcements=1, claimed=True)
 
         self.log.info("Disconnect and restore the claim block")
         node.invalidateblock(claim_block)
@@ -142,4 +160,4 @@ class DeadpoolReorgTest(BitcoinTestFramework):
 
 
 if __name__ == "__main__":
-    DeadpoolReorgTest().main()
+    DeadpoolReorgTest(__file__).main()

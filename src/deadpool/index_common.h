@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef FACTORN_DEADPOOL_INDEX_COMMON_H
-#define FACTORN_DEADPOOL_INDEX_COMMON_H
+#ifndef FACTOR_DEADPOOL_INDEX_COMMON_H
+#define FACTOR_DEADPOOL_INDEX_COMMON_H
 
 #include <uint256.h>
 #include <primitives/transaction.h> // for COutPoint
@@ -41,4 +41,4 @@ public:
     }
 };
 
-#endif //FACTORN_DEADPOOL_INDEX_COMMON_H
+#endif // FACTOR_DEADPOOL_INDEX_COMMON_H

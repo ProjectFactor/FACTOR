@@ -1,73 +1,82 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
-// Copyright (c) 2009-2018 The Bitcoin Core developers
+// Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #ifndef BITCOIN_POW_H
 #define BITCOIN_POW_H
 
-#include <arith_uint256.h>
 #include <consensus/params.h>
-#include <stdint.h>
-#include <gmp.h>
-#include <gmpxx.h>
+
+#include <cstdint>
+#include <optional>
 
 class CBlockHeader;
 class CBlockIndex;
 class uint256;
+class arith_uint256;
+class uint1024;
+class VersionBitsCache;
 
-/** Result of the FACTOR ASERT difficulty calculation. */
+/** FACTOR ASERT result in integer factor bit-length space. */
 struct ASERTResult {
-    int32_t nBits;     ///< New difficulty (always even, in [nBitsMin, nBitsMax])
-    bool clampedHigh;  ///< True if unclamped result would have exceeded nBitsMax
+    int32_t nBits;
+    bool clampedHigh;
 };
 
-/** Parameters for the FACTOR ASERT DAA. */
 struct FACTORASERTParams {
-    int64_t targetSpacing;  ///< Target time between blocks, in seconds
-    int64_t halfLife;       ///< ASERT half-life, in seconds
-    int32_t nBitsMin;       ///< Minimum allowed nBits (even, >= 2)
-    int32_t nBitsMax;       ///< Maximum allowed nBits (even, <= 1022)
+    int64_t targetSpacing;
+    int64_t halfLife;
+    int32_t nBitsMin;
+    int32_t nBitsMax;
 };
 
-/**
- * Compute the next FACTOR nBits using the ASERT algorithm.
- *
- * Pure function — no chain-state dependencies. Works in log2(compute(nBits))
- * space via a precomputed lookup table with Q32.32 fixed-point arithmetic.
- *
- * Sign convention: a POSITIVE exponent means difficulty INCREASES (higher
- * nBits). This is the OPPOSITE of BCH's target-based ASERT where a positive
- * exponent increases the target (decreasing difficulty).
- */
-ASERTResult CalculateFACTORASERT(const FACTORASERTParams& params,
-                                 int32_t anchorNBits,
-                                 int64_t timeDiff,
-                                 int64_t heightDiff);
-
-uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params&);
-int32_t CalculateDifficultyDelta(const int32_t nBits, const double nPeriodTimeProportionConsumed, const bool isHardDiffRemoved);
-int32_t CalculateInterimDifficultyDelta(const int32_t nBits, const double nPeriodTimeProportionConsumed);
-uint16_t CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params&,
-                                   int64_t nTargetTimespan = 0, bool isInterimDAA = false);
-
-/** Check whether a block hash satisfies the proof-of-work requirement specified by nBits */
-bool CheckProofOfWork( const CBlockHeader& block, const Consensus::Params&);
-uint1024 gHash( const CBlockHeader& block, const Consensus::Params&);
+ASERTResult CalculateFACTORASERT(const FACTORASERTParams& params, int32_t anchorNBits,
+                                 int64_t timeDiff, int64_t heightDiff);
+int32_t CalculateDifficultyDelta(int32_t nBits, double periodTimeProportionConsumed, bool isHardDiffRemoved);
+int32_t CalculateInterimDifficultyDelta(int32_t nBits, double periodTimeProportionConsumed);
+uint16_t CalculateNextFACTORWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime,
+                                         const Consensus::Params& params, VersionBitsCache& versionbitscache,
+                                         int64_t nTargetTimespan = 0, bool isInterimDAA = false);
+uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* pblock,
+                             const Consensus::Params& params, VersionBitsCache& versionbitscache);
+bool IsASERTEnabled(const Consensus::Params& params, const CBlockIndex* pindexPrev,
+                    VersionBitsCache& versionbitscache);
 
 /**
- * ASERT caches a special block index for efficiency. If block indices are
- * freed then this needs to be called to ensure no dangling pointer when a new
- * block tree is created.
- * (this is temporary and will be removed after the ASERT anchor is deeply buried)
+ * Convert nBits value to target.
+ *
+ * @param[in] nBits     compact representation of the target
+ * @param[in] pow_limit PoW limit (consensus parameter)
+ *
+ * @return              the proof-of-work target or nullopt if the nBits value
+ *                      is invalid (due to overflow or exceeding pow_limit)
  */
-void ResetASERTAnchorBlockCache() noexcept;
+std::optional<arith_uint256> DeriveTarget(unsigned int nBits, uint256 pow_limit);
 
-bool IsASERTEnabled(const Consensus::Params &params,
-                    const CBlockIndex *pindexPrev);
+unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params&);
+unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params&);
 
-//Factoring pollar rho algorithm
-int rho( uint64_t &g, uint64_t n);
-int rho( mpz_t g, mpz_t n);
+/** Bitcoin hash-target checks are incompatible with FACTOR. */
+bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params&);
+bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Params&);
+
+/** FACTOR's factoring proof over the full 218-byte header. */
+uint1024 gHash(const CBlockHeader& block, const Consensus::Params& params);
+bool CheckProofOfWork(const CBlockHeader& block, const Consensus::Params& params);
+
+/**
+ * Return false if the proof-of-work requirement specified by new_nbits at a
+ * given height is not possible, given the proof-of-work on the prior block as
+ * specified by old_nbits.
+ *
+ * This function only checks that the new value is within a factor of 4 of the
+ * old value for blocks at the difficulty adjustment interval, and otherwise
+ * requires the values to be the same.
+ *
+ * Always returns true on networks where min difficulty blocks are allowed,
+ * such as regtest/testnet.
+ */
+bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits);
 
 #endif // BITCOIN_POW_H

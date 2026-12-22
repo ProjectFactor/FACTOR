@@ -1,229 +1,353 @@
-// Copyright (c) 2026 The FACTOR developers
+// Copyright (c) 2020-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <addresstype.h>
+#include <blockfilter.h>
+#include <chain.h>
+#include <chainparams.h>
+#include <coins.h>
+#include <common/args.h>
+#include <consensus/validation.h>
 #include <index/base.h>
+#include <index/blockfilterindex.h>
+#include <index/coinstatsindex.h>
+#include <index/txindex.h>
+#include <index/txospenderindex.h>
+#include <interfaces/chain.h>
+#include <kernel/types.h>
+#include <key.h>
+#include <node/context.h>
+#include <primitives/block.h>
+#include <script/script.h>
+#include <sync.h>
+#include <test/util/mining.h>
 #include <test/util/setup_common.h>
-#include <util/system.h>
-#include <util/time.h>
+#include <test/util/time.h>
+#include <test/util/validation.h>
+#include <tinyformat.h>
+#include <util/byte_units.h>
+#include <util/check.h>
+#include <util/fs.h>
 #include <validation.h>
-#include <validationinterface.h>
 
 #include <boost/test/unit_test.hpp>
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
+#include <functional>
+#include <future>
 #include <memory>
-#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
-namespace {
+using kernel::ChainstateRole;
 
-// Pause historical indexing after the local cursor has passed the last
-// committed locator. This makes a reorg during initial sync deterministic.
-class PausingIndex final : public BaseIndex
-{
-    class DB final : public BaseIndex::DB
-    {
-    public:
-        DB() : BaseIndex::DB(gArgs.GetDataDirNet() / "indexes" / "pausing", 1 << 20, true) {}
-    };
+using IndexFactory = std::function<std::unique_ptr<BaseIndex>(node::NodeContext&)>;
 
-    const std::unique_ptr<DB> m_db{std::make_unique<DB>()};
-    std::mutex m_mutex;
-    std::condition_variable m_cv;
-    bool m_paused{false};
-    bool m_release{false};
-    std::atomic<int> m_rewind_from{-1};
-    std::atomic<int> m_rewind_to{-1};
-
-    bool WriteBlock(const CBlock&, const CBlockIndex* block) override
-    {
-        if (block->nHeight == 95) {
-            std::unique_lock<std::mutex> lock(m_mutex);
-            m_paused = true;
-            m_cv.notify_all();
-            m_cv.wait(lock, [this] { return m_release; });
-        }
-        return true;
-    }
-
-    bool Rewind(const CBlockIndex* current_tip, const CBlockIndex* new_tip) override
-    {
-        m_rewind_from = current_tip->nHeight;
-        m_rewind_to = new_tip->nHeight;
-        return BaseIndex::Rewind(current_tip, new_tip);
-    }
-
-    BaseIndex::DB& GetDB() const override { return *m_db; }
-    const char* GetName() const override { return "pausing test index"; }
-
-public:
-    ~PausingIndex() override
-    {
-        Release();
-        Stop();
-    }
-
-    bool WaitForPause()
-    {
-        std::unique_lock<std::mutex> lock(m_mutex);
-        return m_cv.wait_for(lock, std::chrono::seconds{30}, [this] { return m_paused; });
-    }
-
-    void Release()
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_release = true;
-        m_cv.notify_all();
-    }
-
-    int RewindFrom() const { return m_rewind_from; }
-    int RewindTo() const { return m_rewind_to; }
-    const CBlockIndex* IndexedTip() { return CurrentIndex(); }
-
-    uint256 PersistedTip() const
-    {
-        CBlockLocator locator;
-        m_db->ReadBestBlock(locator);
-        return locator.IsNull() ? uint256::ZERO : locator.vHave.front();
-    }
+static const std::vector<std::pair<std::string, IndexFactory>> INDEX_FACTORIES{
+    {"coinstatsindex", [](node::NodeContext& node) -> std::unique_ptr<BaseIndex> {
+        return std::make_unique<CoinStatsIndex>(interfaces::MakeChain(node), /*n_cache_size=*/1_MiB); }},
+    {"txindex", [](node::NodeContext& node) -> std::unique_ptr<BaseIndex> {
+        return std::make_unique<TxIndex>(interfaces::MakeChain(node), /*n_cache_size=*/1_MiB); }},
+    {"txospenderindex", [](node::NodeContext& node) -> std::unique_ptr<BaseIndex> {
+        return std::make_unique<TxoSpenderIndex>(interfaces::MakeChain(node), /*n_cache_size=*/1_MiB); }},
+    {"blockfilterindex", [](node::NodeContext& node) -> std::unique_ptr<BaseIndex> {
+        return std::make_unique<BlockFilterIndex>(interfaces::MakeChain(node), BlockFilterType::BASIC, /*n_cache_size=*/1_MiB); }},
 };
 
-// A saved genesis locator is a valid starting point for a new index. The
-// restart check must inspect blocks after genesis, not require data at the
-// locator itself or stop before comparing the locator.
-class LocatorIndex final : public BaseIndex
+// Tests of generic BaseIndex functionality that is independent of which
+// concrete index is being used.
+BOOST_AUTO_TEST_SUITE(baseindex_tests)
+
+// Test that the index does not commit ahead of the chainstate's last
+// flushed block. If it did, a subsequent unclean shutdown would corrupt
+// the index, because during reverting it would require blocks that were
+// never flushed to disk.
+BOOST_FIXTURE_TEST_CASE(baseindex_no_commit_ahead_of_flush, TestChain100Setup)
 {
-    class DB final : public BaseIndex::DB
-    {
-    public:
-        DB() : BaseIndex::DB(gArgs.GetDataDirNet() / "indexes" / "locator-test", 1 << 20, true) {}
-    };
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    for (const auto& [index_name, make_index] : INDEX_FACTORIES) {
+        BOOST_TEST_INFO_SCOPE(index_name);
+        const int tip_height{WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip()->nHeight)};
+        auto sync_index = [&](bool do_flush, int expected_sync_height, int expected_commit_height) {
+            auto index{make_index(m_node)};
+            BOOST_REQUIRE(index->Init());
+            index->Sync();
+            if (do_flush) {
+                chainstate.ForceFlushStateToDisk();
+                m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
+            }
+            BOOST_CHECK_EQUAL(index->GetSummary().best_block_height, expected_sync_height);
+            index->Stop();
+            // Reload index to see which block data was actually committed.
+            BOOST_REQUIRE(index->Init());
+            BOOST_CHECK_EQUAL(index->GetSummary().best_block_height, expected_commit_height);
 
-    const std::unique_ptr<DB> m_db{std::make_unique<DB>()};
+            // Drain in-flight validation callbacks before destroying the index.
+            m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
+            // shutdown sequence (c.f. Shutdown() in init.cpp)
+            index->Stop();
+        };
 
-    BaseIndex::DB& GetDB() const override { return *m_db; }
-    const char* GetName() const override { return "locator test index"; }
+        // Part 1: Sync, then "crash" (stop without flushing). Models a node that
+        // started up, had its index catch up, but never flushed before going down.
+        // The end-of-sync Commit() runs at the chain tip but m_last_flushed_block
+        // is null, so it is skipped.
+        sync_index(false, tip_height, 0);
+
+        // Part 2: Restart cleanly. Sync, force a chainstate flush, and drain the
+        // validation queue so the index's ChainStateFlushed callback runs.
+        // Now m_last_flushed_block == tip and the index can commit.
+        sync_index(true, tip_height, tip_height);
+
+        // Part 3: Connect a new block on the chain without flushing
+        // (m_last_flushed_block stays at tip_height). For a real node this would
+        // happen in parallel with Sync(). Here we do it before Sync() to make the
+        // race state deterministic.
+        CreateAndProcessBlock({}, CScript() << OP_TRUE);
+        sync_index(false, tip_height + 1, tip_height);
+    }
+}
+
+// Test shutdown between BlockConnected and ChainStateFlushed notifications,
+// make sure index is not corrupted and reloads at the last committed height.
+BOOST_FIXTURE_TEST_CASE(index_unclean_shutdown, TestChain100Setup)
+{
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    const CChainParams& params = Params();
+    const int tip_height{WITH_LOCK(cs_main, return chainstate.m_chain.Height())};
+    chainstate.ForceFlushStateToDisk();
+    // Drain the notification before registering any index.
+    m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
+    for (const auto& [index_name, make_index] : INDEX_FACTORIES) {
+        BOOST_TEST_INFO_SCOPE(index_name);
+        {
+            auto index{make_index(m_node)};
+            BOOST_REQUIRE(index->Init());
+            index->Sync();
+            std::shared_ptr<const CBlock> new_block;
+            CBlockIndex* new_block_index = nullptr;
+            {
+                const CScript script_pub_key{CScript() << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG};
+                const CBlock block = this->CreateBlock({}, script_pub_key);
+
+                new_block = std::make_shared<CBlock>(block);
+
+                LOCK(cs_main);
+                BlockValidationState state;
+                BOOST_CHECK(CheckBlock(block, state, params.GetConsensus()));
+                BOOST_CHECK(m_node.chainman->AcceptBlock(new_block, state, &new_block_index, true, nullptr, nullptr, true));
+                CCoinsViewCache view(&chainstate.CoinsTip());
+                BOOST_CHECK(chainstate.ConnectBlock(block, state, new_block_index, view));
+            }
+            // Send block connected notification, then stop the index without
+            // sending a chainstate flushed notification. Prior to #24138, this
+            // would cause the index to be corrupted and fail to reload.
+            ValidationInterfaceTest::BlockConnected(ChainstateRole{}, *index, new_block, new_block_index);
+            index->Stop();
+        }
+
+        {
+            auto index{make_index(m_node)};
+            BOOST_REQUIRE(index->Init());
+            // Make sure the index reloads from the pre-crash commit.
+            BOOST_CHECK_EQUAL(index->GetSummary().best_block_height, tip_height);
+            BOOST_REQUIRE(index->StartBackgroundSync());
+            index->Stop();
+        }
+    }
+}
+
+class IndexReorgCrash : public BaseIndex
+{
+private:
+    FakeNodeClock& m_clock;
+    std::unique_ptr<BaseIndex::DB> m_db;
+    std::shared_future<void> m_blocker;
+    int m_blocking_height;
+    std::atomic<bool> m_blocked{false};
+    std::atomic<int> m_removed{0};
 
 public:
-    bool StoreLocator(const CBlockLocator& locator)
+    explicit IndexReorgCrash(std::unique_ptr<interfaces::Chain> chain, std::shared_future<void> blocker, int blocking_height, FakeNodeClock& clock)
+        : BaseIndex(std::move(chain), "test index", "testidx"), m_clock(clock), m_blocker(blocker), m_blocking_height(blocking_height)
+    {
+        const fs::path path = gArgs.GetDataDirNet() / "index";
+        fs::create_directories(path);
+        m_db = std::make_unique<BaseIndex::DB>(path / "db", /*n_cache_size=*/0, /*f_memory=*/true, /*f_wipe=*/false);
+    }
+
+    bool AllowPrune() const override { return false; }
+    BaseIndex::DB& GetDB() const override { return *m_db; }
+    bool Blocked() const { return m_blocked; }
+    int RemovedCount() const { return m_removed; }
+    void StoreLocator(const CBlockLocator& locator)
     {
         CDBBatch batch(*m_db);
         m_db->WriteBestBlock(batch, locator);
-        return m_db->WriteBatch(batch);
+        m_db->WriteBatch(batch);
     }
 
-    bool InitFromDB(CChainState& chainstate)
+    bool CustomAppend(const interfaces::BlockInfo& block) override
     {
-        m_chainstate = &chainstate;
-        return BaseIndex::Init();
+        // Simulate a delay so new blocks can get connected during the initial sync
+        if (block.height == m_blocking_height) {
+            m_blocked = true;
+            m_blocker.wait();
+        }
+
+        // Move mock time forward so the best index gets updated only when we are not at the blocking height
+        if (block.height == m_blocking_height - 1 || block.height > m_blocking_height) {
+            m_clock += 31s;
+        }
+
+        return true;
+    }
+
+    bool CustomRemove(const interfaces::BlockInfo&) override
+    {
+        ++m_removed;
+        return true;
     }
 };
 
-void CheckInitialSyncReorg(TestChain100Setup& setup, bool replacement)
+BOOST_FIXTURE_TEST_CASE(index_reorg_crash, TestChain100Setup)
 {
-    PausingIndex index;
-    BOOST_REQUIRE(index.Start(setup.m_node.chainman->ActiveChainstate()));
-    BOOST_REQUIRE(index.WaitForPause());
+    std::promise<void> promise;
+    std::shared_future<void> blocker(promise.get_future());
+    int blocking_height = WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip()->nHeight);
+
+    IndexReorgCrash index{interfaces::MakeChain(m_node), blocker, blocking_height, m_clock};
+    BOOST_REQUIRE(index.Init());
+    BOOST_REQUIRE(index.StartBackgroundSync());
+
+    auto func_wait_until = [&](int height, std::chrono::milliseconds timeout) {
+        auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (index.GetSummary().best_block_height < height) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                BOOST_FAIL(strprintf("Timeout waiting for index height %d (current: %d)", height, index.GetSummary().best_block_height));
+                return;
+            }
+            std::this_thread::sleep_for(100ms);
+        }
+    };
+
+    // Wait until the index is one block before the fork point
+    func_wait_until(blocking_height - 1, /*timeout=*/5s);
+
+    // Create a fork to trigger the reorg
+    std::vector<std::shared_ptr<CBlock>> fork;
+    const CBlockIndex* prev_tip = WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip()->pprev);
+    BOOST_REQUIRE(BuildChain(m_node, prev_tip, GetScriptForDestination(PKHash(GenerateRandomKey().GetPubKey())), 3, fork));
+
+    for (const auto& block : fork) {
+        BOOST_REQUIRE(m_node.chainman->ProcessNewBlock(block, /*force_processing=*/true, /*min_pow_checked=*/true, nullptr));
+    }
+
+    // The index thread is blocked and not done
     BOOST_CHECK(!index.GetSummary().synced);
 
-    CBlockIndex* invalidated;
-    {
-        LOCK(cs_main);
-        invalidated = setup.m_node.chainman->ActiveChain()[90];
-    }
-    BlockValidationState state;
-    BOOST_CHECK(setup.m_node.chainman->ActiveChainstate().InvalidateBlock(state, invalidated));
-    if (replacement) {
-        // Give the old cursor a successor on the new branch. The other case
-        // leaves the new chain shorter than the old indexed cursor.
-        setup.coinbaseKey.MakeNewKey(true);
-        setup.mineBlocks(1);
-    }
+    // Unblock the index thread so it can process the reorg
+    promise.set_value();
+    // Wait for the index to reach the new tip
+    func_wait_until(blocking_height + 2, 5s);
 
-    uint256 active_hash;
-    int active_height;
-    {
-        LOCK(cs_main);
-        const CBlockIndex* active_tip = setup.m_node.chainman->ActiveChain().Tip();
-        active_hash = active_tip->GetBlockHash();
-        active_height = active_tip->nHeight;
-    }
-    BOOST_CHECK_EQUAL(active_height, replacement ? 90 : 89);
-    index.Release();
-
-    const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds{30};
-    while ((!index.GetSummary().synced || index.PersistedTip() != active_hash) &&
-           std::chrono::steady_clock::now() < timeout) {
-        UninterruptibleSleep(std::chrono::milliseconds{10});
-    }
-    BOOST_REQUIRE(index.GetSummary().synced);
-    BOOST_REQUIRE(index.PersistedTip() == active_hash);
-    BOOST_CHECK_EQUAL(index.RewindFrom(), 95);
-    BOOST_CHECK_EQUAL(index.RewindTo(), 89);
-    BOOST_REQUIRE(index.IndexedTip());
-    BOOST_CHECK(index.IndexedTip()->GetBlockHash() == active_hash);
-
+    // Drain unused BlockConnected events, to avoid unsafe memory races during destruction
+    m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
+    // shutdown sequence (c.f. Shutdown() in init.cpp)
     index.Stop();
-    SyncWithValidationInterfaceQueue();
 }
 
-} // namespace
-
-BOOST_AUTO_TEST_SUITE(baseindex_tests)
-
-BOOST_FIXTURE_TEST_CASE(initial_sync_reorg_to_shorter_chain, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(index_reorg_to_shorter_chain_during_sync, TestChain100Setup)
 {
-    CheckInitialSyncReorg(*this, false);
-}
+    std::promise<void> promise;
+    std::shared_future<void> blocker(promise.get_future());
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    const int old_tip_height = WITH_LOCK(cs_main, return chainstate.m_chain.Height());
 
-BOOST_FIXTURE_TEST_CASE(initial_sync_reorg_to_replacement_branch, TestChain100Setup)
-{
-    CheckInitialSyncReorg(*this, true);
-}
+    IndexReorgCrash index{interfaces::MakeChain(m_node), blocker, old_tip_height, m_clock};
+    BOOST_REQUIRE(index.Init());
+    BOOST_REQUIRE(index.StartBackgroundSync());
 
-BOOST_FIXTURE_TEST_CASE(genesis_locator_accepts_complete_successor_data, TestChain100Setup)
-{
-    CBlockLocator locator;
-    {
-        LOCK(cs_main);
-        CChain& chain = m_node.chainman->ActiveChain();
-        locator = chain.GetLocator(chain.Genesis());
+    // Pause CustomAppend at the old tip, then invalidate six blocks. The
+    // indexed cursor will be beyond the shorter active tip when it resumes.
+    const auto pause_deadline = std::chrono::steady_clock::now() + 5s;
+    while (!index.Blocked() && std::chrono::steady_clock::now() < pause_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    if (!index.Blocked()) {
+        promise.set_value();
+        index.Stop();
+        BOOST_FAIL("Timed out waiting for index to pause at the old tip");
     }
 
-    LocatorIndex index;
-    BOOST_REQUIRE(index.StoreLocator(locator));
-    BOOST_CHECK(index.InitFromDB(m_node.chainman->ActiveChainstate()));
-    BOOST_CHECK(!index.GetSummary().synced);
-    BOOST_CHECK_EQUAL(index.GetSummary().best_block_height, 0);
+    CBlockIndex* first_removed = WITH_LOCK(cs_main, return chainstate.m_chain[old_tip_height - 5]);
+    BlockValidationState state;
+    const bool invalidated = chainstate.InvalidateBlock(state, first_removed);
+    const uint256 new_tip_hash = WITH_LOCK(cs_main, return chainstate.m_chain.Tip()->GetBlockHash());
+    promise.set_value();
+    BOOST_REQUIRE_MESSAGE(invalidated, state.ToString());
+
+    const auto sync_deadline = std::chrono::steady_clock::now() + 5s;
+    while (!index.GetSummary().synced && std::chrono::steady_clock::now() < sync_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    const IndexSummary summary = index.GetSummary();
+    BOOST_CHECK(summary.synced);
+    BOOST_CHECK_EQUAL(summary.best_block_height, old_tip_height - 6);
+    BOOST_CHECK(summary.best_block_hash == new_tip_hash);
+    BOOST_CHECK_EQUAL(index.RemovedCount(), 6);
+
+    m_node.chain->context()->validation_signals->SyncWithValidationInterfaceQueue();
+    index.Stop();
 }
 
-BOOST_FIXTURE_TEST_CASE(genesis_locator_rejects_missing_successor_data, TestChain100Setup)
+BOOST_FIXTURE_TEST_CASE(index_locator_checks_required_successor_data, TestChain100Setup)
 {
-    CBlockLocator locator;
-    CBlockIndex* successor;
-    uint32_t saved_status;
-    {
-        LOCK(cs_main);
-        CChain& chain = m_node.chainman->ActiveChain();
-        locator = chain.GetLocator(chain.Genesis());
-        successor = chain[1];
-        saved_status = successor->nStatus;
-    }
+    Chainstate& chainstate = Assert(m_node.chainman)->ActiveChainstate();
+    CBlockLocator genesis_locator;
+    genesis_locator.vHave.push_back(WITH_LOCK(cs_main, return chainstate.m_chain.Genesis()->GetBlockHash()));
+    std::promise<void> promise;
+    std::shared_future<void> blocker(promise.get_future());
 
-    LocatorIndex index;
-    BOOST_REQUIRE(index.StoreLocator(locator));
+    // A saved genesis locator is valid without genesis block data: indexing
+    // resumes at its successor, so only successor data is required.
+    CBlockIndex* genesis = WITH_LOCK(cs_main, return chainstate.m_chain.Genesis());
+    IndexReorgCrash complete{interfaces::MakeChain(m_node), blocker, /*blocking_height=*/100, m_clock};
+    complete.StoreLocator(genesis_locator);
+    uint32_t saved_genesis_status;
     {
         LOCK(cs_main);
+        saved_genesis_status = genesis->nStatus;
+        genesis->nStatus &= ~BLOCK_HAVE_DATA;
+    }
+    const bool complete_init = complete.Init();
+    {
+        LOCK(cs_main);
+        genesis->nStatus = saved_genesis_status;
+    }
+    BOOST_CHECK(complete_init);
+    complete.Stop();
+
+    CBlockIndex* successor = WITH_LOCK(cs_main, return chainstate.m_chain[1]);
+    IndexReorgCrash missing{interfaces::MakeChain(m_node), blocker, /*blocking_height=*/100, m_clock};
+    missing.StoreLocator(genesis_locator);
+    uint32_t saved_successor_status;
+    {
+        LOCK(cs_main);
+        saved_successor_status = successor->nStatus;
         successor->nStatus &= ~BLOCK_HAVE_DATA;
     }
-    const bool initialized = index.InitFromDB(m_node.chainman->ActiveChainstate());
+    const bool missing_init = missing.Init();
     {
         LOCK(cs_main);
-        successor->nStatus = saved_status;
+        successor->nStatus = saved_successor_status;
     }
-    BOOST_CHECK(!initialized);
+    BOOST_CHECK(!missing_init);
+    missing.Stop();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

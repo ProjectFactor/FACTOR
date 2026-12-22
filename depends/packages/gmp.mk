@@ -12,7 +12,7 @@ define $(package)_preprocess_cmds
 endef
 
 define $(package)_set_vars
-  $(package)_config_opts=--enable-cxx
+  $(package)_config_opts=--disable-shared --enable-static --enable-cxx
 endef
 
 define $(package)_config_cmds

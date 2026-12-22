@@ -1,21 +1,16 @@
-FACTOR Core on Windows
-======================
+FACTOR Core v32.1 integration
+============================
 
-FACTOR (formerly FACT0RN) is an independent factoring-proof-of-work blockchain
-with the Deadpool integer-factorization bounty mechanism and native FACT coin.
-It descends from Bitcoin Core v22.0 under the MIT license; Bitcoin binaries,
-chain data and support services are not FACTOR installation instructions.
+This source tree is a pre-release FACTOR port. Production daemon, wallet
+tool, and GUI startup are guarded until historical chain and wallet
+compatibility are validated. Its binaries are not an operational upgrade.
 
-Current FACTOR releases: https://github.com/ProjectFactor/FACTOR/releases
-Project knowledge: https://projectfactor.io/
+FACTOR is an independent UTXO chain with factoring proof of work, its own
+monetary rules, and Deadpool factorization bounties. FACT is the native coin.
 
-See ../INSTALL.md and build-windows.md for platform status and build context.
-The reviewed release assets were x86_64 Linux; a current Windows release/build
-was not verified. GUI builds are named factorn-qt.exe and the daemon factornd.exe.
-Do not infer artifact availability just from these build target names.
+For released software, read the release notes and verify artifacts at:
+https://github.com/ProjectFactor/FACTOR/releases
 
-The default Windows data directory is %APPDATA%\Factorn\ and configuration
-file is factorn.conf. Keep it separate from Bitcoin data. See files.md for
-wallet backups and JSON-RPC-interface.md for authentication and private access.
-Report FACTOR issues to https://github.com/ProjectFactor/FACTOR/issues;
-consult ../SECURITY.md before reporting vulnerabilities.
+The official project website is https://projectfactor.io/.
+Native Windows build and packaging status is documented in
+doc/build-windows-msvc.md in the source tree.

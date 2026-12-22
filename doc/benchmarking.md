@@ -1,31 +1,26 @@
-# Benchmarking FACTOR
-
-The binary/target is verified in [`src/Makefile.bench.include`](../src/Makefile.bench.include). Configure with `--enable-bench` when needed and build `make -C src bench/bench_factorn`. Node microbenchmarks do not measure complete integer-factorization mining. See [FACTOR benchmark provenance and measurement requirements](factor-benchmarks.md) for candidate screening, ECM, GNFS relations/s, end-to-end solve times, hardware and uncertainty. No benchmarks were run for this documentation review.
-
-The engineering notes below derive from Bitcoin Core; sample numbers and external Bitcoin profiling tools are historical references, not current FACTOR performance claims.
-
 Benchmarking
 ============
 
-FACTOR inherits Bitcoin Core's internal benchmarking framework, with benchmarks
+FACTOR inherits an internal benchmarking framework, with benchmarks
 for cryptographic algorithms (e.g. SHA1, SHA256, SHA512, RIPEMD160, Poly1305, ChaCha20), rolling bloom filter, coins selection,
 thread queue, wallet balance.
 
 Running
 ---------------------
 
-For benchmarking, you only need to compile `bench/bench_factorn`.  The bench runner
-warns if you configure with `--enable-debug`, but consider if building without
+For benchmarking, you only need to compile `bench_factorn`. The bench runner
+warns if you configure with `-DCMAKE_BUILD_TYPE=Debug`, but consider if building without
 it will impact the benchmark(s) you are interested in by unlatching log printers
 and lock analysis.
 
-    make -C src bench/bench_factorn
+    cmake -B build -DBUILD_BENCH=ON
+    cmake --build build -t bench_factorn
 
-After compiling FACTOR with benchmarks enabled, the benchmarks can be run with:
+After compiling FACTOR, run the benchmarks with:
 
-    src/bench/bench_factorn
+    build/bin/bench_factorn
 
-Historical upstream illustrative output (not measurements of this checkout):
+This inherited sample shows the output format. Its numbers are not FACTOR measurements:
 ```
 |               ns/op |                op/s |    err% |     total | benchmark
 |--------------------:|--------------------:|--------:|----------:|:----------
@@ -45,23 +40,38 @@ Historical upstream illustrative output (not measurements of this checkout):
 Help
 ---------------------
 
-    src/bench/bench_factorn -?
+    build/bin/bench_factorn -h
 
 To print the various options, like listing the benchmarks without running them
 or using a regex filter to only run certain benchmarks.
 
 Notes
 ---------------------
-More benchmarks are needed for, in no particular order:
-- Script Validation
-- Coins database
-- Memory pool
-- Cuckoo Cache
-- P2P throughput
+
+Benchmarks help with monitoring for performance regressions and can act as a
+scope for future performance improvements. They should cover components that
+impact performance critical functions of the system. Functions are performance
+critical if their performance impacts users and the cost associated with a
+degradation in performance is high. A non-exhaustive list:
+
+- Initial block download (Cost: slow IBD results in full node operation being
+  less accessible)
+- Block template creation (Cost: slow block template creation may result in
+  lower fee revenue for miners)
+- Block propagation (Cost: slow block propagation may increase the rate of
+  orphaned blocks and mining centralization)
+
+A change aiming to improve the performance may be rejected when a clear
+end-to-end performance improvement cannot be demonstrated. The change might
+also be rejected if the code bloat or review/maintenance burden is too high to
+justify the improvement.
+
+Benchmarks are ill-suited for testing denial-of-service issues as they are
+restricted to the same input set (introducing bias). [Fuzz
+tests](/doc/fuzzing.md) are better suited for this purpose, as they are
+specifically aimed at exploring the possible input space.
 
 Going Further
 --------------------
 
-To monitor Bitcoin Core performance more in depth (like reindex or IBD): https://github.com/chaincodelabs/bitcoinperf
-
-To generate Flame Graphs for Bitcoin Core: https://github.com/eklitzke/bitcoin/blob/flamegraphs/doc/flamegraphs.md
+For upstream Bitcoin Core performance studies (such as reindex or IBD), see https://github.com/bitcoin-dev-tools/benchcoin.

@@ -1,48 +1,22 @@
-Repository Tools
----------------------
+# FACTOR contributed tools
 
-### [Developer tools](/contrib/devtools) ###
-Specific tools for developers working on this repository.
-Additional tools, including the `github-merge.py` script, are available in the [maintainer-tools](https://github.com/bitcoin-core/bitcoin-maintainer-tools) repository.
+These tools include code inherited from Bitcoin Core. Review each tool's
+network assumptions before using it with FACTOR. The v32 integration is
+guarded against production node startup and is not a release.
 
-### [Verify-Commits](/contrib/verify-commits) ###
-Tool to verify that every merge commit was signed by a developer using the `github-merge.py` script.
+| Area | Use |
+| --- | --- |
+| [Developer tools](devtools/README.md) | Repository maintenance and generated documentation |
+| [Service templates](init/README.md) | FACTOR daemon packaging examples |
+| [Completions](completions/README.md) | Bash and fish command completions for FACTOR binaries |
+| [QoS](qos/README.md) | Linux P2P traffic shaping example, defaulting to mainnet port 30030 |
+| [ASMap](asmap/README.md) | Encode and compare network AS maps |
+| [Linearize](linearize/README.md) | FACTOR block linearization tooling |
+| [MacDeploy](macdeploy/README.md) | macOS packaging helpers |
+| [UTXO to SQLite](utxo-tools/utxo_to_sqlite.py) | Convert a FACTOR UTXO snapshot to SQLite |
+| [Signet](signet/README.md) | Bitcoin-only tools unavailable on FACTOR |
 
-### [Linearize](/contrib/linearize) ###
-Construct a linear, no-fork, best version of the blockchain.
-
-### [Qos](/contrib/qos) ###
-
-A Linux bash script that will set up traffic control (tc) to limit the outgoing bandwidth for connections to the Bitcoin network. This means one can have an always-on bitcoind instance running, and another local bitcoind/bitcoin-qt instance which connects to this node and receives blocks from it.
-
-### [Seeds](/contrib/seeds) ###
-Utility to generate the pnSeed[] array that is compiled into the client.
-
-Build Tools and Keys
----------------------
-
-### Packaging ###
-The [Debian](/contrib/debian) subfolder contains the copyright file.
-
-All other packaging related files can be found in the [bitcoin-core/packaging](https://github.com/bitcoin-core/packaging) repository.
-
-### [Gitian-descriptors](/contrib/gitian-descriptors) ###
-Files used during the gitian build process. For more information about gitian, see the [the Bitcoin Core documentation repository](https://github.com/bitcoin-core/docs).
-
-### [Builder keys](/contrib/builder-keys)
-PGP keys used for signing Bitcoin Core [release](/doc/release-process.md) results.
-
-### [MacDeploy](/contrib/macdeploy) ###
-Scripts and notes for Mac builds.
-
-### [Gitian-build](/contrib/gitian-build.py) ###
-Script for running full Gitian builds.
-
-Test and Verify Tools
----------------------
-
-### [TestGen](/contrib/testgen) ###
-Utilities to generate test vectors for the data-driven Bitcoin tests.
-
-### [Verify Binaries](/contrib/verifybinaries) ###
-This script attempts to download and verify the signature file SHA256SUMS.asc from bitcoin.org.
+The inherited `verify-binaries` and `verify-commits` directories reflect
+Bitcoin Core's signing infrastructure. They are not FACTOR release
+verification instructions. The [release gates](../doc/release-process.md)
+describe what must be validated before publication.

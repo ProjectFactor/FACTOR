@@ -1,0 +1,37 @@
+{
+  "chain": "main",
+  "test_chain": false,
+  "genesis": "79cb40f8075b0e3dc2bc468c5ce2a7acbe0afd36c6c3d3a134ea692edac7de49",
+  "subsidy": "factor bit length of the submitted block header",
+  "pow": {
+    "kind": "factorization",
+    "asert_minimum_nbits": 32,
+    "asert_maximum_nbits": 1022,
+    "minimum_difficulty_nbits": 230,
+    "hash_rounds": 1,
+    "miller_rabin_rounds": 50,
+    "target_spacing": 1800,
+    "difficulty_retarget_interval": 672,
+    "asert_half_life": 172800,
+    "mindiff_blocks": false
+  },
+  "net": {
+    "default_port": 30030,
+    "magic": "cafecafe",
+    "dns_seeds": [
+      "sn0.projectfactor.io",
+      "sn1.projectfactor.io",
+      "sn2.projectfactor.io",
+      "sn3.projectfactor.io",
+      "sn4.projectfactor.io",
+      "sn5.projectfactor.io",
+      "sn6.projectfactor.io",
+      "sn7.projectfactor.io",
+      "sn8.projectfactor.io",
+      "sn9.projectfactor.io"
+    ]
+  },
+  "addresses": {
+    "bech32_hrp": "fact"
+  }
+}

@@ -1,11 +1,3 @@
-# FACTOR DNS seed context
-
-Mainnet [`chainparams.cpp`](../src/chainparams.cpp) lists `sn0.projectfactor.io` through `sn9.projectfactor.io` and fixed seed data. These are bootstrap hints, not consensus authorities or a guarantee of current DNS/service health. Nodes validate received chains independently. Mainnet P2P defaults to 30030; do not seed Bitcoin nodes into FACTOR.
-
-The operator expectations below derive from Bitcoin Core and remain useful reference principles for host security, fair selection and disclosure of exceptional filtering. They are not evidence of a formally approved FACTOR seed-operator policy or of all listed seeds being independently operated. Maintainers should confirm operational responsibilities separately.
-
-## Upstream operator expectations
-
 Expectations for DNS Seed operators
 ====================================
 
@@ -52,7 +44,7 @@ related to the DNS seed operation.
 If these expectations cannot be satisfied the operator should
 discontinue providing services and contact the active Bitcoin
 Core development team as well as posting on
-[bitcoin-dev](https://lists.linuxfoundation.org/mailman/listinfo/bitcoin-dev).
+[bitcoin-dev](https://groups.google.com/g/bitcoindev).
 
 Behavior outside of these expectations may be reasonable in some
 situations but should be discussed in public in advance.

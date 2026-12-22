@@ -4,6 +4,8 @@ IFaaS is FACTOR's implemented on-chain bounty mechanism for requester-selected i
 
 Reviewed source: [`e224c5277`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chainparams.cpp), version fields 6.0.43; documentation review December 2, 2026. This is a descriptive engineering reference. The applicable implementation and validated chain state determine active behavior; release publication alone does not prove activation.
 
+**Port status:** This page records the cited FACTOR v22-derived rule or service review. The checked-out v32.1 integration is guarded and pre-release; follow [its audit](factor-v32-release-audit.md) and current source for port-specific behavior. No v32 network activation is implied.
+
 ## Participants and lifecycle
 
 1. **Fund:** a requester chooses integer `N` and creates a bounty output. Other participants can add independent outputs for the same serialized integer; the `deadpoolid` groups them.
@@ -14,7 +16,7 @@ The [Deadpool reference](factor-deadpool.md) specifies script shapes, commitment
 
 ## Relationship to mining
 
-A mining integer is derived from block data and must satisfy balanced-factor/probable-primality and offset rules. An IFaaS integer is chosen by requesters and its claim checks nontrivial divisibility, without requiring prime or equal-sized factors. It need not be a semiprime. Publishing a bounty neither mines a block nor forces miners to solve it.
+A mining integer is derived from block data and must satisfy submitted-factor size, probable-primality and offset rules. The cofactor can have a different bit length. An IFaaS integer is chosen by requesters and its claim checks nontrivial divisibility, without requiring prime or equal-sized factors. It need not be a semiprime. Publishing a bounty neither mines a block nor forces miners to solve it.
 
 Bounty value is an offered incentive, not measured computational difficulty. Solvers consider compute costs, probability of success, competition, burn, fees and the claim window. Participants may add funds voluntarily; there is no automatic bounty repricing or guarantee of a solution or payout to every solver.
 

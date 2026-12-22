@@ -1,5 +1,9 @@
 # Changelog
 
+The Bitcoin Core v32.1 integration is a guarded pre-release branch. Its
+[integration audit](doc/factor-v32-release-audit.md) records port changes and
+validation; the entries below are the historical FACTOR v22-derived record.
+
 Material FACTOR milestones, reviewed December 2, 2026. Publication dates below are GitHub release timestamps in UTC, not consensus activation dates. The latest published release returned by GitHub was v6.0.43. See [full provenance](doc/factor-history.md), [release index](doc/release-notes.md) and [official history](https://projectfactor.io/knowledge/history.md).
 
 ## Unreleased source after v6.0.43

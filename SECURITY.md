@@ -1,17 +1,42 @@
 # FACTOR security guidance
 
-FACTOR security scope includes consensus and chain selection, proof verification, monetary rules, Deadpool commitments and claims, networking, RPC, wallets and key handling. This repository descends from Bitcoin Core, but Bitcoin Core's contacts, keys and support lifecycle are not FACTOR disclosure channels or commitments.
+FACTOR security scope includes consensus, factoring proof verification,
+monetary rules, Deadpool commitments and claims, networking, RPC, wallets,
+and key handling. Bitcoin Core's security contacts, encryption keys, and
+support lifecycle do not apply to FACTOR.
 
 ## Private disclosure
 
-On December 2, 2026 the public GitHub API endpoint for this repository's private vulnerability reporting returned `enabled: false`. See the [security page](https://github.com/ProjectFactor/FACTOR/security) for current status and [advisories](https://github.com/ProjectFactor/FACTOR/security/advisories) for any published project notices. A link to those pages does not imply that reporting is enabled or that an advisory has been issued.
+On December 2, 2026, this repository's GitHub private vulnerability
+reporting endpoint returned `enabled: false`. Check the [FACTOR security
+page](https://github.com/ProjectFactor/FACTOR/security) for its current status
+and the [advisories](https://github.com/ProjectFactor/FACTOR/security/advisories)
+for published notices. Neither link by itself confirms that private reporting
+is available.
 
-No dedicated confidential FACTOR security address, approved encryption key or response-time commitment was verified during this review. The historical general project address is not evidence of such a channel. Maintainers need to enable GitHub private reporting or publish and authenticate an approved private disclosure contact.
+No dedicated confidential FACTOR security address, approved encryption key,
+or response-time commitment has been verified. Until a private channel is
+confirmed, use the [official website](https://projectfactor.io/) to request
+a confidential reporting route **without sending vulnerability details**.
+Do not publish exploits, private keys, wallet files, RPC credentials, or
+sensitive logs in public issues, discussions, or chat.
 
-Until a private route is confirmed, use the [official website](https://projectfactor.io/) to request a confidential reporting route **without sending vulnerability details**. Do not publish exploits, private keys, wallet files, RPC credentials or sensitive logs in issues, discussions or chat. Once a route is verified, privately provide the affected revision/network, impact, prerequisites, minimal reproduction and proposed mitigation. Coordinate disclosure with maintainers; no response SLA is promised here.
+Once a private route is verified, provide the affected revision and network,
+impact, prerequisites, a minimal reproduction, and a proposed mitigation.
+Coordinate disclosure with the maintainers.
 
 ## Versions and operational precautions
 
-[Release history](https://github.com/ProjectFactor/FACTOR/releases) identifies published software, not an approved supported-version matrix. Maintainers have not established such a matrix in the evidence reviewed; do not infer that old releases remain supported. Compare release notes and applicable consensus requirements before choosing a version.
+[FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases) identify
+published software, but do not establish a supported-version matrix. Read
+the applicable release notes and consensus requirements before choosing a
+version. This v32.1 integration tree is pre-release: production startup is
+guarded, and validation binaries require isolated disposable data.
 
-Protect wallet backups and credentials, keep authenticated [RPC](doc/JSON-RPC-interface.md) off the public Internet, and distinguish the validation announcement database from discovery indexes when integrating [Deadpool](doc/factor-deadpool.md). For node integration context see the [official developer reference](https://projectfactor.io/knowledge/developer-reference.md).
+The planned support policy ends critical security fixes for v22 on the actual
+v32 release date. No v32 release date has been set; the policy does not mean
+that v22 support has already ended.
+
+Protect wallet backups and credentials. Keep authenticated RPC off the
+public Internet. See the [official developer reference](https://projectfactor.io/knowledge/developer-reference.md)
+for FACTOR integration context.

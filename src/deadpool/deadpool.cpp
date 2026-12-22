@@ -8,7 +8,7 @@
 #include <crypto/sha256.h>
 #include <script/bignum.h>
 #include <script/script.h>
-#include <script/standard.h>
+#include <script/solver.h>
 
 #include <cstdint>
 #include <unordered_set>
@@ -27,6 +27,7 @@ uint256 CAnnounce::NHash() const
 
 bool CAnnounce::ReadN(std::vector<unsigned char> &n) const
 {
+  if (out.scriptPubKey.size() < 35) return false;
   CScript::const_iterator it = out.scriptPubKey.begin()+34;
   opcodetype opcode;
   return (out.scriptPubKey.GetOp(it, opcode, n) && n.size() <= MAX_SCRIPT_ELEMENT_SIZE);
@@ -35,10 +36,11 @@ bool CAnnounce::ReadN(std::vector<unsigned char> &n) const
 /** Returns the contents of scriptPubKey position 2 to 34 */
 uint256 CAnnounce::ClaimHash() const
 {
+    if (out.scriptPubKey.size() < 34) return uint256::ZERO;
     CScript::const_iterator it = out.scriptPubKey.begin()+1;
     std::vector<uint8_t> claimHash;
     opcodetype opcode;
-    out.scriptPubKey.GetOp(it, opcode, claimHash);
+    if (!out.scriptPubKey.GetOp(it, opcode, claimHash) || claimHash.size() != 32) return uint256::ZERO;
     return uint256(claimHash);
 }
 
@@ -116,6 +118,7 @@ uint256 GetClaimHashFromScriptSig(const CTxIn& txin) {
 }
 
 CScriptBignum GetSolutionFromScriptSig(const CTxIn& txin) {
+    if (txin.scriptSig.size() < 34) return CScriptBignum(std::vector<unsigned char>{});
     CScript::const_iterator it = txin.scriptSig.begin()+33;
     opcodetype opcode;
     std::vector<unsigned char> secondPushdata;
@@ -148,7 +151,7 @@ bool CheckDeadpoolInteger(const std::vector<uint8_t>& dataN, bool fCheckEncoding
 {
     // zero bytes is invalid
     if (dataN.size() == 0) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-zero");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-zero");
     }
 
     CScriptBignum n(dataN);
@@ -156,27 +159,27 @@ bool CheckDeadpoolInteger(const std::vector<uint8_t>& dataN, bool fCheckEncoding
 
     // Must have a valid internal state
     if (!n.IsValid()) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-invalid-number");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-invalid-number");
     }
 
     // cannot be 0 or 1
     if (n == 0 || n == 1) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-zero");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-zero");
     }
 
     // cannot be negative
     if (n.sign()) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-negative");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-negative");
     }
 
     // cannot be under 160 bits
     if (bitsz < 160) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-too-small");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-too-small");
     }
 
     // cannot be over 4159 bits (520 max script element byte size (*8 = 4160) minus the signing bit (=4159))
     if (bitsz > (520 * 8) - 1) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-too-large");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-too-large");
     }
 
     // We don't need to check encoding if we've constructed the number from a CScriptBignum
@@ -188,12 +191,12 @@ bool CheckDeadpoolInteger(const std::vector<uint8_t>& dataN, bool fCheckEncoding
 
     // if the given byte vector has a different size, fail early (cheaper)
     if (dataN.size() != canonicalN.size()) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-non-canonical-size");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-non-canonical-size");
     }
 
     // byte vector data must match exactly with the gmp LE encoded byte array
     if (dataN != canonicalN) {
-        return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, "bad-bigint-non-canonical");
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-bigint-non-canonical");
     }
 
     return true;
@@ -214,8 +217,15 @@ bool CheckTxOutDeadpoolIntegers(const CTxOut& txout, TxValidationState& state)
     if (type == TxoutType::DEADPOOL_ENTRY) {
         GetEntryN(txout, entry_n);
     } else if (type == TxoutType::DEADPOOL_ANNOUNCE) {
+        // v22 reads N at fixed byte 34, even for alternate claim-hash pushes.
+        // Keep that parsing behavior while avoiding an out-of-range iterator.
+        if (txout.scriptPubKey.size() < 35) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-announcement");
+        }
         CAnnounce ann = CAnnounce(txout, 0); // use dummy height
-        ann.ReadN(entry_n);
+        if (!ann.ReadN(entry_n)) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-announcement");
+        }
     } else {
         return true;
     }

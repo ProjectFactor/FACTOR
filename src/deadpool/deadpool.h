@@ -2,11 +2,11 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef FACTORN_DEADPOOL_H
-#define FACTORN_DEADPOOL_H
+#ifndef FACTOR_DEADPOOL_DEADPOOL_H
+#define FACTOR_DEADPOOL_DEADPOOL_H
 
 #include <coins.h>                  // for Coin
-#include <util/hasher.h>            // for SaltedTxidHasher
+#include <util/hasher.h>            // for SaltedUint256Hasher
 #include <primitives/transaction.h> // for CTxOut, COutPoint, CTransaction
 #include <uint256.h>
 
@@ -18,7 +18,7 @@
 class TxValidationState;
 class CScriptBignum;
 
-typedef std::unordered_set<uint256, SaltedTxidHasher> UniqueDeadpoolIds;
+typedef std::unordered_set<uint256, SaltedUint256Hasher> UniqueDeadpoolIds;
 
 /** Helper class for deadpool announcements, extends Coin */
 class CAnnounce : public Coin
@@ -109,4 +109,4 @@ bool CheckDeadpoolInteger(const CScriptBignum& n, TxValidationState& state);
 /** Consensus checks for deadpool integers (size, canonical encoding) on a TxOut*/
 bool CheckTxOutDeadpoolIntegers(const CTxOut& txout, TxValidationState& state);
 
-#endif //FACTORN_DEADPOOL_H
+#endif // FACTOR_DEADPOOL_DEADPOOL_H

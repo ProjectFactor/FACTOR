@@ -1,11 +1,12 @@
-// Copyright (c) 2019-2020 The Bitcoin Core developers
+// Copyright (c) 2019-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include <amount.h>
 #include <arith_uint256.h>
-#include <clientversion.h>
+#include <common/args.h>
+#include <common/system.h>
 #include <compressor.h>
+#include <consensus/amount.h>
 #include <consensus/merkle.h>
 #include <core_io.h>
 #include <crypto/common.h>
@@ -13,38 +14,39 @@
 #include <key_io.h>
 #include <memusage.h>
 #include <netbase.h>
+#include <policy/policy.h>
 #include <policy/settings.h>
-#include <pow.h>
 #include <protocol.h>
 #include <pubkey.h>
-#include <script/standard.h>
+#include <script/script.h>
 #include <serialize.h>
 #include <streams.h>
 #include <test/fuzz/FuzzedDataProvider.h>
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
 #include <uint256.h>
+#include <univalue.h>
+#include <util/chaintype.h>
 #include <util/check.h>
 #include <util/moneystr.h>
+#include <util/overflow.h>
 #include <util/strencodings.h>
 #include <util/string.h>
-#include <util/system.h>
-#include <util/time.h>
-#include <version.h>
 
 #include <cassert>
 #include <chrono>
-#include <ctime>
 #include <limits>
 #include <set>
 #include <vector>
 
+using util::ToString;
+
 void initialize_integer()
 {
-    SelectParams(CBaseChainParams::REGTEST);
+    SelectParams(ChainType::REGTEST);
 }
 
-FUZZ_TARGET_INIT(integer, initialize_integer)
+FUZZ_TARGET(integer, .init = initialize_integer)
 {
     if (buffer.size() < sizeof(uint256) + sizeof(uint160)) {
         return;
@@ -60,52 +62,46 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
     const int16_t i16 = fuzzed_data_provider.ConsumeIntegral<int16_t>();
     const uint8_t u8 = fuzzed_data_provider.ConsumeIntegral<uint8_t>();
     const int8_t i8 = fuzzed_data_provider.ConsumeIntegral<int8_t>();
-    // We cannot assume a specific value of std::is_signed<char>::value:
+    // We cannot assume a specific value of std::is_signed_v<char>:
     // ConsumeIntegral<char>() instead of casting from {u,}int8_t.
     const char ch = fuzzed_data_provider.ConsumeIntegral<char>();
     const bool b = fuzzed_data_provider.ConsumeBool();
+    const uint64_t u64_2{fuzzed_data_provider.ConsumeIntegral<uint64_t>()};
 
-    //const Consensus::Params& consensus_params = Params().GetConsensus();
-
-    //Replace by equivalent for the FACTor blokcchian
-    //(void)CheckProofOfWork(u256, u32, consensus_params);
-
-    uint64_t compressed_money_amount;
+    // FACTOR proof of work consumes the full header and is fuzzed in pow.cpp.
     if (u64 <= static_cast<uint64_t>(MAX_MONEY)) {
-        const CAmount money_amount = static_cast<CAmount>(u64);
-        CDataStream stream(SER_DISK, CLIENT_VERSION);
-        stream << Using<AmountCompression>(money_amount);
-        CAmount roundtrip_amount{-1};
-        stream >> Using<AmountCompression>(roundtrip_amount);
-        assert(roundtrip_amount == money_amount);
-        if (TryCompressAmount(u64, compressed_money_amount)) {
-            assert(u64 == DecompressAmount(compressed_money_amount));
-        }
-    } else {
-        assert(!TryCompressAmount(u64, compressed_money_amount));
+        // FACTOR amounts above the legacy compressor's range use an extended
+        // on-disk encoding. Exercise the complete serializer, not just codes
+        // that fit in a uint64_t.
+        const CAmount amount{static_cast<CAmount>(u64)};
+        DataStream encoded{};
+        encoded << Using<AmountCompression>(amount);
+        CAmount decoded{-1};
+        encoded >> Using<AmountCompression>(decoded);
+        assert(decoded == amount);
     }
-    static const uint256 u256_min(uint256S("0000000000000000000000000000000000000000000000000000000000000000"));
-    static const uint256 u256_max(uint256S("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"));
-    const std::vector<uint256> v256{u256, u256_min, u256_max};
-    (void)ComputeMerkleRoot(v256);
-    (void)CountBits(u64);
+    uint64_t compressed_money_amount;
+    if (TryCompressAmount(u64, compressed_money_amount)) {
+        assert(u64 == DecompressAmount(compressed_money_amount));
+        assert(compressed_money_amount == CompressAmount(u64));
+    }
     uint64_t decompressed_money_amount;
     if (TryDecompressAmount(u64, decompressed_money_amount)) {
-        assert(CompressAmount(decompressed_money_amount) == u64);
+        uint64_t roundtrip_code;
+        assert(TryCompressAmount(decompressed_money_amount, roundtrip_code));
+        assert(roundtrip_code == u64);
     }
-    (void)FormatISO8601Date(i64);
-    (void)FormatISO8601DateTime(i64);
+    constexpr uint256 u256_min{"0000000000000000000000000000000000000000000000000000000000000000"};
+    constexpr uint256 u256_max{"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+    std::vector v256{u256, u256_min, u256_max};
+    (void)ComputeMerkleRoot(std::move(v256));
     {
-        int64_t parsed_money;
-        if (ParseMoney(FormatMoney(i64), parsed_money)) {
-            assert(parsed_money == i64);
+        if (std::optional<CAmount> parsed = ParseMoney(FormatMoney(i64))) {
+            assert(parsed.value() == i64);
         }
     }
     (void)GetSizeOfCompactSize(u64);
     (void)GetSpecialScriptSize(u32);
-    if (!MultiplicationOverflow(i64, static_cast<int64_t>(::nBytesPerSigOp)) && !AdditionOverflow(i64 * ::nBytesPerSigOp, static_cast<int64_t>(4))) {
-        (void)GetVirtualTransactionSize(i64, i64);
-    }
     if (!MultiplicationOverflow(i64, static_cast<int64_t>(u32)) && !AdditionOverflow(i64, static_cast<int64_t>(4)) && !AdditionOverflow(i64 * u32, static_cast<int64_t>(4))) {
         (void)GetVirtualTransactionSize(i64, i64, u32);
     }
@@ -134,14 +130,53 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
     }
     (void)MillisToTimeval(i64);
     (void)SighashToStr(uch);
-    (void)SipHashUint256(u64, u64, u256);
-    (void)SipHashUint256Extra(u64, u64, u256, u32);
+    {
+        CSipHasher hasher{u64, u64_2};
+        const PresaltedSipHasher presalted_hasher{u64, u64_2};
+        hasher.Write(u256);
+        assert(presalted_hasher(u256) == hasher.Finalize());
+        uint8_t extra[4]{};
+        WriteLE32(extra, u32);
+        hasher.Write(extra);
+        assert(presalted_hasher(u256, u32) == hasher.Finalize());
+    }
+    {
+        const uint64_t data0{u160.GetUint64(0)}, data1{u160.GetUint64(1)};
+        SipHasher13UJ hasher{u64, u64_2};
+        const SipHasher13UJ fixed_hasher{u64, u64_2};
+        hasher.WriteJumbo(u256);
+        assert(fixed_hasher.Hash(u256) == hasher.Finalize());
+        hasher.Write(data0);
+        assert(fixed_hasher.Hash(u256, data0) == hasher.Finalize());
+
+        SipHasher13UJ reference{u64, u64_2};
+        SipHasher13UJ mixed{u64, u64_2};
+        reference.WriteJumbo(u256);
+        mixed.WriteJumbo(u256);
+
+        const auto write_normal{[](SipHasher13UJ& hasher, uint64_t data, bool as_jumbo) {
+            if (as_jumbo) {
+                uint256 data256{};
+                WriteLE64(data256.data(), data);
+                hasher.WriteJumbo(data256);
+            } else {
+                hasher.Write(data);
+            }
+        }};
+
+        reference.Write(data0).Write(data1);
+        write_normal(mixed, data0, b);
+        write_normal(mixed, data1, u8 & 1);
+        assert(mixed.Finalize() == reference.Finalize());
+
+        reference.WriteJumbo(u256).Write(data0);
+        assert(mixed.Hash(u256, data0) == reference.Finalize());
+    }
     (void)ToLower(ch);
     (void)ToUpper(ch);
     {
-        int64_t parsed_money;
-        if (ParseMoney(ValueFromAmount(i64).getValStr(), parsed_money)) {
-            assert(parsed_money == i64);
+        if (std::optional<CAmount> parsed = ParseMoney(ValueFromAmount(i64).getValStr())) {
+            assert(parsed.value() == i64);
         }
     }
     if (i32 >= 0 && i32 <= 16) {
@@ -157,7 +192,7 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
 
     const arith_uint256 au256 = UintToArith256(u256);
     assert(ArithToUint256(au256) == u256);
-    assert(uint256S(au256.GetHex()) == u256);
+    assert(uint256::FromHex(au256.GetHex()).value() == u256);
     (void)au256.bits();
     (void)au256.GetCompact(/* fNegative= */ false);
     (void)au256.GetCompact(/* fNegative= */ true);
@@ -171,7 +206,7 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
     const CScriptID script_id{u160};
 
     {
-        CDataStream stream(SER_NETWORK, INIT_PROTO_VERSION);
+        DataStream stream{};
 
         uint256 deserialized_u256;
         stream << u256;
@@ -223,11 +258,6 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
         stream >> deserialized_i8;
         assert(i8 == deserialized_i8 && stream.empty());
 
-        char deserialized_ch;
-        stream << ch;
-        stream >> deserialized_ch;
-        assert(ch == deserialized_ch && stream.empty());
-
         bool deserialized_b;
         stream << b;
         stream >> deserialized_b;
@@ -236,12 +266,11 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
 
     {
         const ServiceFlags service_flags = (ServiceFlags)u64;
-        (void)HasAllDesirableServiceFlags(service_flags);
         (void)MayHaveUsefulAddressDB(service_flags);
     }
 
     {
-        CDataStream stream(SER_NETWORK, INIT_PROTO_VERSION);
+        DataStream stream{};
 
         ser_writedata64(stream, u64);
         const uint64_t deserialized_u64 = ser_readdata64(stream);
@@ -259,17 +288,13 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
         const uint16_t deserialized_u16 = ser_readdata16(stream);
         assert(u16 == deserialized_u16 && stream.empty());
 
-        ser_writedata16be(stream, u16);
-        const uint16_t deserialized_u16be = ser_readdata16be(stream);
-        assert(u16 == deserialized_u16be && stream.empty());
-
         ser_writedata8(stream, u8);
         const uint8_t deserialized_u8 = ser_readdata8(stream);
         assert(u8 == deserialized_u8 && stream.empty());
     }
 
     {
-        CDataStream stream(SER_NETWORK, INIT_PROTO_VERSION);
+        DataStream stream{};
 
         WriteCompactSize(stream, u64);
         try {
@@ -277,10 +302,5 @@ FUZZ_TARGET_INIT(integer, initialize_integer)
             assert(u64 == deserialized_u64 && stream.empty());
         } catch (const std::ios_base::failure&) {
         }
-    }
-
-    try {
-        CHECK_NONFATAL(b);
-    } catch (const NonFatalCheckError&) {
     }
 }

@@ -1,5 +1,11 @@
-### QoS (Quality of service) ###
+# FACTOR QoS example
 
-This is a Linux bash script that will set up tc to limit the outgoing bandwidth for connections to the Bitcoin network. It limits outbound TCP traffic with a source or destination port of 8333, but not if the destination IP is within a LAN.
+[`tc.sh`](tc.sh) is an inherited Linux traffic shaping example. It marks
+outbound P2P TCP traffic outside the configured LAN and limits the marked
+traffic with `tc`. The default `P2P_PORT` is FACTOR mainnet's 30030; set it
+to 42069 for FACTOR testnet3 or 18444 for regtest.
 
-This means one can have an always-on bitcoind instance running, and another local bitcoind/bitcoin-qt instance which connects to this node and receives blocks from it.
+Review `IF`, `LINKCEIL`, `LIMIT`, and the LAN ranges before running it.
+The script changes live `tc`, `iptables`, and `ip6tables` rules. The current
+v32 daemon is guarded against production startup, so this script is only a
+pre-release packaging example.

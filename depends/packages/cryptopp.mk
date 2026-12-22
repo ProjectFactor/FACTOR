@@ -6,7 +6,8 @@ $(package)_sha256_hash=20aa413957d9c8ae353ee2f7747bd7ac392f933c60a53e3fd1e41cadb
 $(package)_dependencies=
 
 define $(package)_set_vars
-  $(package)_config_opts_darwin = CXXFLAGS=-mmacosx-version-min=11.0
+  $(package)_cxxflags += -DNDEBUG -fPIC
+  $(package)_cxxflags_darwin += -mmacosx-version-min=11.0
 endef
 
 define $(package)_extract_cmds
@@ -17,9 +18,9 @@ define $(package)_extract_cmds
 endef
 
 define $(package)_build_cmds
-  $(MAKE) $($(package)_config_opts)
+  $(MAKE) static CXX="$(cryptopp_cxx)" AR="$(cryptopp_ar)" RANLIB="$(cryptopp_ranlib)" CXXFLAGS="$(cryptopp_cxxflags) $(cryptopp_cppflags)"
 endef
 
 define $(package)_stage_cmds
-  $(MAKE) PREFIX=$($(package)_staging_prefix_dir) $($(package)_staging_dir) install
+  $(MAKE) PREFIX="$(cryptopp_staging_prefix_dir)" install-lib CXX="$(cryptopp_cxx)" AR="$(cryptopp_ar)" RANLIB="$(cryptopp_ranlib)" CXXFLAGS="$(cryptopp_cxxflags) $(cryptopp_cppflags)"
 endef

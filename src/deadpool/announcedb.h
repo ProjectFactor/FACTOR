@@ -2,8 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef FACTORN_ANNOUNCEDB_H
-#define FACTORN_ANNOUNCEDB_H
+#ifndef FACTOR_DEADPOOL_ANNOUNCEDB_H
+#define FACTOR_DEADPOOL_ANNOUNCEDB_H
 
 #include <deadpool/deadpool.h>
 #include <deadpool/index_common.h>
@@ -34,11 +34,30 @@ public:
 class CAnnounceDB : public CDBWrapper
 {
 public:
-    explicit CAnnounceDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
+    static constexpr uint32_t REBUILDING_VERSION{1};
+    static constexpr uint32_t CURRENT_VERSION{2};
+
+    explicit CAnnounceDB(const fs::path& data_dir, size_t nCacheSize, bool fMemory = false, bool fWipe = false);
 
     bool AddAnnouncements(const std::vector<CLocdAnnouncement> &list);
     bool RemoveAnnouncements(const std::vector<CLocdAnnouncement> &list);
     bool ClaimExists(const uint256 &hash, const uint256 &claim, const int32_t minHeight, const int32_t maxHeight) const;
+
+    /** The marker identifies the last block whose announcement changes were
+     * atomically applied. A null marker means replay starts at genesis. */
+    bool ReadVersion(uint32_t& version) const;
+    bool ReadTip(uint256& hash) const;
+
+    /** Erase a legacy/incomplete index. The rebuilding version persists before
+     * any deletion, so an interrupted rebuild is retried on startup. */
+    bool ResetForRebuild();
+
+    /** Apply one block's eligible announcements and marker in one DB batch.
+     * No-op connects can omit the marker except at periodic checkpoints;
+     * disconnects always move it to the new active ancestor. */
+    bool CommitBlock(const uint256& hash, const std::vector<CLocdAnnouncement>& list,
+                     bool connect, bool checkpoint = false);
+    bool SetTip(const uint256& hash);
 };
 
-#endif // FACTORN_ANNOUNCEDB_H
+#endif // FACTOR_DEADPOOL_ANNOUNCEDB_H

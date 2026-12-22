@@ -1,4 +1,4 @@
-// Copyright (c) 2016-2020 The Bitcoin Core developers
+// Copyright (c) 2016-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -6,18 +6,20 @@
 
 #include <consensus/params.h>
 
-const struct VBDeploymentInfo VersionBitsDeploymentInfo[Consensus::MAX_VERSION_BITS_DEPLOYMENTS] = {
-    {
-        /*.name =*/ "testdummy",
-        /*.gbt_force =*/ true,
+#include <string_view>
+
+const std::array<VBDeploymentInfo,Consensus::MAX_VERSION_BITS_DEPLOYMENTS> VersionBitsDeploymentInfo{
+    VBDeploymentInfo{
+        .name = "testdummy",
+        .gbt_optional_rule = true,
     },
-    {
-        /*.name =*/ "interim_daa",
-        /*.gbt_force =*/ true,
+    VBDeploymentInfo{
+        .name = "interim_daa",
+        .gbt_optional_rule = true,
     },
-    {
-        /*.name =*/ "asert",
-        /*.gbt_force =*/ true,
+    VBDeploymentInfo{
+        .name = "asert",
+        .gbt_optional_rule = true,
     },
 };
 
@@ -43,4 +45,26 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
         return "hard_diff_removal";
     } // no default case, so the compiler can warn about missing cases
     return "";
+}
+
+std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string_view name)
+{
+    if (name == "segwit") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_SEGWIT;
+    } else if (name == "bip34") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_HEIGHTINCB;
+    } else if (name == "dersig") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_DERSIG;
+    } else if (name == "cltv") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_CLTV;
+    } else if (name == "csv") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_CSV;
+    } else if (name == "taproot") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_TAPROOT;
+    } else if (name == "deadpool") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_DEADPOOL;
+    } else if (name == "hard_diff_removal") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_HARD_DIFF_REMOVAL;
+    }
+    return std::nullopt;
 }

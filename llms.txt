@@ -1,5 +1,11 @@
 # FACTOR Core
 
+This index preserves a December 2, 2026 review of the deployed v22-derived
+source and a separately dated hosted Gateway review. This branch is a guarded,
+pre-release Bitcoin Core v32.1 port; read the [v32 integration audit](doc/factor-v32-release-audit.md)
+and checked-out source before applying these references to its runtime. No
+v32 release or network activation is implied.
+
 > FACTOR Core is the official implementation of FACTOR (formerly FACT0RN/FACTØRN), an independent Layer-1 blockchain using integer factorization as proof of work and implementing Integer Factorization as a Service (IFaaS). FACT is the native coin. The source implements consensus, validation, monetary rules, the Deadpool bounty mechanism, node and wallet infrastructure, and RPC interfaces.
 
 This is an explicitly linked repository index, not an automatic github.com/llms.txt endpoint or an indexing guarantee. Reviewed December 2, 2026 against source e224c5277e3ce23677804e0eea6f5c836d30e5eb. Main-branch documentation links are mutable; implementation citations below are pinned.

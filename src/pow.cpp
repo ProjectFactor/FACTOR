@@ -1,108 +1,71 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
-// Copyright (c) 2009-2018 The Bitcoin Core developers
+// Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <pow.h>
+
+#include <asert_table.h>
+#include <deploymentstatus.h>
+#include <logging.h>
+#include <versionbits.h>
+
 #include <arith_uint256.h>
 #include <chain.h>
-#include <consensus/params.h>
-#include <pow.h>
-#include <asert_table.h>
 #include <primitives/block.h>
 #include <uint256.h>
+#include <util/check.h>
 
-#include <algorithm> //min and max.
-#include <atomic>
-#include <cassert>
-#include <cmath>
-#include <iostream>
-#include <logging.h>
-
-//Blake2b, Scrypt and SHA3-512
 #include <cryptopp/blake2.h>
-#include <cryptopp/cryptlib.h>
-#include <cryptopp/files.h>
-#include <cryptopp/hex.h>
 #include <cryptopp/scrypt.h>
 #include <cryptopp/secblock.h>
 #include <cryptopp/sha3.h>
 #include <cryptopp/whrlpool.h>
+#include <gmp.h>
 
-//Fancy popcount implementation
-#include <libpopcnt.h>
+#include <algorithm>
+#include <bit>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 
-// DeploymentActiveAfter
-#include <deploymentstatus.h>
+namespace {
 
-static std::atomic<const CBlockIndex *> cachedAnchor{nullptr};
-
-void ResetASERTAnchorBlockCache() noexcept {
-    cachedAnchor = nullptr;
+// libpopcnt.h in FACTOR v22 counts set bits across the supplied byte range.
+// Keep the 8-byte branch count in gHash below, including its original bug.
+int popcnt(const void* data, size_t bytes)
+{
+    const auto* p = static_cast<const uint8_t*>(data);
+    int count = 0;
+    for (size_t i = 0; i < bytes; ++i) count += std::popcount(p[i]);
+    return count;
 }
 
-bool IsASERTEnabled(const Consensus::Params &params,
-                    const CBlockIndex *pindexPrev) {
-    if (pindexPrev == nullptr) {
-        return false;
-    }
+} // namespace
 
-    return DeploymentActiveAfter(pindexPrev, params, Consensus::DEPLOYMENT_ASERT);
+// FACTOR uses integer bit-length difficulty and BIP9 activation of ASERT.
+bool IsASERTEnabled(const Consensus::Params& params, const CBlockIndex* pindexPrev,
+                    VersionBitsCache& versionbitscache)
+{
+    return pindexPrev && DeploymentActiveAfter(pindexPrev, params, Consensus::DEPLOYMENT_ASERT, versionbitscache);
 }
 
-/**
- * Returns a pointer to the anchor block used for ASERT.
- *
- * The anchor is the last block whose difficulty was set by the old DAA,
- * serving as the reference point from which ASERT computes all subsequent
- * difficulties.
- *
- * For ALWAYS_ACTIVE deployments (testnet/signet), the anchor is block 1.
- * For real BIP9 activation, the anchor is the last block of the LOCKED_IN
- * period (one before the first block of the ACTIVE period).
- *
- * This function is meant to be removed some time after the upgrade, once
- * the anchor block is deeply buried, and behind a hard-coded checkpoint.
- *
- * Precondition:  pindex must not be nullptr.
- * Postcondition: Returns a pointer to the anchor block, which is an
- *                ancestor of (or equal to) pindex.
- */
-static const CBlockIndex *GetASERTAnchorBlock(const CBlockIndex *const pindex,
-                                              const Consensus::Params &params) {
+// The last old-DAA block is the ASERT anchor. For ALWAYS_ACTIVE testnet the
+// anchor is block 1. Resolve it through the supplied chain's versionbits cache;
+// do not retain a pointer to a block index after its chainstate is destroyed.
+static const CBlockIndex* GetASERTAnchorBlock(const CBlockIndex* pindex,
+                                               const Consensus::Params& params,
+                                               VersionBitsCache& versionbitscache)
+{
     assert(pindex);
-
-    // Fast path: if we have a cached anchor that is an ancestor of pindex,
-    // return it immediately (no versionbits query needed).
-    // Note that if pindex == cachedAnchor, GetAncestor() returns cachedAnchor.
-    const CBlockIndex *lastCached = cachedAnchor.load();
-    if (lastCached && pindex->GetAncestor(lastCached->nHeight) == lastCached)
-        return lastCached;
-
-    // StateSinceHeight returns:
-    //   0 for ALWAYS_ACTIVE (no chain walk)
-    //   H for real BIP9 (first block of the ACTIVE period)
-    //
-    // The anchor is the last block computed by the old DAA:
-    //   block 1 for ALWAYS_ACTIVE (genesis has no ASERT history)
-    //   block H-1 for real BIP9 (last block of LOCKED_IN period)
-    int activeSince = g_versionbitscache.StateSinceHeight(
-        pindex, params, Consensus::DEPLOYMENT_ASERT);
-    int anchorHeight = (activeSince <= 1) ? 1 : activeSince - 1;
-
-    // GetAncestor(h) returns the block at height h (the block itself when
-    // h == pindex->nHeight), so when computing difficulty for the first
-    // ACTIVE block — where pindex is the anchor — this returns pindex.
-    const CBlockIndex *anchor = pindex->GetAncestor(anchorHeight);
-    assert(anchor != nullptr);
-
-    // Overwrite the cache with the anchor we found. More likely than not, the next
-    // time we are asked to validate a header it will be part of same / similar chain, not
-    // some other unrelated chain with a totally different anchor.
-    cachedAnchor = anchor;
-
+    const int active_since = versionbitscache.StateSinceHeight(pindex, params, Consensus::DEPLOYMENT_ASERT);
+    const int anchor_height = active_since <= 1 ? 1 : active_since - 1;
+    const CBlockIndex* anchor = pindex->GetAncestor(anchor_height);
+    assert(anchor);
     return anchor;
 }
-
 
 // ============================================================================
 // FACTOR ASERT — operates in log2(compute) space via precomputed table.
@@ -203,7 +166,7 @@ ASERTResult CalculateFACTORASERT(const FACTORASERTParams& params,
 // ============================================================================
 static uint16_t GetNextFACTORASERTWorkRequired(
     const CBlockIndex *pindexPrev,
-    const Consensus::Params &params)
+    const Consensus::Params &params, VersionBitsCache& versionbitscache)
 {
     assert(pindexPrev != nullptr);
 
@@ -214,7 +177,7 @@ static uint16_t GetNextFACTORASERTWorkRequired(
     }
 
     // Anchor selection
-    const CBlockIndex *pindexAnchor = GetASERTAnchorBlock(pindexPrev, params);
+    const CBlockIndex *pindexAnchor = GetASERTAnchorBlock(pindexPrev, params, versionbitscache);
     assert(pindexAnchor != nullptr);
 
     // Normalize anchor nBits to even (floor) and clamp into [nBitsMin, nBitsMax].
@@ -222,11 +185,11 @@ static uint16_t GetNextFACTORASERTWorkRequired(
     // against an anchor whose old-DAA difficulty fell outside the ASERT range.
     int32_t anchorNBits = pindexAnchor->nBits & ~1;
     if (anchorNBits < params.nBitsMin) {
-        LogPrintf("ASERT: anchor nBits %d below minimum %d, clamping\n",
+        LogInfo("ASERT: anchor nBits %d below minimum %d, clamping",
                   anchorNBits, params.nBitsMin);
         anchorNBits = params.nBitsMin;
     } else if (anchorNBits > params.nBitsMax) {
-        LogPrintf("ASERT: anchor nBits %d above maximum %d, clamping\n",
+        LogInfo("ASERT: anchor nBits %d above maximum %d, clamping",
                   anchorNBits, params.nBitsMax);
         anchorNBits = params.nBitsMax;
     }
@@ -249,14 +212,15 @@ static uint16_t GetNextFACTORASERTWorkRequired(
     // existential threat. Return nBits=1024 which CheckProofOfWork
     // rejects (>1023), halting the chain until a hardfork intervenes.
     if (result.clampedHigh) {
-        LogPrintf("ASERT: clampedHigh — returning nBits=1024 (chain halt)\n");
+        LogInfo("ASERT: clampedHigh, returning nBits=1024 (chain halt)");
         return 1024;
     }
 
     return static_cast<uint16_t>(result.nBits);
 }
 
-uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* pblock, const Consensus::Params& params)
+uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* pblock,
+                             const Consensus::Params& params, VersionBitsCache& versionbitscache)
 {
     assert(pindexLast != nullptr);
 
@@ -264,12 +228,12 @@ uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* 
         return pindexLast->nBits;
     }
 
-    if (IsASERTEnabled(params, pindexLast)) {
-        return GetNextFACTORASERTWorkRequired(pindexLast, params);
+    if (IsASERTEnabled(params, pindexLast, versionbitscache)) {
+        return GetNextFACTORASERTWorkRequired(pindexLast, params, versionbitscache);
     }
 
     // Check if interim DAA is active
-    const bool isInterimDAAActive = TimeLimitedDeploymentActive(pindexLast, params, Consensus::DEPLOYMENT_INTERIM_DAA);
+    const bool isInterimDAAActive = TimeLimitedDeploymentActive(pindexLast, params, Consensus::DEPLOYMENT_INTERIM_DAA, versionbitscache);
 
     // Use 42-block interval when interim DAA active, otherwise standard
     const int64_t adjustmentInterval = isInterimDAAActive
@@ -283,12 +247,12 @@ uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* 
             // If the new block's timestamp is more than 2* 10 minutes
             // then allow mining of a min-difficulty block.
             if (pblock->GetBlockTime() > pindexLast->GetBlockTime() + params.nPowTargetSpacing * 2) {
-                return params.powLimit;
+                return params.factorPowLimit;
             } else {
                 // Return the last non-special-min-difficulty-rules-block
                 const CBlockIndex* pindex = pindexLast;
                 while (pindex->pprev && pindex->nHeight % adjustmentInterval != 0 &&
-                       pindex->nBits == params.powLimit) {
+                       pindex->nBits == params.factorPowLimit) {
                     pindex = pindex->pprev;
                 }
                 return pindex->nBits;
@@ -309,7 +273,7 @@ uint16_t GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* 
         ? ((Consensus::INTERIM_DAA_PERIOD - 1) * params.nPowTargetSpacing)
         : params.nPowTargetTimespan;
 
-    return CalculateNextWorkRequired(pindexLast, pindexFirst->GetBlockTime(), params, nTargetTimespan, isInterimDAAActive);
+    return CalculateNextFACTORWorkRequired(pindexLast, pindexFirst->GetBlockTime(), params, versionbitscache, nTargetTimespan, isInterimDAAActive);
 }
 
 int32_t CalculateDifficultyDelta(const int32_t nBits, const double nPeriodTimeProportionConsumed, const bool isHardDiffRemoved) {
@@ -421,8 +385,9 @@ int32_t CalculateInterimDifficultyDelta(const int32_t nBits, const double nPerio
     return nRetarget;
 }
 
-uint16_t CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params& params,
-                                   int64_t nTargetTimespan, bool isInterimDAA)
+uint16_t CalculateNextFACTORWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime,
+                                         const Consensus::Params& params, VersionBitsCache& versionbitscache,
+                                         int64_t nTargetTimespan, bool isInterimDAA)
 {
     if (params.fPowNoRetargeting)
         return pindexLast->nBits;
@@ -442,161 +407,241 @@ uint16_t CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirst
         nRetarget = CalculateInterimDifficultyDelta(pindexLast->nBits, nPeriodTimeProportionConsumed);
     } else {
         // Use standard algorithm (with HARD_DIFF_REMOVAL check)
-        const bool isHardDiffRemoved = DeploymentActiveAfter(pindexLast, params, Consensus::DEPLOYMENT_HARD_DIFF_REMOVAL);
+        const bool isHardDiffRemoved = DeploymentActiveAfter(pindexLast, params, Consensus::DEPLOYMENT_HARD_DIFF_REMOVAL, versionbitscache);
         nRetarget = CalculateDifficultyDelta(pindexLast->nBits, nPeriodTimeProportionConsumed, isHardDiffRemoved);
     }
 
     return (int32_t)pindexLast->nBits + nRetarget;
 }
 
+unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
+{
+    assert(pindexLast != nullptr);
+    if (params.factorPowLimit != 0) return 1024;
+    unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
+
+    // Only change once per difficulty adjustment interval
+    if ((pindexLast->nHeight+1) % params.DifficultyAdjustmentInterval() != 0)
+    {
+        if (params.fPowAllowMinDifficultyBlocks)
+        {
+            // Special difficulty rule for testnet:
+            // If the new block's timestamp is more than 2* 10 minutes
+            // then it MUST be a min-difficulty block.
+            if (pblock->GetBlockTime() > pindexLast->GetBlockTime() + params.nPowTargetSpacing*2)
+                return nProofOfWorkLimit;
+            else
+            {
+                // Return the last non-special-min-difficulty-rules-block
+                const CBlockIndex* pindex = pindexLast;
+                while (pindex->pprev && pindex->nHeight % params.DifficultyAdjustmentInterval() != 0 && pindex->nBits == nProofOfWorkLimit)
+                    pindex = pindex->pprev;
+                return pindex->nBits;
+            }
+        }
+        return pindexLast->nBits;
+    }
+
+    // Go back by what we want to be 14 days worth of blocks
+    int nHeightFirst = pindexLast->nHeight - (params.DifficultyAdjustmentInterval()-1);
+    assert(nHeightFirst >= 0);
+    const CBlockIndex* pindexFirst = pindexLast->GetAncestor(nHeightFirst);
+    assert(pindexFirst);
+
+    return CalculateNextWorkRequired(pindexLast, pindexFirst->GetBlockTime(), params);
+}
+
+unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params& params)
+{
+    // FACTOR never uses Bitcoin's compact hash-target retarget calculation.
+    if (params.factorPowLimit != 0) return 1024;
+    if (params.fPowNoRetargeting)
+        return pindexLast->nBits;
+
+    // Limit adjustment step
+    int64_t nActualTimespan = pindexLast->GetBlockTime() - nFirstBlockTime;
+    if (nActualTimespan < params.nPowTargetTimespan/4)
+        nActualTimespan = params.nPowTargetTimespan/4;
+    if (nActualTimespan > params.nPowTargetTimespan*4)
+        nActualTimespan = params.nPowTargetTimespan*4;
+
+    // Retarget
+    const arith_uint256 bnPowLimit = UintToArith256(params.powLimit);
+    arith_uint256 bnNew;
+
+    // Special difficulty rule for Testnet4
+    if (params.enforce_BIP94) {
+        // Here we use the first block of the difficulty period. This way
+        // the real difficulty is always preserved in the first block as
+        // it is not allowed to use the min-difficulty exception.
+        int nHeightFirst = pindexLast->nHeight - (params.DifficultyAdjustmentInterval()-1);
+        const CBlockIndex* pindexFirst = pindexLast->GetAncestor(nHeightFirst);
+        bnNew.SetCompact(pindexFirst->nBits);
+    } else {
+        bnNew.SetCompact(pindexLast->nBits);
+    }
+
+    bnNew *= nActualTimespan;
+    bnNew /= params.nPowTargetTimespan;
+
+    if (bnNew > bnPowLimit)
+        bnNew = bnPowLimit;
+
+    return bnNew.GetCompact();
+}
+
+// Check that on difficulty adjustments, the new difficulty does not increase
+// or decrease beyond the permitted limits.
+bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
+{
+    if (params.factorPowLimit != 0) return false;
+    if (params.fPowAllowMinDifficultyBlocks) return true;
+
+    if (height % params.DifficultyAdjustmentInterval() == 0) {
+        int64_t smallest_timespan = params.nPowTargetTimespan/4;
+        int64_t largest_timespan = params.nPowTargetTimespan*4;
+
+        const arith_uint256 pow_limit = UintToArith256(params.powLimit);
+        arith_uint256 observed_new_target;
+        observed_new_target.SetCompact(new_nbits);
+
+        // Calculate the largest difficulty value possible:
+        arith_uint256 largest_difficulty_target;
+        largest_difficulty_target.SetCompact(old_nbits);
+        largest_difficulty_target *= largest_timespan;
+        largest_difficulty_target /= params.nPowTargetTimespan;
+
+        if (largest_difficulty_target > pow_limit) {
+            largest_difficulty_target = pow_limit;
+        }
+
+        // Round and then compare this new calculated value to what is
+        // observed.
+        arith_uint256 maximum_new_target;
+        maximum_new_target.SetCompact(largest_difficulty_target.GetCompact());
+        if (maximum_new_target < observed_new_target) return false;
+
+        // Calculate the smallest difficulty value possible:
+        arith_uint256 smallest_difficulty_target;
+        smallest_difficulty_target.SetCompact(old_nbits);
+        smallest_difficulty_target *= smallest_timespan;
+        smallest_difficulty_target /= params.nPowTargetTimespan;
+
+        if (smallest_difficulty_target > pow_limit) {
+            smallest_difficulty_target = pow_limit;
+        }
+
+        // Round and then compare this new calculated value to what is
+        // observed.
+        arith_uint256 minimum_new_target;
+        minimum_new_target.SetCompact(smallest_difficulty_target.GetCompact());
+        if (minimum_new_target > observed_new_target) return false;
+    } else if (old_nbits != new_nbits) {
+        return false;
+    }
+    return true;
+}
+
+// Bypasses the actual proof of work check during fuzz testing with a simplified validation checking whether
+// the most significant bit of the last byte of the hash is set.
+bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params& params)
+{
+    if (params.factorPowLimit != 0) return false;
+    if (EnableFuzzDeterminism()) return (hash.data()[31] & 0x80) == 0;
+    return CheckProofOfWorkImpl(hash, nBits, params);
+}
+
+std::optional<arith_uint256> DeriveTarget(unsigned int nBits, const uint256 pow_limit)
+{
+    bool fNegative;
+    bool fOverflow;
+    arith_uint256 bnTarget;
+
+    bnTarget.SetCompact(nBits, &fNegative, &fOverflow);
+
+    // Check range
+    if (fNegative || bnTarget == 0 || fOverflow || bnTarget > UintToArith256(pow_limit))
+        return {};
+
+    return bnTarget;
+}
+
+bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Params& params)
+{
+    if (params.factorPowLimit != 0) return false;
+    auto bnTarget{DeriveTarget(nBits, params.powLimit)};
+    if (!bnTarget) return false;
+
+    // Check proof of work matches claimed amount
+    if (UintToArith256(hash) > bnTarget)
+        return false;
+
+    return true;
+}
+
+// FACTOR factoring proof, ported from FACTOR Core v6.0.43.
 bool CheckProofOfWork(const CBlockHeader& block, const Consensus::Params& params)
 {
-    if (block.nBits == 0 || block.nBits > 1023) {
-        LogPrintf("PoW error: nBits %d out of valid range [1, 1023]\n", block.nBits);
-        return false;
-    }
+    if (block.nBits == 0 || block.nBits > 1023) return false;
 
-    //First, generate the random seed submited for this block
-    uint1024 w = gHash(block, params);
+    // The challenge is derived from the entire header except nP1 and wOffset.
+    const uint1024 w = gHash(block, params);
 
-    //Check that |block->offset| <= \tilde{n} = 16 * |n|_2.
-    uint64_t abs_offset = (block.wOffset > 0) ? block.wOffset : -block.wOffset;
+    // The v22 expression negated wOffset. Handle INT64_MIN explicitly so it
+    // cannot overflow; every accepted offset is far inside this bound.
+    if (block.wOffset == std::numeric_limits<int64_t>::min()) return false;
+    const uint64_t abs_offset = block.wOffset > 0 ? block.wOffset : -block.wOffset;
+    if (abs_offset > 16 * block.nBits) return false;
 
-    if (abs_offset > 16 * block.nBits) {
-        LogPrintf("PoW error: invalid wOffset\n");
-        return false;
-    }
-
-    //Get the semiprime n
-    mpz_t n, W;
+    mpz_t n, W, nP1, nP2, n_check;
     mpz_init(n);
     mpz_init(W);
-    mpz_import(W, 16, -1, 8, 0, 0, w.u64_begin());
+    mpz_init(nP1);
+    mpz_init(nP2);
+    mpz_init(n_check);
 
-    //Add the offset to w to find the semiprime submitted: n = w + offset
+    // Match v22's GMP limb order, native 64-bit words, and truncating quotient.
+    mpz_import(W, 16, -1, 8, 0, 0, w.u64_begin());
     if (block.wOffset >= 0) {
         mpz_add_ui(n, W, abs_offset);
     } else {
         mpz_sub_ui(n, W, abs_offset);
     }
 
-    {
-        char *w_str = mpz_get_str(NULL, 10, W);
-        char *n_str = mpz_get_str(NULL, 10, n);
-        LogPrint(BCLog::POW, "  W: %s\n", w_str);
-        LogPrint(BCLog::POW, "  N: %s\n", n_str);
-        free(w_str);
-        free(n_str);
+    bool valid = mpz_sizeinbase(n, 2) == block.nBits;
+    if (valid) {
+        mpz_import(nP1, 16, -1, 8, 0, 0, block.nP1.u64_begin());
+        valid = mpz_sgn(nP1) != 0;
+    }
+    if (valid) {
+        mpz_tdiv_q(nP2, n, nP1);
+        const uint16_t expected_bitsize = (block.nBits >> 1) + (block.nBits & 1);
+        valid = mpz_sizeinbase(nP1, 2) == expected_bitsize;
+    }
+    if (valid) {
+        mpz_mul(n_check, nP1, nP2);
+        valid = mpz_cmp(n_check, n) == 0 && mpz_cmp(nP1, nP2) <= 0;
+    }
+    if (valid) {
+        const int first_is_prime = mpz_probab_prime_p(nP1, params.MillerRabinRounds);
+        const int second_is_prime = mpz_probab_prime_p(nP2, params.MillerRabinRounds);
+        valid = first_is_prime != 0 && second_is_prime != 0;
     }
 
-    //Clear memory for W.
-    mpz_clear(W);
-
-    //Check the number n has nBits
-    if (mpz_sizeinbase(n, 2) != block.nBits) {
-        LogPrintf("pow error: invalid nBits: expected %d, actual %d\n", block.nBits, mpz_sizeinbase(n, 2));
-        mpz_clear(n);
-        return false;
-    }
-
-    //Divide the factor submitted for this block by N
-    mpz_t nP1, nP2;
-    mpz_init(nP1);
-    mpz_init(nP2);
-    mpz_import(nP1, 16, -1, 8, 0, 0, block.nP1.u64_begin());
-
-    if (mpz_sgn(nP1) == 0) {
-        LogPrintf("PoW error: nP1 is zero\n");
-        mpz_clear(n);
-        mpz_clear(nP1);
-        mpz_clear(nP2);
-        return false;
-    }
-
-    mpz_tdiv_q(nP2, n, nP1);
-
-    {
-        char *p1_str = mpz_get_str(NULL, 10, nP1);
-        char *p2_str = mpz_get_str(NULL, 10, nP2);
-        LogPrint(BCLog::POW, "nP1: %s\n", p1_str);
-        LogPrint(BCLog::POW, "nP2: %s\n", p2_str);
-        free(p1_str);
-        free(p2_str);
-    }
-
-    //Check the bitsizes are as expected
-    const uint16_t nP1_bitsize = mpz_sizeinbase(nP1, 2);
-    const uint16_t expected_bitsize = (block.nBits >> 1) + (block.nBits & 1);
-
-    if (nP1_bitsize != expected_bitsize) {
-        LogPrintf("pow error: nP1 expected bitsize=%s, actual size=%s\n", expected_bitsize, nP1_bitsize);
-        mpz_clear(n);
-        mpz_clear(nP1);
-        mpz_clear(nP2);
-        return false;
-    }
-
-    //Check nP1 is a factor
-    mpz_t n_check;
-    mpz_init(n_check);
-    mpz_mul(n_check, nP1, nP2);
-
-    //Check that nP1*nP2 == n.
-    if (mpz_cmp(n_check, n) != 0) {
-        {
-            char *n_str = mpz_get_str(NULL, 10, n);
-            char *p1_str = mpz_get_str(NULL, 10, nP1);
-            LogPrintf("pow error: nP1 does not divide N.  N=%s nP1=%s\n", n_str, p1_str);
-            free(n_str);
-            free(p1_str);
-        }
-        mpz_clear(n);
-        mpz_clear(nP1);
-        mpz_clear(nP2);
-        mpz_clear(n_check);
-        return false;
-    }
-
-    //Check that nP1 <= nP2.
-    if (mpz_cmp(nP1, nP2) > 0) {
-        {
-            char *n_str = mpz_get_str(NULL, 10, n);
-            char *p1_str = mpz_get_str(NULL, 10, nP1);
-            LogPrintf("pow error: nP1 must be the smallest factor. N=%s nP1=%s\n", n_str, p1_str);
-            free(n_str);
-            free(p1_str);
-        }
-        mpz_clear(n);
-        mpz_clear(nP1);
-        mpz_clear(nP2);
-        mpz_clear(n_check);
-        return false;
-    }
-
-
-    //Clear memory
     mpz_clear(n);
-    mpz_clear(n_check);
-
-    //Test nP1 and nP2 for primality.
-    int is_nP1_prime = mpz_probab_prime_p(nP1, params.MillerRabinRounds);
-    int is_nP2_prime = mpz_probab_prime_p(nP2, params.MillerRabinRounds);
-
-    //Clear memory
+    mpz_clear(W);
     mpz_clear(nP1);
     mpz_clear(nP2);
-
-    //Check they are both prime
-    if (is_nP1_prime == 0 || is_nP2_prime == 0) {
-        LogPrintf("pow error: At least 1 composite factor found, rejected.\n");
-        return false;
-    }
-
-    return true;
+    mpz_clear(n_check);
+    return valid;
 }
 
 uint1024 gHash(const CBlockHeader& block, const Consensus::Params& params)
 {
+    // Direct callers must not reach the byte trim with an out-of-range index.
+    // CheckProofOfWork rejects these values before calling gHash as well.
+    if (block.nBits == 0 || block.nBits > 1023) return uint1024{};
+
     //Get the required data for this block
     uint256 hashPrevBlock = block.hashPrevBlock;
     uint256 hashMerkleRoot = block.hashMerkleRoot;
@@ -811,90 +856,4 @@ uint1024 gHash(const CBlockHeader& block, const Consensus::Params& params)
     mpz_clear(a_inverse_mpz);
 
     return w;
-}
-
-// f(z) = z^2 + 1 Mod n
-void f(mpz_t z, mpz_t n, mpz_t two)
-{
-    mpz_powm(z, z, two, n);
-    mpz_add_ui(z, z, 1ULL);
-    mpz_mod(z, z, n);
-}
-
-//  Pollard rho factoring algorithm
-//  Input: g First found factor goes here
-//         n Number to be factored.
-// Output: Return  0 if n is prime.
-//         Returns 1 if both factors g and n/g terminate being prime.
-//         Return  0 otherwise.
-int rho(mpz_t g, mpz_t n)
-{
-    //Parameter of 25 gives 1 in 2^100 chance of false positive. That's good enough.
-    if (mpz_probab_prime_p(n, 25) != 0)
-        return 0; //test if n is prime with miller rabin test
-
-    mpz_t x;
-    mpz_t y;
-    mpz_t two;
-    mpz_t temp;
-    mpz_init_set_ui(x, 2);
-    mpz_init_set_ui(y, 2); //initialize x and y as 2
-    mpz_init_set_ui(two, 2);
-    mpz_set_ui(g, 1);
-    mpz_init(temp);
-
-    while (mpz_cmp_ui(g, 1) == 0) {
-        f(x, n, two); //x is changed
-        f(y, n, two);
-        f(y, n, two); //y is going through the sequence twice as fast
-
-        mpz_sub(temp, x, y);
-        mpz_gcd(g, temp, n);
-    }
-
-    //Set temp = n/g
-    mpz_divexact(temp, n, g);
-
-    //Test if g, temp are prime.
-    int u_p = mpz_probab_prime_p(temp, 30);
-    int g_p = mpz_probab_prime_p(g, 30);
-
-    //Clear gmp memory allocated inside this function
-    mpz_clear(x);
-    mpz_clear(y);
-    mpz_clear(temp);
-    mpz_clear(two);
-
-    //Enforce primality checks
-    //Check g is a proper factor. Pollard Rho may have missed a factorization.
-    if ((u_p != 0) && (g_p != 0) && (mpz_cmp(g, n) != 0))
-        return 1;
-
-    return 0;
-}
-
-int rho(uint64_t& g, uint64_t n)
-{
-    //Declare needed types
-    mpz_t g1;
-    mpz_t n1;
-
-    //Initialize gmp types
-    mpz_init(g1);
-    mpz_init(n1);
-
-    //Set gmp types
-    mpz_set_ui(g1, g);
-    mpz_set_ui(n1, n);
-
-    //Factor and capture return value
-    int result = rho(g1, n1);
-    g = mpz_get_ui(g1);
-
-    //Clear memory allocated inside this function
-    mpz_clear(g1);
-    mpz_clear(n1);
-
-    //return
-    return result;
 }

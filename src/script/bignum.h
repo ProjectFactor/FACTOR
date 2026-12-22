@@ -1,5 +1,5 @@
-#ifndef FACTORN_SCRIPT_BIGNUM_H
-#define FACTORN_SCRIPT_BIGNUM_H
+#ifndef FACTOR_SCRIPT_BIGNUM_H
+#define FACTOR_SCRIPT_BIGNUM_H
 
 #include <assert.h>
 #include <stdint.h>
@@ -58,7 +58,11 @@ public:
     }
 
     // copy constructor
-    CScriptBignum(const CScriptBignum& n) { CScriptBignum(n.m_value); }
+    CScriptBignum(const CScriptBignum& n)
+    {
+        mpz_init_set(m_value, n.m_value);
+        m_valid = n.m_valid;
+    }
 
     // destructor takes care of mpz_clear to save headaches everywhere
     ~CScriptBignum() { mpz_clear(m_value); }
@@ -93,7 +97,7 @@ public:
         return ret;
     }
 
-    bool IsValid() { return m_valid; }
+    bool IsValid() const { return m_valid; }
 
     std::string GetDec() const {
       size_t decsz = mpz_sizeinbase(m_value, 10);
@@ -119,7 +123,7 @@ public:
         size_t bytesz = ((bitsz + 7) / 8) + (bitsz % 8 == 0 ? 1 : 0);
 
         std::vector<unsigned char> result(bytesz);
-        mpz_export(result.data(), &bytesz, -1, 1, 1, NULL, m_value);
+        mpz_export(result.data(), &bytesz, -1, 1, 1, 0, m_value);
 
         // in all cases, the most significant bit MUST be 0
         assert((result.back() & 0x80) == 0);
@@ -138,4 +142,4 @@ private:
 };
 
 
-#endif // FACTORN_SCRIPT_BIGNUM_H
+#endif // FACTOR_SCRIPT_BIGNUM_H

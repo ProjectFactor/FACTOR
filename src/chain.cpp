@@ -1,19 +1,23 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
-// Copyright (c) 2009-2019 The Bitcoin Core developers
+// Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <chain.h>
+#include <tinyformat.h>
+#include <util/check.h>
+
 #include <math.h>
 
-/**
- * CChain implementation
- */
-void CChain::SetTip(CBlockIndex *pindex) {
-    if (pindex == nullptr) {
-        vChain.clear();
-        return;
-    }
+std::string CBlockIndex::ToString() const
+{
+    return strprintf("CBlockIndex(pprev=%p, nHeight=%d, merkle=%s, hashBlock=%s)",
+                     pprev, nHeight, hashMerkleRoot.ToString(), GetBlockHash().ToString());
+}
+
+void CChain::SetTip(CBlockIndex& block)
+{
+    CBlockIndex* pindex = &block;
     vChain.resize(pindex->nHeight + 1);
     while (pindex && vChain[pindex->nHeight] != pindex) {
         vChain[pindex->nHeight] = pindex;
@@ -21,41 +25,36 @@ void CChain::SetTip(CBlockIndex *pindex) {
     }
 }
 
-CBlockLocator CChain::GetLocator(const CBlockIndex *pindex) const {
-    int nStep = 1;
-    std::vector<uint256> vHave;
-    vHave.reserve(32);
+std::vector<uint256> LocatorEntries(const CBlockIndex* index)
+{
+    int step = 1;
+    std::vector<uint256> have;
+    if (index == nullptr) return have;
 
-    if (!pindex)
-        pindex = Tip();
-    while (pindex) {
-        vHave.push_back(pindex->GetBlockHash());
-        // Stop when we have added the genesis block.
-        if (pindex->nHeight == 0)
-            break;
+    have.reserve(32);
+    while (index) {
+        have.emplace_back(index->GetBlockHash());
+        if (index->nHeight == 0) break;
         // Exponentially larger steps back, plus the genesis block.
-        int nHeight = std::max(pindex->nHeight - nStep, 0);
-        if (Contains(pindex)) {
-            // Use O(1) CChain index if possible.
-            pindex = (*this)[nHeight];
-        } else {
-            // Otherwise, use O(log n) skiplist.
-            pindex = pindex->GetAncestor(nHeight);
-        }
-        if (vHave.size() > 10)
-            nStep *= 2;
+        int height = std::max(index->nHeight - step, 0);
+        // Use skiplist.
+        index = index->GetAncestor(height);
+        if (have.size() > 10) step *= 2;
     }
-
-    return CBlockLocator(vHave);
+    return have;
 }
 
-const CBlockIndex *CChain::FindFork(const CBlockIndex *pindex) const {
-    if (pindex == nullptr) {
-        return nullptr;
-    }
+CBlockLocator GetLocator(const CBlockIndex* index)
+{
+    return CBlockLocator{LocatorEntries(index)};
+}
+
+const CBlockIndex* CChain::FindFork(const CBlockIndex& index) const
+{
+    const auto* pindex{&index};
     if (pindex->nHeight > Height())
         pindex = pindex->GetAncestor(Height());
-    while (pindex && !Contains(pindex))
+    while (pindex && !Contains(*pindex))
         pindex = pindex->pprev;
     return pindex;
 }
@@ -122,64 +121,27 @@ void CBlockIndex::BuildSkip()
 
 arith_uint256 GetBlockProof(const CBlockIndex& block)
 {
-    // The best estimate for the actual difficulty based on the factor sizes comes
-    // the ECM algorithm and is about f(p) = e^( sqrt(2*log(p)*log(log(p)))), for p the smallest prime factor,
-    // but we just need to encode this information in integer form, so an orderpreserving bijection from 
-    // the domain of this function restricted to the bitsize of p will be enough
-    // for our purposes. In particular, we can replace log by bitsize, base e by base 2 and
-    // we still encode the information we will need.
-    //
-    // Because we will be adding f(p_0)+f(p_1)+...+f(p_n) for blocks 0,1,..,n
-    // we need to approximate the additive property of exponentials. So, we can't
-    // just add the exponents for every block else we get Sum(f(p_k)) = Prod(f(p_k)).
-    //
-    // The difficulty of factoring a 512-bit number is not the same as the difficulty
-    // of factoring two 256-bit numbers.
-    //
-    // The working solution is simple.
-    // This will work for factoring numbers up to 2048-bits; which is the limit the blockhain
-    // has been designed for at the protocol level, some internal items will need to be updated to handle
-    // factoring numbers bigger than 1024-bits, namely the type that handles integers, but that's a long way away. 
-    //
-    //     Let a = sqrt(2*bitsize(p)*log2(bitsize(p)))
-    //     
-    //     Now we get the integer part and the fractional part:
-    //         aInt = floor(a)
-    //         aFra = a - aInt
-    //
-    //     Now we compute our approximation of f, preserving only the properties we need, using integers.
-    //       
-    //     F(p) = 2^(aInt) + floor(1024*aFra)*2^(aInt-11) 
-    //
-    //     Table of values for reference:
-    //
-    //     bitsize(p)    aInt  floor(16*aFra)  hex( F(p) )
-    
-    //Get bitsize of nP1
+    // Preserve the v22 FACTOR calculation exactly. Its floating-point operations,
+    // integer casts, and interpretation of the hexadecimal tail are chain rules.
     double nP1_bitsize = block.nP1.bits();
+    if (nP1_bitsize < 16)
+        return arith_uint256{uint64_t{0}};
 
-    //If bitsize outside working range, return 0:
-    if  (nP1_bitsize < 16)  
-	    return arith_uint256("0x0");
- 
-    //Compute exponent values
-    const double   a    = sqrt( 2*nP1_bitsize*((double)log2(nP1_bitsize))) ;
+    const double a = sqrt(2 * nP1_bitsize * ((double)log2(nP1_bitsize)));
     const uint64_t aInt = floor(a);
-    const double   aFra = a - (double)aInt;
+    const double aFra = a - (double)aInt;
 
-    //Get the tail value 
-    std::stringstream stream;
-    stream << std::hex << (int)(floor(1024.0f*aFra));
-    std::string trail( stream.str() );
-
-    //Initialize
-    arith_uint256 t1("0x1");
-    arith_uint256 t2( trail );
-    
-    //Compute work
-    arith_uint256 work = ( t1 << aInt ) + ( t2 << (aInt - 11) );
-
+    // v22 formatted this integer as hex and parsed it back into arith_uint256.
+    const int trail = (int)(floor(1024.0f * aFra));
+    arith_uint256 t1{uint64_t{1}};
+    arith_uint256 t2{static_cast<uint64_t>(trail)};
+    arith_uint256 work = (t1 << aInt) + (t2 << (aInt - 11));
     return work;
+}
+
+arith_uint256 GetBlockProof(const CBlockHeader& header)
+{
+    return GetBlockProof(CBlockIndex(header));
 }
 
 int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& from, const CBlockIndex& tip, const Consensus::Params& params)
@@ -196,24 +158,32 @@ int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& fr
     if (r.bits() > 63) {
         return sign * std::numeric_limits<int64_t>::max();
     }
-    return sign * r.GetLow64();
+    return sign * int64_t(r.GetLow64());
 }
 
 /** Find the last common ancestor two blocks have.
  *  Both pa and pb must be non-nullptr. */
 const CBlockIndex* LastCommonAncestor(const CBlockIndex* pa, const CBlockIndex* pb) {
+    // First rewind to the last common height (the forking point cannot be past one of the two).
     if (pa->nHeight > pb->nHeight) {
         pa = pa->GetAncestor(pb->nHeight);
     } else if (pb->nHeight > pa->nHeight) {
         pb = pb->GetAncestor(pa->nHeight);
     }
-
-    while (pa != pb && pa && pb) {
+    while (pa != pb) {
+        // Jump back until pa and pb have a common "skip" ancestor.
+        while (pa->pskip != pb->pskip) {
+            // This logic relies on the property that equal-height blocks have equal-height skip
+            // pointers.
+            Assume(pa->nHeight == pb->nHeight);
+            Assume(pa->pskip->nHeight == pb->pskip->nHeight);
+            pa = pa->pskip;
+            pb = pb->pskip;
+        }
+        // At this point, pa and pb are different, but have equal pskip. The forking point lies in
+        // between pa/pb on the one end, and pa->pskip/pb->pskip on the other end.
         pa = pa->pprev;
         pb = pb->pprev;
     }
-
-    // Eventually all chain branches meet at the genesis block.
-    assert(pa == pb);
     return pa;
 }

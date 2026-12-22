@@ -1,0 +1,20 @@
+.TH FACTORN-CLI 1 "December 2026" "FACTOR v32.1 integration" "User Commands"
+.SH NAME
+factorn-cli - FACTOR RPC client
+.SH SYNOPSIS
+.B factorn-cli
+.RI [ options ]
+.RI [ command ]
+.SH STATUS
+This v32.1 integration tree is pre-release. Its production daemon refuses
+startup; use the client only with a node version and RPC interface you have
+validated. Protect RPC credentials.
+.SH DESCRIPTION
+Send authenticated RPC requests to a FACTOR node. Run
+.B factorn-cli -help
+for this build's current options.
+.SH FILES
+The default configuration filename is factorn.conf. The RPC cookie is stored
+in the selected network's FACTOR data directory.
+.SH SEE ALSO
+factornd(1), doc/bitcoin-conf.md, and the FACTOR RPC reference.

@@ -17,6 +17,7 @@ class DeadpoolInvalidBlockTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.rpc_timeout = 60
+        self.uses_wallet = True
 
     def fund_sign(self, raw_hex):
         node = self.nodes[0]
@@ -27,9 +28,8 @@ class DeadpoolInvalidBlockTest(BitcoinTestFramework):
 
     def run_test(self):
         node = self.nodes[0]
-        self.init_wallet(0)
         for _ in range(4):
-            node.generate(32)
+            self.generate(node, 32)
 
         p = randprime(1 << 83, 1 << 84)
         q = randprime(1 << 83, 1 << 84)
@@ -39,7 +39,7 @@ class DeadpoolInvalidBlockTest(BitcoinTestFramework):
 
         entry_hex = self.fund_sign(node.createdeadpoolentry(0.1, str(n)))
         node.sendrawtransaction(entry_hex, 0)
-        node.generate(1)
+        self.generate(node, 1)
 
         # Keep this transaction out of the mempool and the active chain. It
         # appears only in the rejected block below.
@@ -48,16 +48,15 @@ class DeadpoolInvalidBlockTest(BitcoinTestFramework):
         template = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
         block = create_block(tmpl=template, txlist=[tx_from_hex(announce_hex)])
         block.vtx[0].vout[0].nValue = template["coinbasevalue"] + COIN
-        block.vtx[0].rehash()
         add_witness_commitment(block)
         block.solve()
         assert_equal(node.submitblock(block.serialize().hex()), "bad-cb-amount")
         assert_equal(node.getbestblockhash(), template["previousblockhash"])
 
-        node.generate(5)  # Regtest announcement maturity.
+        self.generate(node, 5)  # Regtest announcement maturity.
         claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))
         assert_raises_rpc_error(-26, "deadpool-claim-no-announce", node.sendrawtransaction, claim_hex, 0)
 
 
 if __name__ == "__main__":
-    DeadpoolInvalidBlockTest().main()
+    DeadpoolInvalidBlockTest(__file__).main()

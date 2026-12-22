@@ -2,7 +2,13 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <addresstype.h>
 #include <chainparams.h>
+#include <coins.h>
+#include <consensus/amount.h>
+#include <consensus/validation.h>
+#include <core_io.h>
+#include <crypto/sha256.h>
 #include <consensus/params.h>
 #include <deadpool/deadpool.h>
 #include <deadpool/index_common.h>
@@ -10,15 +16,28 @@
 #include <index/deadpoolindex.h>
 #include <key_io.h>               // For DecodeDestination()
 #include <node/context.h>
-#include <rpc/blockchain.h>
+#include <rpc/register.h>
 #include <rpc/server.h>
+#include <rpc/server_util.h>
 #include <rpc/util.h>
 #include <script/bignum.h>
+#include <streams.h>
+#include <sync.h>
 #include <util/moneystr.h> // For FormatMoney
+#include <util/strencodings.h>
 #include <gmp.h>
 #include <validation.h>
 
 #include <univalue.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+using node::NodeContext;
 
 class TxValidationState;
 
@@ -60,8 +79,8 @@ static CTransaction createClaimTx(const std::vector<COutPoint>& entries,
     CScript claim_script = GetScriptForDestination(dest);
 
     // calculate size
-    CDataStream ss(SER_NETWORK, PROTOCOL_VERSION);
-    ss << rawTx;
+    DataStream ss{};
+    ss << TX_WITH_WITNESS(rawTx);
     size_t tx_size = ss.size() + claim_script.size() + 1 + 8 + 4; // 1, 8 and 4 are for size, amount and locktime
 
     CAmount amount_after_fee = total_value - (tx_size * fee_rate);
@@ -71,17 +90,16 @@ static CTransaction createClaimTx(const std::vector<COutPoint>& entries,
 }
 
 static bool IsDeadpoolActivated(const ChainstateManager& chainman) {
-    CChainState& active_chainstate = chainman.ActiveChainstate();
-    const CBlockIndex* tip = active_chainstate.m_chain.Tip();
-    const Consensus::Params& consensusParams = Params().GetConsensus();
-    return DeploymentActiveAfter(tip, consensusParams, Consensus::DEPLOYMENT_DEADPOOL);
+    LOCK(cs_main);
+    const CBlockIndex* tip = chainman.ActiveChainstate().m_chain.Tip();
+    return DeploymentActiveAfter(tip, chainman, Consensus::DEPLOYMENT_DEADPOOL);
 }
 
-static RPCHelpMan getdeadpoolid()
+static RPCMethod getdeadpoolid()
 {
-    return RPCHelpMan{
+    return RPCMethod{
         "getdeadpoolid",
-        "\nReturns the deadpool id (hash) of a semiprime.\n",
+        "Returns the deadpool id (hash) of a semiprime.\n",
 
         {
             {"n", RPCArg::Type::STR, RPCArg::Optional::NO, "The number to hash"},
@@ -95,10 +113,9 @@ static RPCHelpMan getdeadpoolid()
           HelpExampleCli("getdeadpoolid", "mysemiprime")
         },
 
-        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
 
-    RPCTypeCheck(request.params, {UniValue::VSTR});
 
     CScriptBignum n(request.params[0].get_str());
     if (!n.IsValid()) {
@@ -119,11 +136,11 @@ static RPCHelpMan getdeadpoolid()
     };
 }
 
-static RPCHelpMan getdeadpoolentry()
+static RPCMethod getdeadpoolentry()
 {
-    return RPCHelpMan{
+    return RPCMethod{
         "getdeadpoolentry",
-        "\nReturns the deadpool entry for a given deadpoolid.\n",
+        "Returns the deadpool entry for a given deadpoolid.\n",
 
         {
             {"deadpoolid", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The id (hash) of the deadpool number."},
@@ -135,20 +152,20 @@ static RPCHelpMan getdeadpoolentry()
               {RPCResult::Type::STR, "n", "The value of N"},
               {RPCResult::Type::NUM, "bits", "Size of N in bits"},
               {RPCResult::Type::STR_HEX, "deadpoolid", "The deadpool id (same as provided)"},
-              {RPCResult::Type::NUM, "bounty", "The total bounty in " + CURRENCY_UNIT},
+              {RPCResult::Type::STR_AMOUNT, "bounty", "The total bounty in " + CURRENCY_UNIT},
               {RPCResult::Type::ARR, "entries", "",
               {
                   {RPCResult::Type::OBJ, "", "",
                   {
                       {RPCResult::Type::STR_HEX, "txid", "The entry transaction id"},
                       {RPCResult::Type::NUM, "vout", "The entry output number"},
-                      {RPCResult::Type::NUM, "amount", "The claimable amount in " + CURRENCY_UNIT},
+                      {RPCResult::Type::STR_AMOUNT, "amount", "The claimable amount in " + CURRENCY_UNIT},
                       {RPCResult::Type::NUM, "height", "The block height of the entry"},
                       {RPCResult::Type::BOOL, "claimed", "Whether this entry was claimed"},
-                      {RPCResult::Type::NUM, "claim_height", "The block height of the claim (optional)"},
-                      {RPCResult::Type::STR_HEX, "claim_blockhash", "The block the claim transaction was mined in (optional)"},
-                      {RPCResult::Type::STR_HEX, "claim_txid", "The claim transaction id (optional)"},
-                      {RPCResult::Type::STR, "solution", "The solution provided (optional)"},
+                      {RPCResult::Type::NUM, "claim_height", /*optional=*/true, "The block height of the claim"},
+                      {RPCResult::Type::STR_HEX, "claim_blockhash", /*optional=*/true, "The block the claim transaction was mined in"},
+                      {RPCResult::Type::STR_HEX, "claim_txid", /*optional=*/true, "The claim transaction id"},
+                      {RPCResult::Type::STR, "solution", /*optional=*/true, "The solution provided"},
                   }},
               }},
               {RPCResult::Type::ARR, "announcements", "",
@@ -157,7 +174,7 @@ static RPCHelpMan getdeadpoolentry()
                   {
                       {RPCResult::Type::STR_HEX, "txid", "The announcement transaction id"},
                       {RPCResult::Type::NUM, "vout", "The announcement output number"},
-                      {RPCResult::Type::NUM, "burn_amount", "The burned amount in " + CURRENCY_UNIT},
+                      {RPCResult::Type::STR_AMOUNT, "burn_amount", "The burned amount in " + CURRENCY_UNIT},
                       {RPCResult::Type::NUM, "height", "The block height of the announcement"},
                   }},
               }},
@@ -168,7 +185,7 @@ static RPCHelpMan getdeadpoolentry()
           HelpExampleCli("getdeadpoolentry", "mydeadpoolid")
         },
 
-        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
     const NodeContext& node = EnsureAnyNodeContext(request.context);
     ChainstateManager& chainman = EnsureChainman(node);
@@ -256,11 +273,11 @@ static RPCHelpMan getdeadpoolentry()
     };
 }
 
-static RPCHelpMan listdeadpoolentries()
+static RPCMethod listdeadpoolentries()
 {
-  return RPCHelpMan{
+  return RPCMethod{
       "listdeadpoolentries",
-      "\nReturns a list of deadpool entries and their stats.\n",
+      "Returns a list of deadpool entries and their stats.\n",
 
       {
           {"num_blocks", RPCArg::Type::NUM, RPCArg::Default{1000}, "The number of blocks to crawl back"},
@@ -274,9 +291,9 @@ static RPCHelpMan listdeadpoolentries()
             {RPCResult::Type::OBJ, "", "",
             {
                 {RPCResult::Type::STR_HEX, "deadpoolid", "The deadpool id."},
-                {RPCResult::Type::NUM, "bounty", "The total bounty in " + CURRENCY_UNIT},
+                {RPCResult::Type::STR_AMOUNT, "bounty", "The total bounty in " + CURRENCY_UNIT},
                 {RPCResult::Type::NUM, "entries", "The number of entries to this deadpoolid."},
-                {RPCResult::Type::NUM, "total_announcements", "The total number of announcements to this entry."}
+                {RPCResult::Type::NUM, "announcements", "The total number of announcements to this entry."}
             }}
         }
       },
@@ -285,7 +302,7 @@ static RPCHelpMan listdeadpoolentries()
         HelpExampleCli("listdeadpoolentries", "100 1000 0")
       },
 
-      [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+      [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
 
     const NodeContext& node = EnsureAnyNodeContext(request.context);
@@ -297,12 +314,12 @@ static RPCHelpMan listdeadpoolentries()
 
     int num_blocks = 1000;
     if (!request.params[0].isNull()) {
-        num_blocks = request.params[0].get_int();
+        num_blocks = request.params[0].getInt<int>();
     }
 
     int num_results = 1000;
     if (!request.params[1].isNull()) {
-        num_results = request.params[1].get_int();
+        num_results = request.params[1].getInt<int>();
     }
 
     bool include_claimed = false;
@@ -325,7 +342,7 @@ static RPCHelpMan listdeadpoolentries()
     int target_height;
     {
         LOCK(cs_main);
-        CChainState& active_chainstate = chainman.ActiveChainstate();
+        Chainstate& active_chainstate = chainman.ActiveChainstate();
         CCoinsViewCache* coins_view = &active_chainstate.CoinsTip();
         CBlockIndex* pindex = active_chainstate.m_blockman.LookupBlockIndex(coins_view->GetBestBlock());
         target_height = std::max(pindex->nHeight - num_blocks, 1);
@@ -341,11 +358,11 @@ static RPCHelpMan listdeadpoolentries()
     UniqueDeadpoolIds processed_ids;
     for (auto entry : foundEntries) {
 
-      if (results >= num_results) break;
+      if (results >= static_cast<size_t>(std::max(num_results, 0))) break;
 
       auto nTotal = CAmount(0);
       uint64_t num_entries = 0;
-      uint64_t num_anns;
+      uint64_t num_anns{0};
 
       // only process each entry once;
       auto searchId = processed_ids.find(entry.deadpoolId);
@@ -397,11 +414,11 @@ static RPCHelpMan listdeadpoolentries()
     };
 }
 
-static RPCHelpMan createdeadpoolentry()
+static RPCMethod createdeadpoolentry()
 {
-    return RPCHelpMan{
+    return RPCMethod{
         "createdeadpoolentry",
-        "\nCreates a transaction template for a deadpool entry.\n"
+        "Creates a transaction template for a deadpool entry.\n"
         "This template can subsequently be funded with fundrawtransaction\n",
         {
             {"amount", RPCArg::Type::AMOUNT, RPCArg::Optional::NO, "The amount in " + CURRENCY_UNIT + " to be claimed with the entry."},
@@ -421,9 +438,8 @@ static RPCHelpMan createdeadpoolentry()
             + HelpExampleCli("sendrawtransaction", "\"signedtransactionhex\"")
         },
 
-        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
-    RPCTypeCheck(request.params, {UniValueType(), UniValue::VSTR});
 
     const NodeContext& node = EnsureAnyNodeContext(request.context);
     ChainstateManager& chainman = EnsureChainman(node);
@@ -455,11 +471,11 @@ static RPCHelpMan createdeadpoolentry()
     };
 }
 
-static RPCHelpMan announcedeadpoolclaim()
+static RPCMethod announcedeadpoolclaim()
 {
-    return RPCHelpMan{
+    return RPCMethod{
         "announcedeadpoolclaim",
-        "\nCreates a transaction template for a deadpool announcement of a future claim.\n"
+        "Creates a transaction template for a deadpool announcement of a future claim.\n"
         "This template can subsequently be funded with fundrawtransaction\n",
         {
             {"burn_amount", RPCArg::Type::AMOUNT, RPCArg::Optional::NO, "The amount in " + CURRENCY_UNIT + " to be burned with the announcement."},
@@ -483,9 +499,8 @@ static RPCHelpMan announcedeadpoolclaim()
             + HelpExampleCli("sendrawtransaction", "\"signedtransactionhex\"")
         },
 
-        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
-    RPCTypeCheck(request.params, {UniValueType(), UniValue::VSTR});
 
     const NodeContext& node = EnsureAnyNodeContext(request.context);
     ChainstateManager& chainman = EnsureChainman(node);
@@ -523,7 +538,7 @@ static RPCHelpMan announcedeadpoolclaim()
     // check p
     CScriptBignum p(request.params[3].get_str());
 
-    if (!p.IsValid()) {
+    if (!p.IsValid() || p == 0 || p == 1 || p.sign()) {
         throw JSONRPCError(RPC_MISC_ERROR, "Invalid decimal number provided for solution");
     }
 
@@ -546,11 +561,11 @@ static RPCHelpMan announcedeadpoolclaim()
     };
 }
 
-static RPCHelpMan claimdeadpooltxs()
+static RPCMethod claimdeadpooltxs()
 {
-    return RPCHelpMan{
+    return RPCMethod{
         "claimdeadpooltxs",
-        "\nCreates a transaction for a deadpool claim.\n",
+        "Creates a transaction for a deadpool claim.\n",
         {
             {"inputs", RPCArg::Type::ARR, RPCArg::Optional::NO, "The inputs",
                 {
@@ -572,7 +587,7 @@ static RPCHelpMan claimdeadpooltxs()
             HelpExampleCli("claimdeadpooltxs", "[{\"txid\": \"entry_txid\", \"vout\": entry_vout}] \"your_address\" \"solution\"")
         },
 
-        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
 
     LOCK(cs_main);
@@ -583,10 +598,8 @@ static RPCHelpMan claimdeadpooltxs()
         throw JSONRPCError(RPC_MISC_ERROR, "Deadpool feature is not yet activated");
     }
 
-    CChainState& active_chainstate = chainman.ActiveChainstate();
+    Chainstate& active_chainstate = chainman.ActiveChainstate();
     CCoinsViewCache* coins_view = &active_chainstate.CoinsTip();
-    CBlockIndex* pindex = active_chainstate.m_blockman.LookupBlockIndex(coins_view->GetBestBlock());
-
     // check address input
     const std::string address = request.params[1].get_str();
     CTxDestination destination = DecodeDestination(address);
@@ -598,7 +611,7 @@ static RPCHelpMan claimdeadpooltxs()
     // check p
     CScriptBignum p(request.params[2].get_str());
 
-    if (!p.IsValid()) {
+    if (!p.IsValid() || p == 0 || p == 1 || p.sign()) {
         throw JSONRPCError(RPC_MISC_ERROR, "Invalid decimal number provided for solution");
     }
 
@@ -622,20 +635,20 @@ static RPCHelpMan claimdeadpooltxs()
                 {"vout", UniValueType(UniValue::VNUM)}
             });
 
-        uint256 txid = ParseHashO(entry, "txid");
+        Txid txid = Txid::FromUint256(ParseHashO(entry, "txid"));
 
-        int nOut = find_value(entry, "vout").get_int();
+        int nOut = entry["vout"].getInt<int>();
         if (nOut < 0) {
             throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "vout cannot be negative");
         }
 
         COutPoint locator(txid, nOut);
-        Coin coin;
-        if (!coins_view->GetCoin(locator, coin)) {
+        const std::optional<Coin> coin{coins_view->GetCoin(locator)};
+        if (!coin) {
             throw JSONRPCError(RPC_DESERIALIZATION_ERROR, strprintf("Unable to find entry for %s:%d", txid.GetHex(), nOut));
         }
 
-        CTxOut entry_out = coin.out;
+        CTxOut entry_out = coin->out;
 
         if (!IsDeadpoolEntry(entry_out)) {
             throw JSONRPCError(RPC_DESERIALIZATION_ERROR, strprintf("TxOut %s:%d is not a deadpool entry", txid.GetHex(), nOut));
@@ -672,11 +685,11 @@ static RPCHelpMan claimdeadpooltxs()
     };
 }
 
-static RPCHelpMan claimdeadpoolid()
+static RPCMethod claimdeadpoolid()
 {
-    return RPCHelpMan{
+    return RPCMethod{
         "claimdeadpoolid",
-        "\nCreates a transaction for a deadpool claim by entry id.\n",
+        "Creates a transaction for a deadpool claim by entry id.\n",
         {
             {"deadpoolid", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The deadpool entry id to claim."},
             {"to_address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to claim to." },
@@ -689,7 +702,7 @@ static RPCHelpMan claimdeadpoolid()
             HelpExampleCli("claimdeadpoolid", "\"deadpoolid\" \"your_address\" \"solution\"")
         },
 
-        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        [&](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
 {
 
     const NodeContext& node = EnsureAnyNodeContext(request.context);
@@ -708,10 +721,8 @@ static RPCHelpMan claimdeadpoolid()
         throw JSONRPCError(RPC_MISC_ERROR, "Deadpool feature is not yet activated");
     }
 
-    CChainState& active_chainstate = chainman.ActiveChainstate();
+    Chainstate& active_chainstate = chainman.ActiveChainstate();
     CCoinsViewCache* coins_view = &active_chainstate.CoinsTip();
-    CBlockIndex* pindex = active_chainstate.m_blockman.LookupBlockIndex(coins_view->GetBestBlock());
-
     // check address input
     const std::string address = request.params[1].get_str();
     CTxDestination destination = DecodeDestination(address);
@@ -723,7 +734,7 @@ static RPCHelpMan claimdeadpoolid()
     // check p
     CScriptBignum p(request.params[2].get_str());
 
-    if (!p.IsValid()) {
+    if (!p.IsValid() || p == 0 || p == 1 || p.sign()) {
         throw JSONRPCError(RPC_MISC_ERROR, "Invalid decimal number provided for solution");
     }
 
@@ -746,8 +757,8 @@ static RPCHelpMan claimdeadpoolid()
     CAmount total_bounty = 0;
     bool have_n = false;
     for (auto entry : entries) {
-        Coin coin;
-        if (!coins_view->GetCoin(entry.locator, coin)) {
+        const std::optional<Coin> coin{coins_view->GetCoin(entry.locator)};
+        if (!coin) {
             // indexed entry does not exist (already claimed), move on to the next
             continue;
         }

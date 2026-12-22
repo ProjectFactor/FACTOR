@@ -1,0 +1,96 @@
+name: Bug report
+description: Report a technical issue with FACTOR Core.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## FACTOR Core issue tracker
+
+        * For security issues, read [FACTOR security guidance](https://github.com/ProjectFactor/FACTOR/blob/main/SECURITY.md). Do not post vulnerability details or secrets in a public issue.
+        * State whether you are using a published FACTOR release or this guarded, pre-release v32.1 integration tree.
+        * Remove wallet keys, RPC credentials, and other sensitive data from logs before attaching them.
+
+        ----
+  - type: checkboxes
+    attributes:
+      label: Is there an existing issue for this?
+      description: Search the existing issues before filing a report.
+      options:
+        - label: I have searched the existing issues
+          required: true
+  - type: textarea
+    id: current-behaviour
+    attributes:
+      label: Current behaviour
+      description: Describe what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behaviour
+    attributes:
+      label: Expected behaviour
+      description: Describe what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: Steps to reproduce
+      description: |
+        Include runtime or build options, actions taken, and relevant screenshots.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: |
+        Paste relevant output or attach debug.log from the node's data directory.
+        Remove credentials, wallet material, and other sensitive information first.
+    validations:
+      required: false
+  - type: dropdown
+    attributes:
+      label: How did you obtain FACTOR Core?
+      multiple: false
+      options:
+        - Compiled from source
+        - Pre-built binaries
+        - Package manager
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: core-version
+    attributes:
+      label: Which FACTOR version or source revision are you using?
+      description: Include the release version or exact commit hash; identify a v32.1 integration build as pre-release.
+      placeholder: Release version or commit hash
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: FACTOR network
+      options:
+        - Mainnet
+        - Testnet
+        - Regtest
+        - Not applicable or unknown
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: e.g. macOS or Ubuntu version
+    validations:
+      required: true
+  - type: textarea
+    id: machine-specs
+    attributes:
+      label: Machine specifications
+      description: |
+        Include relevant CPU, memory, disk, and network details.
+    validations:
+      required: false

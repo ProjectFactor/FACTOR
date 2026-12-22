@@ -1,15 +1,29 @@
-// Copyright (c) 2011-2020 The Bitcoin Core developers
+// Copyright (c) 2011-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <bench/bench.h>
+#include <chain.h>
 #include <chainparams.h>
+#include <consensus/consensus.h>
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <pow.h>
+#include <primitives/block.h>
+#include <primitives/transaction.h>
+#include <random.h>
+#include <script/script.h>
+#include <sync.h>
 #include <test/util/setup_common.h>
-#include <txmempool.h>
+#include <uint256.h>
+#include <util/check.h>
 #include <validation.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 
 static void DuplicateInputs(benchmark::Bench& bench)
@@ -27,7 +41,8 @@ static void DuplicateInputs(benchmark::Bench& bench)
     LOCK(cs_main);
     CBlockIndex* pindexPrev = testing_setup->m_node.chainman->ActiveChain().Tip();
     assert(pindexPrev != nullptr);
-    block.nBits = GetNextWorkRequired(pindexPrev, &block, chainparams.GetConsensus());
+    block.nBits = GetNextWorkRequired(pindexPrev, &block, chainparams.GetConsensus(),
+                                      testing_setup->m_node.chainman->m_versionbitscache);
     block.nNonce = 0;
     auto nHeight = pindexPrev->nHeight + 1;
 
@@ -35,10 +50,10 @@ static void DuplicateInputs(benchmark::Bench& bench)
     coinbaseTx.vin.resize(1);
     coinbaseTx.vin[0].prevout.SetNull();
     coinbaseTx.vout.resize(1);
-    // CheckBlock checks the coinbase output before the duplicate input below.
-    // A miner may claim less than the subsidy, so zero is valid here.
-    coinbaseTx.vout[0].nValue = 0;
     coinbaseTx.vout[0].scriptPubKey = SCRIPT_PUB;
+    const unsigned int factor_bit{static_cast<unsigned int>((block.nBits + 1) / 2 - 1)};
+    block.nP1.u8_begin_write()[factor_bit / 8] = uint8_t{1} << (factor_bit % 8);
+    coinbaseTx.vout[0].nValue = GetBlockSubsidy(block);
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
 
 
@@ -46,9 +61,9 @@ static void DuplicateInputs(benchmark::Bench& bench)
     naughtyTx.vout[0].nValue = 0;
     naughtyTx.vout[0].scriptPubKey = SCRIPT_PUB;
 
-    uint64_t n_inputs = (((MAX_BLOCK_SERIALIZED_SIZE / WITNESS_SCALE_FACTOR) - (CTransaction(coinbaseTx).GetTotalSize() + CTransaction(naughtyTx).GetTotalSize())) / 41) - 100;
+    uint64_t n_inputs = (((MAX_BLOCK_SERIALIZED_SIZE / WITNESS_SCALE_FACTOR) - (CTransaction(coinbaseTx).ComputeTotalSize() + CTransaction(naughtyTx).ComputeTotalSize())) / 41) - 100;
     for (uint64_t x = 0; x < (n_inputs - 1); ++x) {
-        naughtyTx.vin.emplace_back(GetRandHash(), 0, CScript(), 0);
+        naughtyTx.vin.emplace_back(Txid::FromUint256(GetRandHash()), 0, CScript(), 0);
     }
     naughtyTx.vin.emplace_back(naughtyTx.vin.back());
 

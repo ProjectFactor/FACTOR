@@ -1,0 +1,33 @@
+# /etc/conf.d/factornd: config file for /etc/init.d/factornd
+
+# Config file location
+#FACTORND_CONFIGFILE="/etc/factorn/factorn.conf"
+
+# What directory to write pidfile to? (created and owned by $FACTORND_USER)
+#FACTORND_PIDDIR="/var/run/factorn"
+
+# What filename to give the pidfile
+#FACTORND_PIDFILE="${FACTORND_PIDDIR}/factornd.pid"
+
+# Where to write FACTOR data (be mindful that the blockchain is large)
+#FACTORND_DATADIR="/var/lib/factorn"
+
+# User and group to own factornd process
+#FACTORND_USER="factorn"
+#FACTORND_GROUP="factorn"
+
+# Path to factornd executable
+#FACTORND_BIN="/usr/bin/factornd"
+
+# Nice value to run factornd under
+#FACTORND_NICE=0
+
+# Additional options (avoid -conf and -datadir, use flags above)
+#FACTORND_OPTS=""
+
+# The timeout in seconds OpenRC will wait for factornd to terminate
+# after a SIGTERM has been raised.
+# Note that this will be mapped as argument to start-stop-daemon's
+# '--retry' option, which means you can specify a retry schedule
+# here. For more information see man 8 start-stop-daemon.
+FACTORND_SIGTERM_TIMEOUT=600

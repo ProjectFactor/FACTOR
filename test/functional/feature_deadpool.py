@@ -34,7 +34,6 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
     try_rpc,
-    hex_str_to_bytes,
     assert_raises_rpc_error
 )
 
@@ -52,7 +51,7 @@ def hash_number(n):
 
 def create_claim_hash(solution, claim_script):
     solution_hash = hash_number(solution)
-    claim_script_hash = sha256(hex_str_to_bytes(claim_script))
+    claim_script_hash = sha256(bytes.fromhex(claim_script))
     claim = bytearray(solution_hash) + bytearray(claim_script_hash)
     return sha256(bytes(claim))
 
@@ -77,6 +76,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.rpc_timeout = 60
+        self.uses_wallet = True
         self.default_bounty_bits = 84
         self.expiry_test_cache = None
 
@@ -101,15 +101,14 @@ class DeadpoolTest(BitcoinTestFramework):
         tx.vin = self.get_inputs(in_amount)
         tx.vout = txouts
         tx_hex = self.nodes[0].signrawtransactionwithwallet(tx.serialize().hex())['hex']
-        return self.nodes[0].sendrawtransaction(tx_hex, 0)
+        return self.nodes[0].sendrawtransaction(tx_hex, 0, maxburnamount="0.01")
 
     def run_test(self):
         self.log.info("Create wallets")
-        self.init_wallet(0)
 
         self.log.info("Generate 128 blocks to mature wallet funds.")
         for _ in range(4):
-            self.nodes[0].generate(32)
+            self.generate(self.nodes[0], 32)
 
         self.log.info("Run tests")
         self.expiry_test_stage1()
@@ -140,7 +139,7 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info(" Post entry transaction")
         entry_txid = self.create_sign_post_tx(entry_amount + fee_amount, [CTxOut(bounty, create_deadpool_entry(n))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Allow async indexer to catch up (10s max)")
         self.wait_for_async_indexer(hash_of_n)
@@ -161,22 +160,22 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post announcement transaction")
         ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [CTxOut(ann_amount, create_deadpool_ann(n, claim_hash))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Create the claim transaction")
         claim_tx = CTransaction()
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid, 16), 0), CScript([claim_hash, q])))
-        claim_tx.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(claim_script))))
+        claim_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(claim_script))))
 
         self.log.info("Attempting to claim early fails")
         assert_raises_rpc_error(-26, "deadpool-claim-no-announce", self.nodes[0].sendrawtransaction, claim_tx.serialize().hex(), 0)
 
         self.log.info("Mature the announcement")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Claiming the same transaction at maturity works")
         claim_txid = self.nodes[0].sendrawtransaction(claim_tx.serialize().hex(), 0)
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         tx_from_wallet = self.nodes[0].gettransaction(claim_txid)
 
@@ -199,7 +198,7 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post entry transaction")
         entry_txid = self.create_sign_post_tx(entry_amount + fee_amount, [CTxOut(bounty, create_deadpool_entry(n))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Allow async indexer to catch up (10s max)")
         self.wait_for_async_indexer(hash_of_n)
@@ -219,12 +218,12 @@ class DeadpoolTest(BitcoinTestFramework):
         claim_hash = create_claim_hash(q, claim_script)
 
         self.log.info("Mature a non-existing announcement")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Claim transaction without announcement")
         claim_tx = CTransaction()
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid, 16), 0), CScript([claim_hash, q])))
-        claim_tx.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(claim_script))))
+        claim_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(claim_script))))
         assert_raises_rpc_error(-26, "deadpool-claim-no-announce", self.nodes[0].sendrawtransaction, claim_tx.serialize().hex(), 0)
         self.log.info("NO ANNOUNCE TEST ENDS")
 
@@ -245,7 +244,7 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post entry transaction")
         entry_txid = self.create_sign_post_tx(entry_amount + fee_amount, [CTxOut(bounty, create_deadpool_entry(n))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Allow async indexer to catch up (10s max)")
         self.wait_for_async_indexer(hash_of_n)
@@ -266,10 +265,10 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post announcement transaction")
         ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [CTxOut(ann_amount, create_deadpool_ann(n, claim_hash))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Mature the announcement...")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Network participant tries to hijack the bounty")
         evil_address = self.nodes[0].getnewaddress()
@@ -278,22 +277,22 @@ class DeadpoolTest(BitcoinTestFramework):
         self.log.info("Claim transaction with original claim_hash")
         evil_tx1 = CTransaction()
         evil_tx1.vin.append(CTxIn(COutPoint(int(entry_txid, 16), 0), CScript([claim_hash, q])))
-        evil_tx1.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(evil_script))))
+        evil_tx1.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(evil_script))))
         assert_raises_rpc_error(-26, "OP_ANNOUNCEVERIFY Claim-Hash does not match", self.nodes[0].sendrawtransaction, evil_tx1.serialize().hex(), 0)
 
         self.log.info("Claiming transaction with a claim_hash that matches the evil outscript")
         evil_claim_hash = create_claim_hash(q, evil_script)
         evil_tx2 = CTransaction()
         evil_tx2.vin.append(CTxIn(COutPoint(int(entry_txid, 16), 0), CScript([evil_claim_hash, q])))
-        evil_tx2.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(evil_script))))
+        evil_tx2.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(evil_script))))
         assert_raises_rpc_error(-26, "deadpool-claim-no-announce", self.nodes[0].sendrawtransaction, evil_tx2.serialize().hex(), 0)
 
         self.log.info("Claiming with the announced outscript actually works")
         honest_tx = CTransaction()
         honest_tx.vin.append(CTxIn(COutPoint(int(entry_txid, 16), 0), CScript([claim_hash, q])))
-        honest_tx.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(claim_script))))
+        honest_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(claim_script))))
         honest_txid = self.nodes[0].sendrawtransaction(honest_tx.serialize().hex(), 0)
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         tx_from_wallet = self.nodes[0].gettransaction(honest_txid)
 
@@ -323,7 +322,7 @@ class DeadpoolTest(BitcoinTestFramework):
           CTxOut(bounty, create_deadpool_entry(n2)),
         ])
         entry_txid2 = self.create_sign_post_tx(entry_amount + fee_amount, [CTxOut(bounty, create_deadpool_entry(n1))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Allow async indexer to catch up (2*10s max)")
         for hn in [hash_of_n1, hash_of_n2]:
@@ -357,23 +356,23 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post the first announcement transaction")
         ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [CTxOut(ann_amount, create_deadpool_ann(n1, claim_hash1))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Post the second announcement transaction")
         ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [CTxOut(ann_amount, create_deadpool_ann(n2, claim_hash2))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Mature both announcements...")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Claim all 3 bounties at once")
         claim_tx = CTransaction()
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid1, 16), 0), CScript([claim_hash1, q1])))
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid1, 16), 1), CScript([claim_hash2, q2])))
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid2, 16), 0), CScript([claim_hash1, q1])))
-        claim_tx.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(claim_script))))
+        claim_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(claim_script))))
         claim_txid = self.nodes[0].sendrawtransaction(claim_tx.serialize().hex(), 0)
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         tx_from_wallet = self.nodes[0].gettransaction(claim_txid)
 
@@ -397,7 +396,7 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post entry transaction")
         entry_txid = self.create_sign_post_tx(entry_amount + fee_amount, [CTxOut(bounty, create_deadpool_entry(self.expiry_test_cache.n))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Allow async indexer to catch up (10s max)")
         self.wait_for_async_indexer(hash_of_n)
@@ -418,10 +417,10 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post announcement transaction")
         ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [CTxOut(ann_amount, create_deadpool_ann(self.expiry_test_cache.n, claim_hash))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Mature the announcement...")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         chaininfo = self.nodes[0].getblockchaininfo()
         self.expiry_test_cache.ann_height = chaininfo['blocks']
@@ -454,26 +453,26 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Mine blocks until our announcement has expired")
         assert blocks_to_mine > 0
-        self.nodes[0].generate(blocks_to_mine)
+        self.generate(self.nodes[0], blocks_to_mine)
 
         claim_hash = create_claim_hash(self.expiry_test_cache.q, self.expiry_test_cache.claim_script)
 
         self.log.info("Create a claim transaction based on the announcement fails")
         claim_tx = CTransaction()
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid, 16), entry_vout), CScript([claim_hash, self.expiry_test_cache.q])))
-        claim_tx.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(self.expiry_test_cache.claim_script))))
+        claim_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(self.expiry_test_cache.claim_script))))
         assert_raises_rpc_error(-26, "deadpool-claim-no-announce", self.nodes[0].sendrawtransaction, claim_tx.serialize().hex(), 0)
 
         self.log.info("Re-post the announcement in a new transaction (burn more coin)")
         ann_txid = self.create_sign_post_tx(Decimal("0.0101"), [CTxOut(ann_amount, create_deadpool_ann(self.expiry_test_cache.n, claim_hash))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Mature the reposted announcement...")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Claiming after the reposted announcement is successful")
         claim_txid = self.nodes[0].sendrawtransaction(claim_tx.serialize().hex(), 0)
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         tx_from_wallet = self.nodes[0].gettransaction(claim_txid)
 
@@ -502,7 +501,7 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info(" Post entry transaction")
         entry_txid = self.create_sign_post_tx(entry_amount + fee_amount, [CTxOut(bounty, create_deadpool_entry(n))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Allow async indexer to catch up (10s max)")
         self.wait_for_async_indexer(hash_of_n)
@@ -523,18 +522,18 @@ class DeadpoolTest(BitcoinTestFramework):
 
         self.log.info("Post announcement transaction")
         ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [CTxOut(ann_amount, create_deadpool_ann(n, claim_hash))])
-        self.nodes[0].generate(1)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Mature the announcement")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Create the claim transaction")
         claim_tx = CTransaction()
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid, 16), 0), CScript([claim_hash, q])))
-        claim_tx.vout.append(CTxOut(claim_amount, CScript(hex_str_to_bytes(claim_script))))
+        claim_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(claim_script))))
         assert_raises_rpc_error(-26, "deadpool-claim-no-announce", self.nodes[0].sendrawtransaction, claim_tx.serialize().hex(), 0)
 
         self.log.info("LOW BURN TEST ENDS")
 
 if __name__ == '__main__':
-    DeadpoolTest().main()
+    DeadpoolTest(__file__).main()

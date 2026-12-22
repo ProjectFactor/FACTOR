@@ -4,9 +4,11 @@ FACTOR Core implements an independent UTXO blockchain whose principal mining wor
 
 Reviewed source: [`e224c5277`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chainparams.cpp), version fields 6.0.43; documentation review December 2, 2026. This is a descriptive engineering reference. The applicable implementation and validated chain state determine active behavior; release publication alone does not prove activation.
 
+**Port status:** This page records the cited FACTOR v22-derived rule or service review. The checked-out v32.1 integration is guarded and pre-release; follow [its audit](factor-v32-release-audit.md) and current source for port-specific behavior. No v32 network activation is implied.
+
 ## Components and trust boundaries
 
-The implementation descends from Bitcoin Core v22.0. It retains transaction inputs and outputs, Script, peer networking, a mempool, block storage, wallets and local JSON-RPC. Its network, proof of work, header, difficulty, chainwork, subsidy and Deadpool rules differ from Bitcoin. Bitcoin nodes and miners cannot validate or mine FACTOR by using Bitcoin consensus rules.
+The deployed implementation descends from Bitcoin Core v22.0; this guarded port uses Bitcoin Core v32.1 infrastructure. It retains transaction inputs and outputs, Script, peer networking, a mempool, block storage, wallets and local JSON-RPC. Its network, proof of work, header, difficulty, chainwork, subsidy and Deadpool rules differ from Bitcoin. Bitcoin nodes and miners cannot validate or mine FACTOR by using Bitcoin consensus rules.
 
 | Component | Implementation and responsibility |
 | --- | --- |

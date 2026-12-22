@@ -1,5 +1,5 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
-// Copyright (c) 2009-2020 The Bitcoin Core developers
+// Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -9,6 +9,12 @@
 #include <primitives/transaction.h>
 #include <serialize.h>
 #include <uint256.h>
+#include <util/time.h>
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 
 /** Nodes collect new transactions into a block, hash them into a hash tree,
  * and scan through nonce values to make the block's hash satisfy proof-of-work
@@ -20,13 +26,13 @@
 class CBlockHeader
 {
 public:
-    // header
+    // FACTOR's on-wire and on-disk header is 218 bytes in this exact order.
     uint1024 nP1;
-    uint256  hashPrevBlock;
-    uint256  hashMerkleRoot;
+    uint256 hashPrevBlock;
+    uint256 hashMerkleRoot;
     uint64_t nNonce;
-    int64_t  wOffset;
-    int32_t  nVersion;
+    int64_t wOffset;
+    int32_t nVersion;
     uint32_t nTime;
     uint16_t nBits;
 
@@ -35,18 +41,15 @@ public:
         SetNull();
     }
 
-    SERIALIZE_METHODS(CBlockHeader, obj) { READWRITE( obj.nP1,
-                                                      obj.hashPrevBlock, 
-                                                      obj.hashMerkleRoot, 
-                                                      obj.nNonce, 
-                                                      obj.wOffset,
-                                                      obj.nVersion,
-                                                      obj.nTime, 
-                                                      obj.nBits ); }
+    SERIALIZE_METHODS(CBlockHeader, obj)
+    {
+        READWRITE(obj.nP1, obj.hashPrevBlock, obj.hashMerkleRoot,
+                  obj.nNonce, obj.wOffset, obj.nVersion, obj.nTime, obj.nBits);
+    }
 
     void SetNull()
     {
-	nP1.SetNull();
+        nP1.SetNull();
         hashPrevBlock.SetNull();
         hashMerkleRoot.SetNull();
         nNonce = 0;
@@ -63,6 +66,11 @@ public:
 
     uint256 GetHash() const;
 
+    NodeSeconds Time() const
+    {
+        return NodeSeconds{std::chrono::seconds{nTime}};
+    }
+
     int64_t GetBlockTime() const
     {
         return (int64_t)nTime;
@@ -76,8 +84,10 @@ public:
     // network and disk
     std::vector<CTransactionRef> vtx;
 
-    // memory only
-    mutable bool fChecked;
+    // Memory-only flags for caching expensive checks
+    mutable bool fChecked;                            // CheckBlock()
+    mutable bool m_checked_witness_commitment{false}; // CheckWitnessCommitment()
+    mutable bool m_checked_merkle_root{false};        // CheckMerkleRoot()
 
     CBlock()
     {
@@ -92,8 +102,7 @@ public:
 
     SERIALIZE_METHODS(CBlock, obj)
     {
-        READWRITEAS(CBlockHeader, obj);
-        READWRITE(obj.vtx);
+        READWRITE(AsBase<CBlockHeader>(obj), obj.vtx);
     }
 
     void SetNull()
@@ -101,21 +110,8 @@ public:
         CBlockHeader::SetNull();
         vtx.clear();
         fChecked = false;
-    }
-
-    CBlockHeader GetBlockHeader() const
-    {
-        CBlockHeader block;
-        block.nP1                 = nP1;
-        block.hashPrevBlock       = hashPrevBlock;
-        block.hashMerkleRoot      = hashMerkleRoot;
-        block.nNonce              = nNonce;
-        block.wOffset             = wOffset;
-        block.nVersion            = nVersion;
-        block.nTime               = nTime;
-        block.nBits               = nBits;
-
-        return block;
+        m_checked_witness_commitment = false;
+        m_checked_merkle_root = false;
     }
 
     std::string ToString() const;
@@ -127,17 +123,25 @@ public:
  */
 struct CBlockLocator
 {
+    /** Historically CBlockLocator's version field has been written to network
+     * streams as the negotiated protocol version and to disk streams as the
+     * client version, but the value has never been used.
+     *
+     * Hard-code to the highest protocol version ever written to a network stream.
+     * SerParams can be used if the field requires any meaning in the future,
+     **/
+    static constexpr int DUMMY_VERSION = 70016;
+
     std::vector<uint256> vHave;
 
-    CBlockLocator() {}
+    CBlockLocator() = default;
 
-    explicit CBlockLocator(const std::vector<uint256>& vHaveIn) : vHave(vHaveIn) {}
+    explicit CBlockLocator(std::vector<uint256>&& have) : vHave(std::move(have)) {}
 
     SERIALIZE_METHODS(CBlockLocator, obj)
     {
-        int nVersion = s.GetVersion();
-        if (!(s.GetType() & SER_GETHASH))
-            READWRITE(nVersion);
+        int nVersion = DUMMY_VERSION;
+        READWRITE(nVersion);
         READWRITE(obj.vHave);
     }
 

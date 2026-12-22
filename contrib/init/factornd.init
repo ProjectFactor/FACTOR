@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+#  factornd The FACTOR node daemon.
+#
+#
+# chkconfig: 345 80 20
+# description: factornd
+# processname: factornd
+#
+
+# Source function library.
+. /etc/init.d/functions
+
+# you can override defaults in /etc/sysconfig/factornd, see below
+if [ -f /etc/sysconfig/factornd ]; then
+        . /etc/sysconfig/factornd
+fi
+
+RETVAL=0
+
+prog=factornd
+# you can override the lockfile via FACTORND_LOCKFILE in /etc/sysconfig/factornd
+lockfile=${FACTORND_LOCKFILE-/var/lock/subsys/factornd}
+pidfile=${FACTORND_PIDFILE-/var/run/factorn/factornd.pid}
+
+# factornd defaults to /usr/bin/factornd, override with FACTORND_BIN
+factornd=${FACTORND_BIN-/usr/bin/factornd}
+factornd_user=${FACTORND_USER-factorn}
+factornd_group=${FACTORND_GROUP-factorn}
+factornd_conf=${FACTORND_CONFIGFILE-/etc/factorn/factorn.conf}
+factornd_datadir=${FACTORND_DATADIR-/var/lib/factorn}
+
+# factornd opts default to -disablewallet, override with FACTORND_OPTS
+factornd_opts=${FACTORND_OPTS--disablewallet}
+
+start() {
+    echo -n $"Starting $prog: "
+    install -d -m 0750 -o "$factornd_user" -g "$factornd_group" "$(dirname "$pidfile")" "$factornd_datadir"
+    daemon --user "$factornd_user" $DAEMONOPTS "$factornd" \
+        -conf="$factornd_conf" -datadir="$factornd_datadir" -pid="$pidfile" \
+        -daemon $factornd_opts
+    RETVAL=$?
+    echo
+    [ $RETVAL -eq 0 ] && touch $lockfile
+    return $RETVAL
+}
+
+stop() {
+    echo -n $"Stopping $prog: "
+    killproc $prog -t600
+    RETVAL=$?
+    echo
+    [ $RETVAL -eq 0 ] && rm -f $lockfile
+    return $RETVAL
+}
+
+case "$1" in
+    start)
+        start
+        ;;
+    stop)
+        stop
+        ;;
+    status)
+        status $prog
+        ;;
+    restart)
+        stop
+        start
+        ;;
+    *)
+        echo "Usage: service $prog {start|stop|status|restart}"
+        exit 1
+        ;;
+esac

@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
-# Copyright (c) 2018-2020 The Bitcoin Core developers
+# Copyright (c) 2018-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test the avoid_reuse and setwalletflag features."""
 
+from decimal import Decimal
+
+from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
+    assert_not_equal,
     assert_approx,
     assert_equal,
     assert_raises_rpc_error,
 )
 
+TEST_COIN = Decimal("0.01")
+
+def test_amount(coins):
+    return Decimal(str(coins)) * TEST_COIN
+
 def reset_balance(node, discardaddr):
     '''Throw away all owned coins by the node so it gets a balance of 0.'''
     balance = node.getbalance(avoid_reuse=False)
-    if balance > 0.5:
+    if balance > test_amount(0.5):
         node.sendtoaddress(address=discardaddr, amount=balance, subtractfeefromamount=True, avoid_reuse=False)
 
 def count_unspent(node):
@@ -42,7 +51,7 @@ def count_unspent(node):
     r["reused"]["supported"] = supports_reused
     return r
 
-def assert_unspent(node, total_count=None, total_sum=None, reused_supported=None, reused_count=None, reused_sum=None, margin=0.001):
+def assert_unspent(node, total_count=None, total_sum=None, reused_supported=None, reused_count=None, reused_sum=None, margin=0.0001):
     '''Make assertions about a node's unspent output statistics'''
     stats = count_unspent(node)
     if total_count is not None:
@@ -56,19 +65,19 @@ def assert_unspent(node, total_count=None, total_sum=None, reused_supported=None
     if reused_sum is not None:
         assert_approx(stats["reused"]["sum"], reused_sum, margin)
 
-def assert_balances(node, mine, margin=0.001):
+def assert_balances(node, mine, margin=0.0001):
     '''Make assertions about a node's getbalances output'''
     got = node.getbalances()["mine"]
     for k,v in mine.items():
         assert_approx(got[k], v, margin)
 
 class AvoidReuseTest(BitcoinTestFramework):
-
     def set_test_params(self):
         self.num_nodes = 2
-        # This test isn't testing txn relay/timing, so set whitelist on the
-        # peers for instant txn relay. This speeds up the test run time 2-3x.
-        self.extra_args = [["-whitelist=noban@127.0.0.1"]] * self.num_nodes
+        # whitelist peers to speed up tx relay / mempool sync
+        self.noban_tx_relay = True
+        # Preserve the small-output balance tolerances while testing address reuse.
+        self.extra_args = [["-mintxfee=0.00001000"] for _ in range(self.num_nodes)]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -79,8 +88,8 @@ class AvoidReuseTest(BitcoinTestFramework):
         self.test_persistence()
         self.test_immutable()
 
-        self.nodes[0].generate(110)
-        self.sync_all()
+        # Fund the 202-output grouping case with matured FACTOR rewards.
+        self.generate(self.nodes[0], 2 * COINBASE_MATURITY + 2)
         self.test_change_remains_change(self.nodes[1])
         reset_balance(self.nodes[1], self.nodes[0].getnewaddress())
         self.test_sending_from_reused_address_without_avoid_reuse()
@@ -106,7 +115,9 @@ class AvoidReuseTest(BitcoinTestFramework):
 
         # Flags should be node1.avoid_reuse=false, node2.avoid_reuse=true
         assert_equal(self.nodes[0].getwalletinfo()["avoid_reuse"], False)
+        assert_equal(sorted(self.nodes[0].getwalletinfo()["flags"]), sorted(["descriptor_wallet", "last_hardened_xpub_cached"]))
         assert_equal(self.nodes[1].getwalletinfo()["avoid_reuse"], True)
+        assert_equal(sorted(self.nodes[1].getwalletinfo()["flags"]), sorted(["descriptor_wallet", "last_hardened_xpub_cached", "avoid_reuse"]))
 
         self.restart_node(1)
         self.connect_nodes(0, 1)
@@ -118,6 +129,19 @@ class AvoidReuseTest(BitcoinTestFramework):
         # Attempting to set flag to its current state should throw
         assert_raises_rpc_error(-8, "Wallet flag is already set to false", self.nodes[0].setwalletflag, 'avoid_reuse', False)
         assert_raises_rpc_error(-8, "Wallet flag is already set to true", self.nodes[1].setwalletflag, 'avoid_reuse', True)
+
+        assert_raises_rpc_error(-8, "Unknown wallet flag: abc", self.nodes[0].setwalletflag, 'abc', True)
+
+        # Create a wallet with avoid reuse, and test that disabling it afterwards persists
+        self.nodes[1].createwallet(wallet_name="avoid_reuse_persist", avoid_reuse=True)
+        w = self.nodes[1].get_wallet_rpc("avoid_reuse_persist")
+        assert_equal(w.getwalletinfo()["avoid_reuse"], True)
+        w.setwalletflag("avoid_reuse", False)
+        assert_equal(w.getwalletinfo()["avoid_reuse"], False)
+        w.unloadwallet()
+        self.nodes[1].loadwallet("avoid_reuse_persist")
+        assert_equal(w.getwalletinfo()["avoid_reuse"], False)
+        w.unloadwallet()
 
     def test_immutable(self):
         '''Test immutable wallet flags'''
@@ -143,8 +167,8 @@ class AvoidReuseTest(BitcoinTestFramework):
 
         reset_balance(node, node.getnewaddress())
         addr = node.getnewaddress()
-        txid = node.sendtoaddress(addr, 0.003161907)
-        out = node.listunspent(minconf=0, query_options={'minimumAmount': 2*0.003161907})
+        txid = node.sendtoaddress(addr, test_amount(1))
+        out = node.listunspent(minconf=0, query_options={'minimumAmount': test_amount(2)})
         assert_equal(len(out), 1)
         assert_equal(out[0]['txid'], txid)
         changeaddr = out[0]['address']
@@ -152,7 +176,7 @@ class AvoidReuseTest(BitcoinTestFramework):
         # Make sure it's starting out as change as expected
         assert node.getaddressinfo(changeaddr)['ischange']
         for logical_tx in node.listtransactions():
-            assert logical_tx.get('address') != changeaddr
+            assert_not_equal(logical_tx.get('address'), changeaddr)
 
         # Spend it
         reset_balance(node, node.getnewaddress())
@@ -160,7 +184,7 @@ class AvoidReuseTest(BitcoinTestFramework):
         # It should still be change
         assert node.getaddressinfo(changeaddr)['ischange']
         for logical_tx in node.listtransactions():
-            assert logical_tx.get('address') != changeaddr
+            assert_not_equal(logical_tx.get('address'), changeaddr)
 
     def test_sending_from_reused_address_without_avoid_reuse(self):
         '''
@@ -173,45 +197,42 @@ class AvoidReuseTest(BitcoinTestFramework):
         fundaddr = self.nodes[1].getnewaddress()
         retaddr = self.nodes[0].getnewaddress()
 
-        self.nodes[0].sendtoaddress(fundaddr, 10*0.003161907)
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.nodes[0].sendtoaddress(fundaddr, test_amount(10))
+        self.generate(self.nodes[0], 1)
 
         # listunspent should show 1 single, unused 10 btc output
-        assert_unspent(self.nodes[1], total_count=1, total_sum=10*0.003161907, reused_supported=True, reused_count=0)
+        assert_unspent(self.nodes[1], total_count=1, total_sum=test_amount(10), reused_supported=True, reused_count=0)
         # getbalances should show no used, 10 btc trusted
-        assert_balances(self.nodes[1], mine={"used": 0, "trusted": 10})
+        assert_balances(self.nodes[1], mine={"used": 0, "trusted": test_amount(10)})
         # node 0 should not show a used entry, as it does not enable avoid_reuse
-        assert("used" not in self.nodes[0].getbalances()["mine"])
+        assert "used" not in self.nodes[0].getbalances()["mine"]
 
-        self.nodes[1].sendtoaddress(retaddr, 5*0.003161907)
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.nodes[1].sendtoaddress(retaddr, test_amount(5))
+        self.generate(self.nodes[0], 1)
 
         # listunspent should show 1 single, unused 5 btc output
-        assert_unspent(self.nodes[1], total_count=1, total_sum=5*0.003161907, reused_supported=True, reused_count=0)
+        assert_unspent(self.nodes[1], total_count=1, total_sum=test_amount(5), reused_supported=True, reused_count=0)
         # getbalances should show no used, 5 btc trusted
-        assert_balances(self.nodes[1], mine={"used": 0, "trusted": 5})
+        assert_balances(self.nodes[1], mine={"used": 0, "trusted": test_amount(5)})
 
-        self.nodes[0].sendtoaddress(fundaddr, 0.003161907)
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.nodes[0].sendtoaddress(fundaddr, test_amount(10))
+        self.generate(self.nodes[0], 1)
 
         # listunspent should show 2 total outputs (5, 10 btc), one unused (5), one reused (10)
-        assert_unspent(self.nodes[1], total_count=2, total_sum=15*0.003161907, reused_count=1, reused_sum=10*0.003161907)
+        assert_unspent(self.nodes[1], total_count=2, total_sum=test_amount(15), reused_count=1, reused_sum=test_amount(10))
         # getbalances should show 10 used, 5 btc trusted
-        assert_balances(self.nodes[1], mine={"used": 10, "trusted": 5})
+        assert_balances(self.nodes[1], mine={"used": test_amount(10), "trusted": test_amount(5)})
 
-        self.nodes[1].sendtoaddress(address=retaddr, amount=10*0.003161907, avoid_reuse=False)
+        self.nodes[1].sendtoaddress(address=retaddr, amount=test_amount(10), avoid_reuse=False)
 
         # listunspent should show 1 total outputs (5 btc), unused
-        assert_unspent(self.nodes[1], total_count=1, total_sum=5*0.003161907, reused_count=0)
+        assert_unspent(self.nodes[1], total_count=1, total_sum=test_amount(5), reused_count=0)
         # getbalances should show no used, 5 btc trusted
-        assert_balances(self.nodes[1], mine={"used": 0, "trusted": 5})
+        assert_balances(self.nodes[1], mine={"used": 0, "trusted": test_amount(5)})
 
         # node 1 should now have about 5 btc left (for both cases)
-        assert_approx(self.nodes[1].getbalance(), 5*0.003161907, 0.001)
-        assert_approx(self.nodes[1].getbalance(avoid_reuse=False), 5, 0.001)
+        assert_approx(self.nodes[1].getbalance(), test_amount(5), 0.0001)
+        assert_approx(self.nodes[1].getbalance(avoid_reuse=False), test_amount(5), 0.0001)
 
     def test_sending_from_reused_address_fails(self, second_addr_type):
         '''
@@ -227,62 +248,21 @@ class AvoidReuseTest(BitcoinTestFramework):
         fundaddr = self.nodes[1].getnewaddress(label="", address_type="legacy")
         retaddr = self.nodes[0].getnewaddress()
 
-        self.nodes[0].sendtoaddress(fundaddr, 10*0.003161907)
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.nodes[0].sendtoaddress(fundaddr, test_amount(10))
+        self.generate(self.nodes[0], 1)
 
         # listunspent should show 1 single, unused 10 btc output
-        assert_unspent(self.nodes[1], total_count=1, total_sum=10*0.003161907, reused_supported=True, reused_count=0)
+        assert_unspent(self.nodes[1], total_count=1, total_sum=test_amount(10), reused_supported=True, reused_count=0)
         # getbalances should show no used, 10 btc trusted
-        assert_balances(self.nodes[1], mine={"used": 0, "trusted": 10*0.003161907})
+        assert_balances(self.nodes[1], mine={"used": 0, "trusted": test_amount(10)})
 
-        self.nodes[1].sendtoaddress(retaddr, 5)
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.nodes[1].sendtoaddress(retaddr, test_amount(5))
+        self.generate(self.nodes[0], 1)
 
         # listunspent should show 1 single, unused 5 btc output
-        assert_unspent(self.nodes[1], total_count=1, total_sum=5, reused_supported=True, reused_count=0)
+        assert_unspent(self.nodes[1], total_count=1, total_sum=test_amount(5), reused_supported=True, reused_count=0)
         # getbalances should show no used, 5 btc trusted
-        assert_balances(self.nodes[1], mine={"used": 0, "trusted": 5})
-
-        if not self.options.descriptors:
-            # For the second send, we transmute it to a related single-key address
-            # to make sure it's also detected as re-use
-            fund_spk = self.nodes[0].getaddressinfo(fundaddr)["scriptPubKey"]
-            fund_decoded = self.nodes[0].decodescript(fund_spk)
-            if second_addr_type == "p2sh-segwit":
-                new_fundaddr = fund_decoded["segwit"]["p2sh-segwit"]
-            elif second_addr_type == "bech32":
-                new_fundaddr = fund_decoded["segwit"]["address"]
-            else:
-                new_fundaddr = fundaddr
-                assert_equal(second_addr_type, "legacy")
-
-            self.nodes[0].sendtoaddress(new_fundaddr, 10*0.003161907)
-            self.nodes[0].generate(1)
-            self.sync_all()
-
-            # listunspent should show 2 total outputs (5, 10 btc), one unused (5), one reused (10)
-            assert_unspent(self.nodes[1], total_count=2, total_sum=15, reused_count=1, reused_sum=10)
-            # getbalances should show 10 used, 5 btc trusted
-            assert_balances(self.nodes[1], mine={"used": 10*0.003161907, "trusted": 5*0.003161907})
-
-            # node 1 should now have a balance of 5 (no dirty) or 15 (including dirty)
-            assert_approx(self.nodes[1].getbalance(), 5, 0.001)
-            assert_approx(self.nodes[1].getbalance(avoid_reuse=False), 15, 0.001)
-
-            assert_raises_rpc_error(-6, "Insufficient funds", self.nodes[1].sendtoaddress, retaddr, 10)
-
-            self.nodes[1].sendtoaddress(retaddr, 4*0.003161907)
-
-            # listunspent should show 2 total outputs (1, 10 btc), one unused (1), one reused (10)
-            assert_unspent(self.nodes[1], total_count=2, total_sum=11*0.003161907, reused_count=1, reused_sum=10*0.003161907)
-            # getbalances should show 10 used, 1 btc trusted
-            assert_balances(self.nodes[1], mine={"used": 10, "trusted": 1})
-
-            # node 1 should now have about 1 btc left (no dirty) and 11 (including dirty)
-            assert_approx(self.nodes[1].getbalance(), 1, 0.001)
-            assert_approx(self.nodes[1].getbalance(avoid_reuse=False), 11, 0.001)
+        assert_balances(self.nodes[1], mine={"used": 0, "trusted": test_amount(5)})
 
     def test_getbalances_used(self):
         '''
@@ -300,19 +280,18 @@ class AvoidReuseTest(BitcoinTestFramework):
 
         # send multiple transactions, reusing one address
         for _ in range(101):
-            self.nodes[0].sendtoaddress(new_addr, 0.003161907)
+            self.nodes[0].sendtoaddress(new_addr, test_amount(1))
 
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.generate(self.nodes[0], 1)
 
         # send transaction that should not use all the available outputs
         # per the current coin selection algorithm
-        self.nodes[1].sendtoaddress(ret_addr, 5*0.003161907)
+        self.nodes[1].sendtoaddress(ret_addr, test_amount(5))
 
         # getbalances and listunspent should show the remaining outputs
         # in the reused address as used/reused
-        assert_unspent(self.nodes[1], total_count=2, total_sum=96, reused_count=1, reused_sum=1, margin=0.01)
-        assert_balances(self.nodes[1], mine={"used": 1, "trusted": 95}, margin=0.01)
+        assert_unspent(self.nodes[1], total_count=2, total_sum=test_amount(96), reused_count=1, reused_sum=test_amount(1), margin=0.0001)
+        assert_balances(self.nodes[1], mine={"used": test_amount(1), "trusted": test_amount(95)}, margin=0.0001)
 
     def test_full_destination_group_is_preferred(self):
         '''
@@ -332,14 +311,13 @@ class AvoidReuseTest(BitcoinTestFramework):
 
         # Send 101 outputs of 1 BTC to the same, reused address in the wallet
         for _ in range(101):
-            self.nodes[0].sendtoaddress(new_addr, 1)
+            self.nodes[0].sendtoaddress(new_addr, test_amount(1))
 
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.generate(self.nodes[0], 1)
 
         # Sending a transaction that is smaller than each one of the
         # available outputs
-        txid = self.nodes[1].sendtoaddress(address=ret_addr, amount=0.5)
+        txid = self.nodes[1].sendtoaddress(address=ret_addr, amount=test_amount(0.5))
         inputs = self.nodes[1].getrawtransaction(txid, 1)["vin"]
 
         # The transaction should use 100 inputs exactly
@@ -361,14 +339,13 @@ class AvoidReuseTest(BitcoinTestFramework):
 
         # Send 202 outputs of 1 BTC to the same, reused address in the wallet
         for _ in range(202):
-            self.nodes[0].sendtoaddress(new_addr, 0.003161907)
+            self.nodes[0].sendtoaddress(new_addr, test_amount(1))
 
-        self.nodes[0].generate(1)
-        self.sync_all()
+        self.generate(self.nodes[0], 1)
 
         # Sending a transaction that needs to use the full groups
         # of 100 inputs but also the incomplete group of 2 inputs.
-        txid = self.nodes[1].sendtoaddress(address=ret_addr, amount=200.5*0.003161907)
+        txid = self.nodes[1].sendtoaddress(address=ret_addr, amount=test_amount(200.5))
         inputs = self.nodes[1].getrawtransaction(txid, 1)["vin"]
 
         # The transaction should use 202 inputs exactly
@@ -376,4 +353,4 @@ class AvoidReuseTest(BitcoinTestFramework):
 
 
 if __name__ == '__main__':
-    AvoidReuseTest().main()
+    AvoidReuseTest(__file__).main()

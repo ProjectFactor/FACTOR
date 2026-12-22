@@ -1,12 +1,12 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
-// Copyright (c) 2009-2020 The Bitcoin Core developers
+// Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #ifndef BITCOIN_COMPRESSOR_H
 #define BITCOIN_COMPRESSOR_H
 
-#include <amount.h>
+#include <consensus/amount.h>
 #include <prevector.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
@@ -52,8 +52,8 @@ bool TryDecompressAmount(uint64_t compressed, uint64_t& amount);
 
 /** First exponent-9 amount code above MAX_MONEY. Codes for exponents 0..8
  * end in 1..9, so no MoneyRange-valid legacy amount can emit this code. */
-static constexpr uint64_t AMOUNT_COMPRESSION_ESCAPE = 46116860190ULL;
-static_assert(AMOUNT_COMPRESSION_ESCAPE == (static_cast<uint64_t>(MAX_MONEY) / 1000000000ULL + 1) * 10ULL);
+inline constexpr uint64_t AMOUNT_COMPRESSION_ESCAPE{46'116'860'190ULL};
+static_assert(AMOUNT_COMPRESSION_ESCAPE == (static_cast<uint64_t>(MAX_MONEY) / 1'000'000'000ULL + 1) * 10ULL);
 
 /** Compact serializer for scripts.
  *
@@ -70,22 +70,22 @@ struct ScriptCompression
 {
     /**
      * make this static for now (there are only 6 special scripts defined)
-     * this can potentially be extended together with a new nVersion for
-     * transactions, in which case this value becomes dependent on nVersion
+     * this can potentially be extended together with a new version for
+     * transactions, in which case this value becomes dependent on version
      * and nHeight of the enclosing transaction.
      */
-    static const unsigned int nSpecialScripts = 6;
+    static constexpr unsigned int nSpecialScripts{6};
 
     template<typename Stream>
     void Ser(Stream &s, const CScript& script) {
         CompressedScript compr;
         if (CompressScript(script, compr)) {
-            s << MakeSpan(compr);
+            s << std::span{compr};
             return;
         }
         unsigned int nSize = script.size() + nSpecialScripts;
         s << VARINT(nSize);
-        s << MakeSpan(script);
+        s << std::span{script};
     }
 
     template<typename Stream>
@@ -94,7 +94,7 @@ struct ScriptCompression
         s >> VARINT(nSize);
         if (nSize < nSpecialScripts) {
             CompressedScript vch(GetSpecialScriptSize(nSize), 0x00);
-            s >> MakeSpan(vch);
+            s >> std::span{vch};
             DecompressScript(script, nSize, vch);
             return;
         }
@@ -105,7 +105,7 @@ struct ScriptCompression
             s.ignore(nSize);
         } else {
             script.resize(nSize);
-            s >> MakeSpan(script);
+            s >> std::span{script};
         }
     }
 };
@@ -114,7 +114,7 @@ struct AmountCompression
 {
     template<typename Stream, typename I> void Ser(Stream& s, I val)
     {
-        static_assert(std::is_same<I, CAmount>::value, "AmountCompression requires CAmount");
+        static_assert(std::is_same_v<I, CAmount>, "AmountCompression requires CAmount");
         const uint64_t amount = static_cast<uint64_t>(val);
         if (amount > static_cast<uint64_t>(MAX_MONEY)) {
             throw std::ios_base::failure("AmountCompression: amount out of range");
@@ -129,7 +129,7 @@ struct AmountCompression
     }
     template<typename Stream, typename I> void Unser(Stream& s, I& val)
     {
-        static_assert(std::is_same<I, CAmount>::value, "AmountCompression requires CAmount");
+        static_assert(std::is_same_v<I, CAmount>, "AmountCompression requires CAmount");
         uint64_t compressed;
         s >> VARINT(compressed);
         uint64_t amount;

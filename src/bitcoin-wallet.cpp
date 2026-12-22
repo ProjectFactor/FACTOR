@@ -1,23 +1,38 @@
-// Copyright (c) 2016-2020 The Bitcoin Core developers
+// Copyright (c) 2016-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#if defined(HAVE_CONFIG_H)
-#include <config/bitcoin-config.h>
-#endif
+#include <bitcoin-build-config.h> // IWYU pragma: keep
 
 #include <chainparams.h>
 #include <chainparamsbase.h>
+#include <clientversion.h>
+#include <common/args.h>
+#include <common/license_info.h>
+#include <common/system.h>
+#include <compat/compat.h>
+#include <crypto/sha256.h>
+#include <interfaces/init.h>
+#include <key.h>
 #include <logging.h>
-#include <util/system.h>
+#include <pubkey.h>
+#include <tinyformat.h>
+#include <util/exception.h>
 #include <util/translation.h>
-#include <util/url.h>
 #include <wallet/wallettool.h>
 
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
 #include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
 
-const std::function<std::string(const char*)> G_TRANSLATION_FUN = nullptr;
-UrlDecodeFn* const URL_DECODE = nullptr;
+using util::Join;
+
+const TranslateFn G_TRANSLATION_FUN{nullptr};
 
 static void SetupWalletToolArgs(ArgsManager& argsman)
 {
@@ -25,68 +40,133 @@ static void SetupWalletToolArgs(ArgsManager& argsman)
     SetupChainParamsBaseOptions(argsman);
 
     argsman.AddArg("-version", "Print version and exit", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
-    argsman.AddArg("-datadir=<dir>", "Specify data directory", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    argsman.AddArg("-datadir=<dir>", "Specify data directory", ArgsManager::ALLOW_ANY | ArgsManager::DISALLOW_NEGATION, OptionsCategory::OPTIONS);
     argsman.AddArg("-wallet=<wallet-name>", "Specify wallet name", ArgsManager::ALLOW_ANY | ArgsManager::NETWORK_ONLY, OptionsCategory::OPTIONS);
-    argsman.AddArg("-dumpfile=<file name>", "When used with 'dump', writes out the records to this file. When used with 'createfromdump', loads the records into a new wallet.", ArgsManager::ALLOW_STRING, OptionsCategory::OPTIONS);
+    argsman.AddArg("-dumpfile=<file name>", "When used with 'dump', writes out the records to this file. When used with 'createfromdump', loads the records into a new wallet.", ArgsManager::ALLOW_ANY | ArgsManager::DISALLOW_NEGATION, OptionsCategory::COMMAND_OPTIONS);
     argsman.AddArg("-debug=<category>", "Output debugging information (default: 0).", ArgsManager::ALLOW_ANY, OptionsCategory::DEBUG_TEST);
-    argsman.AddArg("-descriptors", "Create descriptors wallet. Only for 'create'", ArgsManager::ALLOW_BOOL, OptionsCategory::OPTIONS);
-    argsman.AddArg("-format=<format>", "The format of the wallet file to create. Either \"bdb\" or \"sqlite\". Only used with 'createfromdump'", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-printtoconsole", "Send trace/debug info to console (default: 1 when no -debug is true, 0 otherwise).", ArgsManager::ALLOW_ANY, OptionsCategory::DEBUG_TEST);
 
     argsman.AddCommand("info", "Get wallet info");
-    argsman.AddCommand("create", "Create new wallet file");
-    argsman.AddCommand("salvage", "Attempt to recover private keys from a corrupt wallet. Warning: 'salvage' is experimental.");
-    argsman.AddCommand("dump", "Print out all of the wallet key-value records");
-    argsman.AddCommand("createfromdump", "Create new wallet file from dumped records");
+    argsman.AddCommand("create", "Create a new descriptor wallet file");
+    argsman.AddCommand("dump", "Print out all of the wallet key-value records", {"-dumpfile"});
+    argsman.AddCommand("createfromdump", "Create new wallet file from dumped records", {"-dumpfile"});
 }
 
-static bool WalletAppInit(ArgsManager& args, int argc, char* argv[])
+static std::optional<int> WalletAppInit(ArgsManager& args, int argc, char* argv[])
 {
     SetupWalletToolArgs(args);
     std::string error_message;
     if (!args.ParseParameters(argc, argv, error_message)) {
         tfm::format(std::cerr, "Error parsing command line arguments: %s\n", error_message);
-        return false;
+        return EXIT_FAILURE;
     }
-    if (argc < 2 || HelpRequested(args) || args.IsArgSet("-version")) {
-        std::string strUsage = strprintf("%s factorn-wallet version", PACKAGE_NAME) + " " + FormatFullVersion() + "\n";
-        if (!args.IsArgSet("-version")) {
+    const bool missing_args{argc < 2};
+    if (missing_args || HelpRequested(args) || args.GetBoolArg("-version", false)) {
+        std::string strUsage = strprintf("%s factorn-wallet utility version", CLIENT_NAME) + " " + FormatFullVersion() + "\n";
+
+        if (args.GetBoolArg("-version", false)) {
+            strUsage += FormatParagraph(LicenseInfo());
+        } else {
             strUsage += "\n"
-                        "factorn-wallet is an offline tool for creating and interacting with " PACKAGE_NAME " wallet files.\n"
-                        "By default factorn-wallet will act on wallets in the default mainnet wallet directory in the datadir.\n"
-                        "To change the target wallet, use the -datadir, -wallet and -testnet/-regtest arguments.\n\n"
-                        "Usage:\n"
-                        "  factorn-wallet [options] <command>\n";
+                "factorn-wallet is an offline tool for creating and interacting with " CLIENT_NAME " wallet files.\n\n"
+                "By default factorn-wallet acts on wallets in the mainnet wallet directory under the data directory.\n\n"
+                "To change the target wallet, use the -datadir, -wallet and (test)chain selection arguments.\n"
+                "\n"
+                "Usage: factorn-wallet [options] <command>\n"
+                "\n";
             strUsage += "\n" + args.GetHelpMessage();
         }
         tfm::format(std::cout, "%s", strUsage);
-        return false;
+        if (missing_args) {
+            tfm::format(std::cerr, "Error: too few parameters\n");
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
     }
 
     // check for printtoconsole, allow -debug
     LogInstance().m_print_to_console = args.GetBoolArg("-printtoconsole", args.GetBoolArg("-debug", false));
 
-    if (!CheckDataDirOption()) {
+    if (!CheckDataDirOption(args)) {
         tfm::format(std::cerr, "Error: Specified data directory \"%s\" does not exist.\n", args.GetArg("-datadir", ""));
-        return false;
+        return EXIT_FAILURE;
     }
     // Check for chain settings (Params() calls are only valid after this clause)
-    SelectParams(args.GetChainName());
+    SelectParams(args.GetChainType());
 
-    return true;
+    return std::nullopt;
 }
 
-int main(int argc, char* argv[])
+MAIN_FUNCTION
 {
-    ArgsManager& args = gArgs;
-#ifdef WIN32
-    util::WinCmdLineArgs winArgs;
-    std::tie(argc, argv) = winArgs.get();
+#if defined(FACTOR_WALLET_VALIDATION)
+    const char* root_text{std::getenv("FACTOR_VALIDATION_ROOT")};
+    std::optional<std::filesystem::path> datadir;
+    std::optional<std::filesystem::path> dumpfile;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg{argv[i]};
+        const std::string_view normalized{arg.starts_with("--") ? arg.substr(1) : arg};
+        if (normalized.starts_with("-datadir=")) {
+            if (datadir) {
+                tfm::format(std::cerr, "factorn-wallet-validation: duplicate -datadir options are not allowed.\n");
+                return EXIT_FAILURE;
+            }
+            datadir = std::filesystem::path{normalized.substr(9)};
+        }
+        if (normalized.starts_with("-dumpfile=")) dumpfile = std::filesystem::path{normalized.substr(10)};
+        if (normalized.starts_with("-wallet=")) {
+            const std::filesystem::path name{normalized.substr(8)};
+            if (name.is_absolute()) {
+                tfm::format(std::cerr, "factorn-wallet-validation: absolute wallet names are not allowed.\n");
+                return EXIT_FAILURE;
+            }
+            for (const auto& part : name) {
+                if (part == "..") {
+                    tfm::format(std::cerr, "factorn-wallet-validation: parent components in wallet names are not allowed.\n");
+                    return EXIT_FAILURE;
+                }
+            }
+        }
+    }
+    std::error_code path_error;
+    if (!root_text || !*root_text || !datadir || !datadir->is_absolute() || (dumpfile && !dumpfile->is_absolute())) {
+        tfm::format(std::cerr, "factorn-wallet-validation requires FACTOR_VALIDATION_ROOT and absolute paths inside it.\n");
+        return EXIT_FAILURE;
+    }
+    const std::filesystem::path root{std::filesystem::weakly_canonical(root_text, path_error)};
+    if (path_error || !std::filesystem::is_directory(root)) {
+        tfm::format(std::cerr, "factorn-wallet-validation: invalid isolated data root.\n");
+        return EXIT_FAILURE;
+    }
+    const auto inside_root = [&](const std::filesystem::path& candidate) {
+        const std::filesystem::path resolved{std::filesystem::weakly_canonical(candidate, path_error)};
+        if (path_error) return false;
+        auto part{resolved.begin()};
+        for (const auto& root_part : root) {
+            if (part == resolved.end() || *part != root_part) return false;
+            ++part;
+        }
+        return part != resolved.end();
+    };
+    if (!inside_root(*datadir) || (dumpfile && !inside_root(*dumpfile))) {
+        tfm::format(std::cerr, "factorn-wallet-validation: selected path is outside FACTOR_VALIDATION_ROOT.\n");
+        return EXIT_FAILURE;
+    }
 #endif
+
+    ArgsManager& args = gArgs;
+
+    int exit_status;
+    std::unique_ptr<interfaces::Init> init = interfaces::MakeWalletInit(argc, argv, exit_status);
+    if (!init) {
+        return exit_status;
+    }
+
     SetupEnvironment();
+    SHA256AutoDetect();
     RandomInit();
     try {
-        if (!WalletAppInit(args, argc, argv)) return EXIT_FAILURE;
+        if (const auto maybe_exit{WalletAppInit(args, argc, argv)}) return *maybe_exit;
     } catch (const std::exception& e) {
         PrintExceptionContinue(&e, "WalletAppInit()");
         return EXIT_FAILURE;
@@ -105,11 +185,9 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
-    ECCVerifyHandle globalVerifyHandle;
-    ECC_Start();
-    if (!WalletTool::ExecuteWalletToolFunc(args, command->command)) {
+    ECC_Context ecc_context{};
+    if (!wallet::WalletTool::ExecuteWalletToolFunc(args, command->command)) {
         return EXIT_FAILURE;
     }
-    ECC_Stop();
     return EXIT_SUCCESS;
 }

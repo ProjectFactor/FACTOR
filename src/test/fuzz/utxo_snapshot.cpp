@@ -1,87 +1,79 @@
-// Copyright (c) 2021 The Bitcoin Core developers
+// Copyright (c) 2020-present The Bitcoin Core developers
+// Copyright (c) 2026 The FACTOR developers
 // Distributed under the MIT software license, see the accompanying
-// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+// file COPYING or https://opensource.org/license/mit/.
 
 #include <chainparams.h>
-#include <consensus/validation.h>
+#include <node/utxo_snapshot.h>
+#include <streams.h>
 #include <test/fuzz/FuzzedDataProvider.h>
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
-#include <test/util/mining.h>
 #include <test/util/setup_common.h>
+#include <test/util/time.h>
+#include <util/check.h>
+#include <util/fs.h>
 #include <validation.h>
-#include <validationinterface.h>
+
+#include <cstdint>
+#include <ios>
+#include <span>
+#include <vector>
 
 namespace {
 
-const std::vector<std::shared_ptr<CBlock>>* g_chain;
+TestingSetup* g_setup;
 
-void initialize_chain()
+void initialize_snapshot()
 {
-    const auto params{CreateChainParams(ArgsManager{}, CBaseChainParams::REGTEST)};
-    static const auto chain{CreateBlockChain(2 * COINBASE_MATURITY, *params)};
-    g_chain = &chain;
+    static const auto setup{MakeNoLogFileContext<TestingSetup>(ChainType::REGTEST, TestOpts{.setup_net = false})};
+    g_setup = setup.get();
+    // FACTOR has no published AssumeUtxo commitment. Activation must reject
+    // every snapshot before its untrusted coins are loaded into chainstate.
+    Assert(g_setup->m_node.chainman->GetParams().GetAvailableSnapshotHeights().empty());
 }
 
-FUZZ_TARGET_INIT(utxo_snapshot, initialize_chain)
+void test_unsupported_snapshot(FuzzBufferType buffer, bool make_metadata)
 {
-    FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
-    std::unique_ptr<const TestingSetup> setup{MakeNoLogFileContext<const TestingSetup>()};
-    const auto& node = setup->m_node;
-    auto& chainman{*node.chainman};
-
-    const auto snapshot_path = gArgs.GetDataDirNet() / "fuzzed_snapshot.dat";
-
-    Assert(!chainman.SnapshotBlockhash());
+    FuzzedDataProvider provider{buffer.data(), buffer.size()};
+    auto& chainman{*g_setup->m_node.chainman};
+    FakeNodeClock clock{ConsumeTime(provider, /*min=*/chainman.GetParams().GenesisBlock().nTime)};
+    const auto path{gArgs.GetDataDirNet() / "fuzzed_snapshot.dat"};
 
     {
-        CAutoFile outfile{fsbridge::fopen(snapshot_path, "wb"), SER_DISK, CLIENT_VERSION};
-        const auto file_data{ConsumeRandomLengthByteVector(fuzzed_data_provider)};
-        outfile << Span<const uint8_t>{file_data};
+        AutoFile outfile{fsbridge::fopen(path, "wb")};
+        if (make_metadata) {
+            const node::SnapshotMetadata metadata{
+                chainman.GetParams().MessageStart(),
+                ConsumeUInt256(provider),
+                provider.ConsumeIntegral<uint64_t>()};
+            outfile << metadata;
+        }
+        const auto contents{provider.ConsumeRemainingBytes<uint8_t>()};
+        outfile << std::span{contents};
+        Assert(outfile.fclose() == 0);
     }
 
-    const auto ActivateFuzzedSnapshot{[&] {
-        CAutoFile infile{fsbridge::fopen(snapshot_path, "rb"), SER_DISK, CLIENT_VERSION};
-        SnapshotMetadata metadata;
-        try {
-            infile >> metadata;
-        } catch (const std::ios_base::failure&) {
-            return false;
-        }
-        return chainman.ActivateSnapshot(infile, metadata, /* in_memory */ true);
-    }};
-
-    if (fuzzed_data_provider.ConsumeBool()) {
-        for (const auto& block : *g_chain) {
-            BlockValidationState dummy;
-            bool processed{chainman.ProcessNewBlockHeaders({*block}, dummy, ::Params())};
-            Assert(processed);
-            const auto* index{WITH_LOCK(::cs_main, return chainman.m_blockman.LookupBlockIndex(block->GetHash()))};
-            Assert(index);
-        }
+    AutoFile infile{fsbridge::fopen(path, "rb")};
+    node::SnapshotMetadata metadata{chainman.GetParams().MessageStart()};
+    try {
+        infile >> metadata;
+    } catch (const std::ios_base::failure&) {
+        return;
     }
 
-    if (ActivateFuzzedSnapshot()) {
-        LOCK(::cs_main);
-        Assert(!chainman.ActiveChainstate().m_from_snapshot_blockhash->IsNull());
-        Assert(*chainman.ActiveChainstate().m_from_snapshot_blockhash ==
-               *chainman.SnapshotBlockhash());
-        const auto& coinscache{chainman.ActiveChainstate().CoinsTip()};
-        int64_t chain_tx{};
-        for (const auto& block : *g_chain) {
-            Assert(coinscache.HaveCoin(COutPoint{block->vtx.at(0)->GetHash(), 0}));
-            const auto* index{chainman.m_blockman.LookupBlockIndex(block->GetHash())};
-            const auto num_tx{Assert(index)->nTx};
-            Assert(num_tx == 1);
-            chain_tx += num_tx;
-        }
-        Assert(g_chain->size() == coinscache.GetCacheSize());
-        Assert(chain_tx == chainman.ActiveTip()->nChainTx);
-    } else {
-        Assert(!chainman.SnapshotBlockhash());
-        Assert(!chainman.ActiveChainstate().m_from_snapshot_blockhash);
-    }
-    // Snapshot should refuse to load a second time regardless of validity
-    Assert(!ActivateFuzzedSnapshot());
+    Assert(!chainman.ActivateSnapshot(infile, metadata, /*in_memory=*/true));
+    Assert(!chainman.ActiveChainstate().m_from_snapshot_blockhash);
 }
+
 } // namespace
+
+FUZZ_TARGET(utxo_snapshot, .init = initialize_snapshot)
+{
+    test_unsupported_snapshot(buffer, /*make_metadata=*/true);
+}
+
+FUZZ_TARGET(utxo_snapshot_invalid, .init = initialize_snapshot)
+{
+    test_unsupported_snapshot(buffer, /*make_metadata=*/false);
+}

@@ -2,13 +2,16 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef FACTORN_INDEX_DEADPOOLINDEX_H
-#define FACTORN_INDEX_DEADPOOLINDEX_H
+#ifndef FACTOR_INDEX_DEADPOOLINDEX_H
+#define FACTOR_INDEX_DEADPOOLINDEX_H
 
-#include <chain.h>
 #include <deadpool/index_common.h>
 #include <index/base.h>
-#include <txdb.h>
+#include <primitives/transaction.h>
+
+#include <cstddef>
+#include <memory>
+#include <vector>
 
 /**
  * Deadpool entry / announce result from index lookup
@@ -42,21 +45,18 @@ private:
     const std::unique_ptr<DB> m_db;
 
 protected:
-    bool Init() override;
-
+    bool CustomPreInit() override;
+    bool CustomAppend(const interfaces::BlockInfo& block) override;
+    bool CustomRemove(const interfaces::BlockInfo& block) override;
     void BlockDisconnected(const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex) override;
-
-    bool WriteBlock(const CBlock& block, const CBlockIndex* pindex) override;
-
-    bool Rewind(const CBlockIndex* current_tip, const CBlockIndex* new_tip) override;
+    bool AllowPrune() const override { return true; }
 
     BaseIndex::DB& GetDB() const override;
 
-    const char* GetName() const override { return "deadpoolindex"; }
-
 public:
     /// Constructs the index, which becomes available to be queried.
-    explicit DeadpoolIndex(size_t n_cache_size, bool f_memory = false, bool f_wipe = false);
+    explicit DeadpoolIndex(std::unique_ptr<interfaces::Chain> chain, size_t n_cache_size,
+                           bool f_memory = false, bool f_wipe = false);
 
     // Destructor is declared because this class contains a unique_ptr to an incomplete type.
     virtual ~DeadpoolIndex() override;
@@ -96,4 +96,4 @@ public:
 /// The global deadpool index.
 extern std::unique_ptr<DeadpoolIndex> g_deadpoolindex;
 
-#endif // FACTORN_INDEX_DEADPOOLINDEX_H
+#endif // FACTOR_INDEX_DEADPOOLINDEX_H

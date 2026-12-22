@@ -1,0 +1,23 @@
+{
+  "chain": "regtest",
+  "test_chain": true,
+  "genesis": "38039464f800f026086985e81e6af3ceb35c2b93f042d79ab637d692eb002136",
+  "subsidy": "factor bit length of the submitted block header",
+  "pow": {
+    "kind": "factorization",
+    "asert_minimum_nbits": 32,
+    "asert_maximum_nbits": 1022,
+    "minimum_difficulty_nbits": 32,
+    "hash_rounds": 1,
+    "miller_rabin_rounds": 50
+  },
+  "net": {
+    "default_port": 18444,
+    "magic": "bedbedbe",
+    "dns_seeds": [
+    ]
+  },
+  "addresses": {
+    "bech32_hrp": "bcrt"
+  }
+}

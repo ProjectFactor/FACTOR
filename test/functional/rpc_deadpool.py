@@ -35,6 +35,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 1
         self.rpc_timeout = 60
+        self.uses_wallet = True
         self.default_bounty_bits = 84
         self.expiry_test_cache = None
 
@@ -43,20 +44,21 @@ class DeadpoolTest(BitcoinTestFramework):
             try:
                 res = self.nodes[0].getdeadpoolentry(deadpoolid)
                 return len(res['entries']) >= num_entries and len(res['announcements']) >= num_anns
-            except:
-                return False
+            except Exception as e:
+                if "No entries found." in str(e) or "Deadpool index is catching up" in str(e):
+                    return False
+                raise
         self.wait_until(wait_for_index, timeout=10)
 
     def run_test(self):
         self.log.info("Create wallets")
-        self.init_wallet(0)
 
         self.log.info("Deadpool is active for the next regtest block at genesis")
         assert_equal(self.nodes[0].listdeadpoolentries(), [])
 
         self.log.info("Generate 128 blocks to mature wallet funds.")
         for _ in range(4):
-            self.nodes[0].generate(32)
+            self.generate(self.nodes[0], 32)
 
         self.log.info("Run tests")
         self.end_to_end_claim_test()
@@ -82,7 +84,7 @@ class DeadpoolTest(BitcoinTestFramework):
             signed_entry = self.nodes[0].signrawtransactionwithwallet(funded_entry['hex'])
             entry_txid = self.nodes[0].sendrawtransaction(signed_entry['hex'], 0)
             entry_txids.append(entry_txid)
-            self.nodes[0].generate(1)
+            self.generate(self.nodes[0], 1)
 
         self.log.info("Check the recording of our entries")
         self.wait_for_async_indexer(hash_of_n, 4)
@@ -104,8 +106,12 @@ class DeadpoolTest(BitcoinTestFramework):
         ann_template = self.nodes[0].announcedeadpoolclaim(burn_amount, claim_address, str(n), str(p))
         funded_ann = self.nodes[0].fundrawtransaction(ann_template, {'fee_rate': 10})
         signed_ann = self.nodes[0].signrawtransactionwithwallet(funded_ann['hex'])
-        ann_txid = self.nodes[0].sendrawtransaction(signed_ann['hex'], 0)
-        self.nodes[0].generate(1)
+        ann_txid = self.nodes[0].sendrawtransaction(signed_ann['hex'], 0, maxburnamount="0.01")
+        mempool_entry = self.nodes[0].getmempoolentry(ann_txid)
+        assert_equal(mempool_entry['burns'], 1_000_000)
+        assert_equal(mempool_entry['ancestorburns'], 1_000_000)
+        assert_equal(mempool_entry['descendantburns'], 1_000_000)
+        self.generate(self.nodes[0], 1)
 
         self.log.info("Check the recording of our announcement")
         self.wait_for_async_indexer(hash_of_n, 4, 1)
@@ -122,12 +128,12 @@ class DeadpoolTest(BitcoinTestFramework):
         assert found_entry == True
 
         self.log.info("Mature the announcement")
-        self.nodes[0].generate(ANNOUNCE_MATURITY)
+        self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Create a claim transaction for 2 entries and post it")
         claim_tx = self.nodes[0].claimdeadpooltxs(n_entries['entries'][:2], claim_address, str(p))
         claim_txid = self.nodes[0].sendrawtransaction(claim_tx, 0)
-        claim_blockhash = self.nodes[0].generate(1)[0]
+        claim_blockhash = self.generate(self.nodes[0], 1)[0]
 
         tx_from_wallet = self.nodes[0].gettransaction(claim_txid)
 
@@ -145,7 +151,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.log.info("Create a claim transaction the remaining entries and post it")
         claim_tx1 = self.nodes[0].claimdeadpoolid(hash_of_n, claim_address, str(p))
         claim_txid1 = self.nodes[0].sendrawtransaction(claim_tx1, 0)
-        claim_blockhash1 = self.nodes[0].generate(1)[0]
+        claim_blockhash1 = self.generate(self.nodes[0], 1)[0]
 
         tx_from_wallet = self.nodes[0].gettransaction(claim_txid1)
 
@@ -181,4 +187,4 @@ class DeadpoolTest(BitcoinTestFramework):
         self.log.info("END-TO-END CLAIM TEST ENDS")
 
 if __name__ == '__main__':
-    DeadpoolTest().main()
+    DeadpoolTest(__file__).main()
