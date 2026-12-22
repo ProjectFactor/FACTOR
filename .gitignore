@@ -27,3 +27,6 @@ target/
 /guix-build-*
 
 /ci/scratch/
+
+# Local repository instructions
+/AGENTS.md
