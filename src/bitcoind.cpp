@@ -399,21 +399,6 @@ MAIN_FUNCTION
             return EXIT_FAILURE;
         }
     }
-#else
-    // This gate must precede ParseArgs(): InitConfig() can create directories
-    // and write settings in the selected data directory during argument setup.
-    constexpr bool FACTOR_RELEASE_APPROVED{false};
-    if (!FACTOR_RELEASE_APPROVED) {
-        const std::string_view command{argc == 2 ? argv[1] : ""};
-        if (command == "-version" || command == "--version" ||
-            command == "-help" || command == "--help" ||
-            command == "-h" || command == "-?") {
-            tfm::format(std::cout, "FACTOR v32.1 pre-release validation build (%s). Daemon startup is disabled.\n", FormatFullVersion());
-            return EXIT_SUCCESS;
-        }
-        tfm::format(std::cerr, "factornd: FACTOR v32.1 release validation is incomplete; production daemon startup is disabled.\n");
-        return EXIT_FAILURE;
-    }
 #endif
 
     NodeContext node;

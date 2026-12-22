@@ -83,22 +83,6 @@ MAIN_FUNCTION
                      "-datadir inside that root, without external path overrides.\n";
         return EXIT_FAILURE;
     }
-#else
-    // Keep the GUI away from real wallet and chain data until release
-    // validation is approved. Qt unit tests use their own entry point.
-    constexpr bool FACTOR_RELEASE_APPROVED{false};
-    if (!FACTOR_RELEASE_APPROVED) {
-        const std::string_view command{argc == 2 ? argv[1] : ""};
-        if (command == "-version" || command == "--version" ||
-            command == "-help" || command == "--help" ||
-            command == "-h" || command == "-?") {
-            std::cout << "FACTOR v32.1 pre-release validation build (" << FormatFullVersion()
-                      << "). GUI startup is disabled.\n";
-            return EXIT_SUCCESS;
-        }
-        std::cerr << "FACTOR v32.1 release validation is incomplete; GUI startup is disabled.\n";
-        return EXIT_FAILURE;
-    }
 #endif
     return GuiMain(argc, argv);
 }
