@@ -205,8 +205,6 @@ static bool ProcessInitCommands(interfaces::Init& init, ArgsManager& args)
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "This FACTOR v32.1 port is undergoing release validation. Production daemon startup is disabled.\n"
-                "\n"
                 "Usage: factornd [options]\n"
                 "\n";
             strUsage += args.GetHelpMessage();
