@@ -36,6 +36,12 @@
 BOOST_FIXTURE_TEST_SUITE(deadpool_tests, BasicTestingSetup)
 
 const std::vector<uint8_t> valid_N = ParseHex("000000000000000000000000000000000000013f");
+const std::vector<uint8_t> canonical_161_bit_N = [] {
+  std::vector<uint8_t> n(21, 0);
+  n.front() = 1;
+  n.back() = 1;
+  return n;
+}();
 const uint256 valid_N_hash{"d634e2a1705d474f5e9a84dfed0ec631b92a630716da83b2943762acd2be202e"};
 const uint256 padded_N_hash{"f420a33d1d42b28791c03e9a14e04d6b6f7dafa03e45cecc5292ff6559c9663a"};
 const uint256 unpadded_N_hash{"cadb7d0d071506edc955a377b26875136bd74bbaa48eb85bf3f090dfeddb17b3"};
@@ -248,7 +254,7 @@ BOOST_AUTO_TEST_CASE(deadpool_announcement_database_window)
   CScript script;
   script << OP_ANNOUNCE << claim_bytes << n;
   CAnnounceDB db(m_args.GetDataDirNet(), /*cache_bytes=*/1 << 20, /*memory_only=*/true, /*wipe=*/true);
-  const CLocdAnnouncement announcement{COutPoint(Txid::FromUint256(uint256::ONE), 0), CAnnounce(CTxOut(1'000'000, script), 100)};
+  const CLocdAnnouncement announcement{COutPoint(Txid::FromUint256(uint256::ONE), 0), CAnnounce(CTxOut(1'000'000, script), 100), std::nullopt};
   const std::vector<CLocdAnnouncement> list{announcement};
   const uint256 claim_hash{claim_bytes};
   TxValidationState integer_state;
@@ -260,6 +266,138 @@ BOOST_AUTO_TEST_CASE(deadpool_announcement_database_window)
   BOOST_CHECK(!db.ClaimExists(n_hash, uint256::ZERO, 100, 100));
   BOOST_REQUIRE(db.RemoveAnnouncements(list));
   BOOST_CHECK(!db.ClaimExists(n_hash, claim_hash, 100, 100));
+}
+
+BOOST_AUTO_TEST_CASE(deadpool_fee_commitment_hash_and_encoding)
+{
+  const std::vector<uint8_t> factor{3};
+  const CScript payout{CScript() << OP_TRUE};
+  constexpr CAmount fee{0x0102030405060708LL};
+  const uint256 claim_hash{MakeDeadpoolClaimHash(factor, payout)};
+  const uint256 fee_hash{MakeDeadpoolFeeHash(factor, payout, fee)};
+
+  BOOST_CHECK_EQUAL(HexStr(std::vector<uint8_t>(claim_hash.begin(), claim_hash.end())),
+                    "dcb35f4ecf65cd2d4d26101c2fe8e94ed34283a4ef512e0a41c439cb9cbf05b6");
+  BOOST_CHECK_EQUAL(HexStr(std::vector<uint8_t>(fee_hash.begin(), fee_hash.end())),
+                    "bfb6f10fcdf056904476daed77172e642bf797f5e7ff71e44feb7ee0738c4a29");
+  BOOST_CHECK_EQUAL(HexStr(MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{fee, fee_hash})),
+                    "6a280807060504030201bfb6f10fcdf056904476daed77172e642bf797f5e7ff71e44feb7ee0738c4a29");
+  BOOST_CHECK(MakeDeadpoolFeeHash(factor, payout, fee + 1) != fee_hash);
+  BOOST_CHECK(MakeDeadpoolFeeHash(factor, CScript() << OP_FALSE, fee) != fee_hash);
+}
+
+BOOST_AUTO_TEST_CASE(deadpool_fee_announcement_format)
+{
+  const std::vector<uint8_t> factor{3};
+  const CScript payout{CScript() << OP_TRUE};
+  const uint256 claim_hash{MakeDeadpoolClaimHash(factor, payout)};
+  const CAmount fee{1'234'567};
+  const uint256 fee_hash{MakeDeadpoolFeeHash(factor, payout, fee)};
+  const std::vector<uint8_t> claim_bytes(claim_hash.begin(), claim_hash.end());
+  const CTxOut announcement{1'000'000, CScript() << OP_ANNOUNCE << claim_bytes << canonical_161_bit_N};
+
+  CMutableTransaction complete;
+  complete.vout.push_back(announcement);
+  complete.vout.emplace_back(0, MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{fee, fee_hash}));
+  TxValidationState accepted;
+  BOOST_CHECK(CheckDeadpoolAnnouncementFormat(CTransaction{complete}, accepted));
+
+  const auto rejects_format = [](const CMutableTransaction& tx) {
+    TxValidationState state;
+    BOOST_CHECK(!CheckDeadpoolAnnouncementFormat(CTransaction{tx}, state));
+    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-deadpool-announcement-format");
+  };
+
+  CMutableTransaction bare{complete};
+  bare.vout.pop_back();
+  rejects_format(bare);
+  bare.vout.front().nValue = 1; // The format is mandatory even below the recognized burn.
+  rejects_format(bare);
+
+  CMutableTransaction nonzero_data{complete};
+  nonzero_data.vout.back().nValue = 1;
+  rejects_format(nonzero_data);
+
+  CMutableTransaction zero_fee{complete};
+  zero_fee.vout.back().scriptPubKey = MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{0, fee_hash});
+  rejects_format(zero_fee);
+
+  CMutableTransaction duplicate_data{complete};
+  duplicate_data.vout.push_back(complete.vout.back());
+  rejects_format(duplicate_data);
+
+  CMutableTransaction duplicate_announcement{complete};
+  duplicate_announcement.vout.push_back(announcement);
+  rejects_format(duplicate_announcement);
+
+  CScript nonminimal_announcement;
+  nonminimal_announcement << OP_ANNOUNCE;
+  nonminimal_announcement.push_back(OP_PUSHDATA1);
+  nonminimal_announcement.push_back(32);
+  nonminimal_announcement.insert(nonminimal_announcement.end(), claim_bytes.begin(), claim_bytes.end());
+  nonminimal_announcement << valid_N;
+  CMutableTransaction nonminimal{complete};
+  nonminimal.vout.front().scriptPubKey = nonminimal_announcement;
+  rejects_format(nonminimal);
+}
+
+BOOST_AUTO_TEST_CASE(deadpool_fee_announcement_database_pairing)
+{
+  const std::vector<uint8_t> factor{3};
+  const CScript payout{CScript() << OP_TRUE};
+  const uint256 claim_hash{MakeDeadpoolClaimHash(factor, payout)};
+  const CAmount fee{1'234'567};
+  const uint256 fee_hash{MakeDeadpoolFeeHash(factor, payout, fee)};
+  const uint256 n_hash{HashNValue(canonical_161_bit_N)};
+  const CTxOut announcement{1'000'000, CScript() << OP_ANNOUNCE
+                                                   << std::vector<uint8_t>(claim_hash.begin(), claim_hash.end()) << canonical_161_bit_N};
+  CMutableTransaction mutable_tx;
+  mutable_tx.vout.push_back(announcement);
+  mutable_tx.vout.emplace_back(0, MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{fee, fee_hash}));
+  const CTransaction tx{mutable_tx};
+  std::vector<CLocdAnnouncement> paired;
+  BOOST_REQUIRE(ExtractAnnouncements(tx, 100, paired));
+  BOOST_REQUIRE_EQUAL(paired.size(), 1U);
+  BOOST_REQUIRE(paired.front().fee_commitment.has_value());
+  BOOST_CHECK_EQUAL(paired.front().fee_commitment->fee, fee);
+  BOOST_CHECK(paired.front().fee_commitment->hash == fee_hash);
+
+  CAnnounceDB db(m_args.GetDataDirNet(), /*cache_bytes=*/1 << 20, /*memory_only=*/true, /*wipe=*/true);
+  BOOST_REQUIRE(db.CommitBlock(uint256::ONE, paired, /*connect=*/true, /*checkpoint=*/true));
+  uint256 fee_tip;
+  BOOST_REQUIRE(db.ReadFeeTip(fee_tip));
+  BOOST_CHECK(fee_tip == uint256::ONE);
+  BOOST_CHECK(db.ClaimExists(n_hash, claim_hash, 100, 100));
+  CDeadpoolFeeCommitment stored;
+  BOOST_REQUIRE(db.GetFeeCommitment(paired.front().locator, stored));
+  BOOST_CHECK_EQUAL(stored.fee, fee);
+  BOOST_CHECK(stored.hash == fee_hash);
+  std::vector<CAnnouncedFee> found;
+  BOOST_REQUIRE(db.FindFeeAnnouncements(n_hash, claim_hash, 100, 100, found));
+  BOOST_REQUIRE_EQUAL(found.size(), 1U);
+  BOOST_CHECK(found.front().locator == paired.front().locator);
+  BOOST_CHECK_EQUAL(found.front().height, 100);
+  BOOST_CHECK_EQUAL(found.front().commitment.fee, fee);
+  BOOST_CHECK(found.front().commitment.hash == fee_hash);
+  BOOST_CHECK(!db.FindFeeAnnouncements(n_hash, claim_hash, 101, 101, found));
+  BOOST_CHECK(found.empty());
+
+  BOOST_REQUIRE(db.CommitBlock(uint256::ZERO, paired, /*connect=*/false, /*checkpoint=*/true));
+  BOOST_REQUIRE(db.ReadFeeTip(fee_tip));
+  BOOST_CHECK(fee_tip == uint256::ZERO);
+  BOOST_CHECK(!db.ClaimExists(n_hash, claim_hash, 100, 100));
+  BOOST_CHECK(!db.GetFeeCommitment(paired.front().locator, stored));
+  BOOST_CHECK(!db.FindFeeAnnouncements(n_hash, claim_hash, 100, 100, found));
+
+  CMutableTransaction bare_tx;
+  bare_tx.vout.push_back(announcement);
+  std::vector<CLocdAnnouncement> legacy;
+  BOOST_REQUIRE(ExtractAnnouncements(CTransaction{bare_tx}, 101, legacy));
+  BOOST_REQUIRE_EQUAL(legacy.size(), 1U);
+  BOOST_CHECK(!legacy.front().fee_commitment.has_value());
+  BOOST_REQUIRE(db.CommitBlock(uint256::ONE, legacy, /*connect=*/true, /*checkpoint=*/true));
+  BOOST_CHECK(db.ClaimExists(n_hash, claim_hash, 101, 101));
+  BOOST_CHECK(!db.FindFeeAnnouncements(n_hash, claim_hash, 101, 101, found));
 }
 
 BOOST_AUTO_TEST_CASE(deadpool_rejects_short_announcement)
@@ -516,11 +654,12 @@ BOOST_AUTO_TEST_CASE(announcement_connect_reject_and_disconnect)
     n.back() = 1; // Canonical 161-bit integer.
     const std::vector<unsigned char> claim_hash_bytes(32, marker);
     const CTxOut announcement{burn, CScript() << OP_ANNOUNCE << claim_hash_bytes << n};
+    const CTxOut fee_metadata{0, MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{10'000, uint256::ONE})};
     const CTransactionRef& coinbase = m_coinbase_txns.at(coinbase_index);
     const CAmount change = coinbase->vout.at(0).nValue - burn - 10'000;
     const auto [tx, fee] = CreateValidTransaction(
         {coinbase}, {COutPoint{coinbase->GetHash(), 0}}, static_cast<int>(coinbase_index + 1),
-        {coinbaseKey}, {announcement, CTxOut{change, CScript() << OP_TRUE}},
+        {coinbaseKey}, {announcement, fee_metadata, CTxOut{change, CScript() << OP_TRUE}},
         std::nullopt, std::nullopt);
     return std::tuple{tx, fee, HashNValue(n), uint256{claim_hash_bytes}};
   };
