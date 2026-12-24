@@ -8,6 +8,7 @@ from sympy import randprime
 
 from test_framework.blocktools import NORMAL_GBT_REQUEST_PARAMS, add_witness_commitment, create_block
 from test_framework.messages import COIN, tx_from_hex
+from test_framework.script import OP_RETURN
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -41,6 +42,26 @@ class DeadpoolInvalidBlockTest(BitcoinTestFramework):
         node.sendrawtransaction(entry_hex, 0)
         self.generate(node, 1)
 
+        # A bare announcement is invalid from the first ACTIVE block, even
+        # when its funding signatures and burn amount are otherwise valid.
+        funded = node.fundrawtransaction(node.announcedeadpoolclaim(0.01, claim_address, str(n), str(p)),
+                                         {"fee_rate": 10})
+        bare = tx_from_hex(funded["hex"])
+        metadata = [i for i, output in enumerate(bare.vout)
+                    if output.scriptPubKey and output.scriptPubKey[0] == OP_RETURN]
+        assert_equal(len(metadata), 1)
+        bare.vout.pop(metadata[0])
+        signed = node.signrawtransactionwithwallet(bare.serialize().hex())
+        assert_equal(signed["complete"], True)
+        bare_hex = signed["hex"]
+        template = node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)
+        bare_block = create_block(tmpl=template, txlist=[tx_from_hex(bare_hex)])
+        add_witness_commitment(bare_block)
+        bare_block.solve()
+        assert_equal(node.submitblock(bare_block.serialize().hex()), "bad-deadpool-announcement-format")
+        assert_equal(node.getbestblockhash(), template["previousblockhash"])
+        assert_equal(node.getdeadpoolentry(deadpoolid)["announcements"], [])
+
         # Keep this transaction out of the mempool and the active chain. It
         # appears only in the rejected block below.
         announce_hex = self.fund_sign(node.announcedeadpoolclaim(0.01, claim_address, str(n), str(p)))
@@ -52,10 +73,11 @@ class DeadpoolInvalidBlockTest(BitcoinTestFramework):
         block.solve()
         assert_equal(node.submitblock(block.serialize().hex()), "bad-cb-amount")
         assert_equal(node.getbestblockhash(), template["previousblockhash"])
+        assert_equal(node.getdeadpoolentry(deadpoolid)["announcements"], [])
 
         self.generate(node, 5)  # Regtest announcement maturity.
-        claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))
-        assert_raises_rpc_error(-26, "deadpool-claim-no-announce", node.sendrawtransaction, claim_hex, 0)
+        assert_raises_rpc_error(-1, "fee-committed announcement", node.claimdeadpoolid,
+                                deadpoolid, claim_address, str(p))
 
 
 if __name__ == "__main__":
