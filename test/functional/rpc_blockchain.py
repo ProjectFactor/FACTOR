@@ -263,6 +263,19 @@ class BlockchainTest(BitcoinTestFramework):
                     'since': 96,
                 },
             },
+            'deadpool_fee': {
+                'type': 'bip9',
+                'height': 96,
+                'active': True,
+                'bip9': {
+                    'start_time': 0,
+                    'timeout': 0x7fffffffffffffff,
+                    'min_activation_height': 0,
+                    'status': 'active',
+                    'status_next': 'active',
+                    'since': 96,
+                },
+            },
           }
         })
 
