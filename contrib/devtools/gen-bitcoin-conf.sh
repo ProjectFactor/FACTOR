@@ -16,10 +16,6 @@ EXAMPLE_CONF_FILE=${EXAMPLE_CONF_FILE:-$SHARE_EXAMPLES_DIR/factorn.conf}
 DIRTY=""
 VERSION_OUTPUT=$("$FACTORND" --version)
 HELP_OUTPUT=$("$FACTORND" --help)
-if [[ $VERSION_OUTPUT == *"prototype"* || $HELP_OUTPUT == *"startup is disabled"* ]]; then
-  echo "FACTOR production startup is guarded; release configuration options cannot be generated yet." >&2
-  exit 1
-fi
 if [[ $VERSION_OUTPUT == *"dirty"* ]]; then
   DIRTY="${DIRTY}${FACTORND}\n"
 fi

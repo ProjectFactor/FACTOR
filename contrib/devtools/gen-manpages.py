@@ -66,8 +66,6 @@ for relpath in BINARIES:
             sys.exit(1)
     # take first line (which must contain version)
     output = r.stdout.splitlines()[0]
-    if "prototype" in output or "startup is disabled" in r.stdout:
-        sys.exit(f'{abspath} is a guarded FACTOR prototype; release manpages cannot be generated yet.')
     # find the version e.g. v30.99.0-ce771726f3e7
     search = re.search(r"v[0-9]\S+", output)
     assert search

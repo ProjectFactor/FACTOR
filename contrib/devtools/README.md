@@ -65,8 +65,7 @@ gen-manpages.py
 ===============
 
 A script to create FACTOR-named manpages in `doc/man` by running release binaries with `-help`.
-It refuses the guarded v32.1 prototype; regenerate manuals after production
-startup is validated and the release binaries provide complete help.
+Regenerate manuals from final release binaries with complete help output.
 This requires help2man which can be found at: https://www.gnu.org/software/help2man/
 
 This script assumes a build directory named `build` as suggested by example build documentation.
@@ -91,9 +90,8 @@ gen-bitcoin-conf.sh
 ===================
 
 The filename is inherited from Bitcoin Core. The script now generates
-`share/examples/factorn.conf` from `factornd --help` and refuses to
-overwrite the checked-in sample while production startup is guarded.
-Regenerate the full example from a validated FACTOR release binary.
+`share/examples/factorn.conf` from `factornd --help`. Regenerate the full
+example from an approved FACTOR build.
 
 This script assumes a build directory named `build` as suggested by example build documentation.
 To use it with a different build directory, set `BUILDDIR`.
