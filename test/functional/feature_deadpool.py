@@ -5,6 +5,7 @@
 from decimal import Decimal
 from sympy import randprime
 
+from test_framework.blocktools import NORMAL_GBT_REQUEST_PARAMS, add_witness_commitment, create_block
 from test_framework.messages import (
     COIN,
     COutPoint,
@@ -72,6 +73,7 @@ class ExpiryTestCache():
         return (self.n is not None and
                 self.q is not None and
                 self.ann_height is not None and
+                self.next_ann_height is not None and
                 self.claim_script is not None)
 
 class DeadpoolTest(BitcoinTestFramework):
@@ -108,6 +110,13 @@ class DeadpoolTest(BitcoinTestFramework):
         tx.vout = txouts
         tx_hex = self.nodes[0].signrawtransactionwithwallet(tx.serialize().hex())['hex']
         return self.nodes[0].sendrawtransaction(tx_hex, 0, maxburnamount="0.01")
+
+    def mine_empty_block(self):
+        node = self.nodes[0]
+        block = create_block(tmpl=node.getblocktemplate(NORMAL_GBT_REQUEST_PARAMS), txlist=[])
+        add_witness_commitment(block)
+        block.solve()
+        assert_equal(node.submitblock(block.serialize().hex()), None)
 
     def run_test(self):
         self.log.info("Create wallets")
@@ -450,18 +459,24 @@ class DeadpoolTest(BitcoinTestFramework):
         self.expiry_test_cache.claim_script = self.nodes[0].validateaddress(claim_address)['scriptPubKey']
         claim_hash = create_claim_hash(self.expiry_test_cache.q, self.expiry_test_cache.claim_script)
 
-        self.log.info("Post announcement transaction")
-        ann_txid = self.create_sign_post_tx(burn_amount + fee_amount, [
+        self.log.info("Post two matching announcements in consecutive blocks")
+        self.create_sign_post_tx(burn_amount + fee_amount, [
             CTxOut(ann_amount, create_deadpool_ann(self.expiry_test_cache.n, claim_hash)),
             create_fee_metadata(self.expiry_test_cache.q, self.expiry_test_cache.claim_script, 200),
         ])
         self.generate(self.nodes[0], 1)
+        self.expiry_test_cache.ann_height = self.nodes[0].getblockcount()
 
-        self.log.info("Mature the announcement...")
+        self.create_sign_post_tx(burn_amount + fee_amount, [
+            CTxOut(ann_amount, create_deadpool_ann(self.expiry_test_cache.n, claim_hash)),
+            create_fee_metadata(self.expiry_test_cache.q, self.expiry_test_cache.claim_script, 200),
+        ])
+        self.generate(self.nodes[0], 1)
+        self.expiry_test_cache.next_ann_height = self.nodes[0].getblockcount()
+        assert_equal(self.expiry_test_cache.next_ann_height, self.expiry_test_cache.ann_height + 1)
+
+        self.log.info("Mature both announcements")
         self.generate(self.nodes[0], ANNOUNCE_MATURITY)
-
-        chaininfo = self.nodes[0].getblockchaininfo()
-        self.expiry_test_cache.ann_height = chaininfo['blocks']
 
         assert self.expiry_test_cache.is_valid()
 
@@ -485,20 +500,40 @@ class DeadpoolTest(BitcoinTestFramework):
         claim_amount = int(entry_amount * COIN) - 200 # claim tx size will stay under 200 bytes
         ann_amount = int(Decimal("0.01") * COIN)
 
-        chaininfo = self.nodes[0].getblockchaininfo()
-        curheight = chaininfo['blocks']
-        blocks_to_mine = (self.expiry_test_cache.ann_height + ANNOUNCE_EXPIRY + 1) - curheight
-
-        self.log.info("Mine blocks until our announcement has expired")
-        assert blocks_to_mine > 0
-        self.generate(self.nodes[0], blocks_to_mine)
-
         claim_hash = create_claim_hash(self.expiry_test_cache.q, self.expiry_test_cache.claim_script)
-
-        self.log.info("Create a claim transaction based on the announcement fails")
         claim_tx = CTransaction()
         claim_tx.vin.append(CTxIn(COutPoint(int(entry_txid, 16), entry_vout), CScript([claim_hash, self.expiry_test_cache.q])))
         claim_tx.vout.append(CTxOut(claim_amount, CScript(bytes.fromhex(self.expiry_test_cache.claim_script))))
+        claim_hex = claim_tx.serialize().hex()
+
+        self.log.info("Keep a valid claim, its child, and an unrelated transaction in the mempool")
+        unrelated_txid = self.nodes[0].sendtoaddress(self.nodes[0].getnewaddress(), Decimal("0.001"))
+        claim_txid = self.nodes[0].sendrawtransaction(claim_hex, 0)
+        child_hex = self.nodes[0].createrawtransaction(
+            [{"txid": claim_txid, "vout": 0}],
+            {self.nodes[0].getnewaddress(): Decimal(claim_amount - 2_000) / COIN},
+        )
+        signed_child = self.nodes[0].signrawtransactionwithwallet(child_hex)
+        assert_equal(signed_child["complete"], True)
+        child_txid = self.nodes[0].sendrawtransaction(signed_child["hex"], 0)
+        assert {claim_txid, child_txid, unrelated_txid}.issubset(set(self.nodes[0].getrawmempool()))
+
+        self.log.info("The newer announcement keeps the claim valid after the first expires")
+        first_last_valid_height = self.expiry_test_cache.ann_height + ANNOUNCE_MATURITY + ANNOUNCE_EXPIRY
+        blocks_to_mine = first_last_valid_height - self.nodes[0].getblockcount()
+        assert blocks_to_mine > 0
+        for _ in range(blocks_to_mine):
+            self.mine_empty_block()
+        assert {claim_txid, child_txid, unrelated_txid}.issubset(set(self.nodes[0].getrawmempool()))
+
+        self.log.info("The next empty block expires the second announcement and removes claim descendants")
+        self.mine_empty_block()
+        remaining = set(self.nodes[0].getrawmempool())
+        assert claim_txid not in remaining
+        assert child_txid not in remaining
+        assert unrelated_txid in remaining
+
+        self.log.info("An expired claim is rejected when resubmitted")
         assert_raises_rpc_error(-26, "deadpool-claim-no-fee-announce", self.nodes[0].sendrawtransaction, claim_tx.serialize().hex(), 0)
 
         self.log.info("Re-post the announcement in a new transaction (burn more coin)")
@@ -512,7 +547,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Claiming after the reposted announcement is successful")
-        claim_txid = self.nodes[0].sendrawtransaction(claim_tx.serialize().hex(), 0)
+        claim_txid = self.nodes[0].sendrawtransaction(claim_hex, 0)
         self.generate(self.nodes[0], 1)
 
         tx_from_wallet = self.nodes[0].gettransaction(claim_txid)

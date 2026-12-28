@@ -1067,12 +1067,12 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // Keep track of transactions that spend a coinbase, which we re-scan
     // during reorgs to ensure COINBASE_MATURITY is still met.
     bool fSpendsCoinbase = false;
+    bool fSpendsDeadpoolEntry = false;
     for (const CTxIn &txin : tx.vin) {
         const Coin &coin = m_view.AccessCoin(txin.prevout);
-        if (coin.IsCoinBase()) {
-            fSpendsCoinbase = true;
-            break;
-        }
+        fSpendsCoinbase |= coin.IsCoinBase();
+        fSpendsDeadpoolEntry |= IsDeadpoolEntry(coin.out);
+        if (fSpendsCoinbase && fSpendsDeadpoolEntry) break;
     }
 
     // v22 applies these policy checks and counts qualifying announcement
@@ -1094,7 +1094,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (!m_subpackage.m_changeset) {
         m_subpackage.m_changeset = m_pool.GetChangeSet();
     }
-    ws.m_tx_handle = m_subpackage.m_changeset->StageAddition(ptx, ws.m_base_fees, nAcceptTime, m_active_chainstate.m_chain.Height(), entry_sequence, fSpendsCoinbase, nSigOpsCost, lock_points.value(), burn_amount);
+    ws.m_tx_handle = m_subpackage.m_changeset->StageAddition(ptx, ws.m_base_fees, nAcceptTime, m_active_chainstate.m_chain.Height(), entry_sequence, fSpendsCoinbase, nSigOpsCost, lock_points.value(), burn_amount, fSpendsDeadpoolEntry);
 
     // ws.m_modified_fees includes any fee deltas from PrioritiseTransaction
     ws.m_modified_fees = ws.m_tx_handle->GetModifiedFee();
@@ -3709,11 +3709,34 @@ bool Chainstate::ActivateBestChainStep(BlockValidationState& state, CBlockIndex&
         // If any blocks were disconnected, disconnectpool may be non empty.  Add
         // any disconnected transactions back to the mempool.
         MaybeUpdateMempoolForReorg(disconnectpool, true);
-    } else if (m_mempool && DeploymentActiveAfter(m_chain.Tip(), m_chainman,
-                                                 Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
-        // Existing mempool entries can cross activation or announcement expiry.
-        // Recheck them before a miner assembles a block under the new rules.
-        MaybeUpdateMempoolForReorg(disconnectpool, false);
+    } else if (m_mempool && m_chain.Tip() != pindexOldTip &&
+               DeploymentActiveAfter(m_chain.Tip(), m_chainman,
+                                     Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
+        if (!DeploymentActiveAfter(pindexOldTip, m_chainman, Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
+            // Recheck every entry once when the rules become active for the next block.
+            MaybeUpdateMempoolForReorg(disconnectpool, false);
+        } else {
+            // On a forward chain, only claims can lose announcement eligibility.
+            // Snapshot their ids because removing a claim also removes its descendants.
+            std::vector<Txid> claim_txids;
+            const auto& claims{m_mempool->mapTx.get<index_by_deadpool_claim>()};
+            const auto [first, last]{claims.equal_range(true)};
+            for (auto it = first; it != last; ++it) claim_txids.push_back(it->GetTx().GetHash());
+
+            const int32_t activation_height = m_chainman.m_versionbitscache.StateSinceHeight(
+                m_chain.Tip(), m_chainman.GetConsensus(), Consensus::DEPLOYMENT_DEADPOOL_FEE);
+            for (const Txid& txid : claim_txids) {
+                const auto it{m_mempool->mapTx.find(txid)};
+                if (it == m_mempool->mapTx.end()) continue;
+                const CCoinsViewMemPool view{&CoinsTip(), *m_mempool};
+                TxValidationState claim_state;
+                if (!DeadpoolClaimIsAnnounced(it->GetTx(), view, AnnounceDB(), m_chainman.GetConsensus(),
+                                              m_chain.Height() + 1, /*fee_active=*/true,
+                                              activation_height, it->GetFee(), claim_state)) {
+                    m_mempool->removeRecursive(it->GetTx(), MemPoolRemovalReason::REORG);
+                }
+            }
+        }
     }
     if (m_mempool) m_mempool->check(this->CoinsTip(), this->m_chain.Height() + 1);
 
