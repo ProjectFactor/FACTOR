@@ -76,6 +76,7 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -190,6 +191,7 @@ static bool DeadpoolClaimIsAnnounced(const CTransaction& tx, const CCoinsView& c
     }
     const CScript& payout_script = tx.vout[0].scriptPubKey;
     const int64_t fee_min_height = std::max<int64_t>(min_height, fee_activation_height);
+    std::map<std::pair<uint256, uint256>, std::vector<CAnnouncedFee>> fee_announcements_cache;
     for (const CTxIn& txin : tx.vin) {
         const auto coin{coins_view.GetCoin(txin.prevout)};
         if (!IsDeadpoolEntry(coin->out)) continue;
@@ -221,13 +223,18 @@ static bool DeadpoolClaimIsAnnounced(const CTransaction& tx, const CCoinsView& c
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-claimhash");
         }
 
-        std::vector<CAnnouncedFee> announcements;
-        if (!announce_db->FindFeeAnnouncements(GetEntryNHash(coin->out), h0, fee_min_height,
-                                               max_height, announcements)) {
-            return state.Invalid(TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE, "deadpool-claim-no-fee-announce");
+        const uint256 n_hash{GetEntryNHash(coin->out)};
+        const auto key{std::make_pair(n_hash, h0)};
+        auto cached{fee_announcements_cache.find(key)};
+        if (cached == fee_announcements_cache.end()) {
+            std::vector<CAnnouncedFee> announcements;
+            if (!announce_db->FindFeeAnnouncements(n_hash, h0, fee_min_height, max_height, announcements)) {
+                return state.Invalid(TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE, "deadpool-claim-no-fee-announce");
+            }
+            cached = fee_announcements_cache.emplace(key, std::move(announcements)).first;
         }
         const uint256 expected_fee_hash{MakeDeadpoolFeeHash(factor_bytes, payout_script, actual_fee)};
-        const bool matching_fee{std::any_of(announcements.begin(), announcements.end(), [&](const CAnnouncedFee& ann) {
+        const bool matching_fee{std::any_of(cached->second.begin(), cached->second.end(), [&](const CAnnouncedFee& ann) {
             return ann.commitment.fee == actual_fee && ann.commitment.hash == expected_fee_hash;
         })};
         if (!matching_fee) {

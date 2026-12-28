@@ -400,6 +400,45 @@ BOOST_AUTO_TEST_CASE(deadpool_fee_announcement_database_pairing)
   BOOST_CHECK(!db.FindFeeAnnouncements(n_hash, claim_hash, 101, 101, found));
 }
 
+BOOST_AUTO_TEST_CASE(deadpool_fee_announcement_database_multiple_fees)
+{
+  const std::vector<uint8_t> factor{3};
+  const CScript payout{CScript() << OP_TRUE};
+  const uint256 claim_hash{MakeDeadpoolClaimHash(factor, payout)};
+  const uint256 n_hash{HashNValue(canonical_161_bit_N)};
+  const CTxOut output{1'000'000, CScript() << OP_ANNOUNCE
+                         << std::vector<uint8_t>(claim_hash.begin(), claim_hash.end()) << canonical_161_bit_N};
+  constexpr CAmount low_fee{1'000};
+  constexpr CAmount high_fee{2'000};
+  const CLocdAnnouncement high_first{
+      COutPoint(Txid::FromUint256(uint256::ZERO), 0), CAnnounce(output, 100),
+      CDeadpoolFeeCommitment{high_fee, MakeDeadpoolFeeHash(factor, payout, high_fee)}};
+  const CLocdAnnouncement low_second{
+      COutPoint(Txid::FromUint256(uint256::ONE), 0), CAnnounce(output, 101),
+      CDeadpoolFeeCommitment{low_fee, MakeDeadpoolFeeHash(factor, payout, low_fee)}};
+
+  CAnnounceDB db(m_args.GetDataDirNet(), /*cache_bytes=*/1 << 20, /*memory_only=*/true, /*wipe=*/true);
+  BOOST_REQUIRE(db.CommitBlock(uint256::ONE, {high_first}, /*connect=*/true, /*checkpoint=*/true));
+  BOOST_REQUIRE(db.CommitBlock(uint256::ZERO, {low_second}, /*connect=*/true, /*checkpoint=*/true));
+  std::vector<CAnnouncedFee> found;
+  BOOST_REQUIRE(db.FindFeeAnnouncements(n_hash, claim_hash, 100, 101, found));
+  BOOST_REQUIRE_EQUAL(found.size(), 2U);
+  BOOST_CHECK(found[0].locator == high_first.locator);
+  BOOST_CHECK_EQUAL(found[0].commitment.fee, high_fee);
+  BOOST_CHECK(found[1].locator == low_second.locator);
+  BOOST_CHECK_EQUAL(found[1].commitment.fee, low_fee);
+
+  BOOST_REQUIRE(db.FindFeeAnnouncements(n_hash, claim_hash, 101, 101, found));
+  BOOST_REQUIRE_EQUAL(found.size(), 1U);
+  BOOST_CHECK(found.front().locator == low_second.locator);
+
+  // A damaged row after a valid match must still fail the complete scan.
+  const DeadpoolIndexKey damaged_key{uint8_t{'a'}, n_hash,
+      COutPoint(Txid::FromUint256(uint256::ONE), 1)};
+  db.Write(damaged_key, uint8_t{0});
+  BOOST_CHECK(!db.FindFeeAnnouncements(n_hash, claim_hash, 100, 101, found));
+}
+
 BOOST_AUTO_TEST_CASE(deadpool_rejects_short_announcement)
 {
   const CTxOut malformed{1000, CScript() << OP_ANNOUNCE << OP_TRUE};
