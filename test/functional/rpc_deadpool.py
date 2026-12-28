@@ -7,7 +7,7 @@ from sympy import randprime
 
 from test_framework.messages import COIN, COutPoint, CTxIn, sha256, tx_from_hex
 
-from test_framework.script import bn2vch
+from test_framework.script import CScript, bn2vch
 
 from test_framework.test_framework import BitcoinTestFramework
 
@@ -100,6 +100,11 @@ class DeadpoolTest(BitcoinTestFramework):
         ann_height = node.getblockcount()
         self.wait_for_async_indexer(deadpoolid, 2, 1)
         assert_equal(node.getdeadpoolentry(deadpoolid)['announcements'][0]['fee_committed'], False)
+        first_entry = node.getdeadpoolentry(deadpoolid)['entries'][0]
+        first_input = {"txid": first_entry['txid'], "vout": first_entry['vout']}
+        assert_raises_rpc_error(-8, "claim_fee requires an active fee commitment deployment",
+                                node.claimdeadpooltxs, [first_input],
+                                address, str(p), False, Decimal("0.0001"))
 
         self.generate(node, 160 - node.getblockcount())
         assert_equal(node.getdeploymentinfo()['deployments']['deadpool_fee']['bip9']['status'], 'active')
@@ -114,7 +119,11 @@ class DeadpoolTest(BitcoinTestFramework):
         assert_equal(len(old_entries), 2)
         new_entry = next(entry for entry in entries if entry['txid'] == new_entry_txid)
         first = [{"txid": old_entries[0]['txid'], "vout": old_entries[0]['vout']}]
-        legacy_claim = node.claimdeadpooltxs(first, address, str(p), True)
+        assert_raises_rpc_error(-8, "claim_fee cannot be used with a legacy claim",
+                                node.claimdeadpooltxs, first, address, str(p), True, Decimal("0.0001"))
+        legacy_result = node.claimdeadpooltxs(first, address, str(p), True)
+        assert_equal(legacy_result['announcements'], [])
+        legacy_claim = legacy_result['hex']
 
         mixed_claim = tx_from_hex(legacy_claim)
         mixed_claim.vin.append(CTxIn(COutPoint(int(new_entry_txid, 16), new_entry['vout']), mixed_claim.vin[0].scriptSig))
@@ -197,7 +206,10 @@ class DeadpoolTest(BitcoinTestFramework):
         self.generate(self.nodes[0], ANNOUNCE_MATURITY)
 
         self.log.info("Check the four-input default fee quote")
-        initial_claim = self.nodes[0].claimdeadpoolid(hash_of_n, claim_address, str(p))
+        initial_result = self.nodes[0].claimdeadpoolid(hash_of_n, claim_address, str(p))
+        assert_equal(initial_result['announcements'][0]['selected'], True)
+        assert_equal(Decimal(initial_result['selected_fee']), Decimal(committed_fee) / COIN)
+        initial_claim = initial_result['hex']
         initial_decoded = self.nodes[0].decoderawtransaction(initial_claim)
         assert_equal(initial_decoded['vout'][0]['value'], 4 * entry_amount - Decimal(committed_fee) / COIN)
         policy_fee = int((rate_per_kvb * COIN * initial_decoded['vsize'] / 1000)
@@ -208,7 +220,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.post_entry(n, entry_amount)
         self.generate(self.nodes[0], 1)
         self.wait_for_async_indexer(hash_of_n, 5, 1)
-        claim_tx = self.nodes[0].claimdeadpoolid(hash_of_n, claim_address, str(p))
+        claim_tx = self.nodes[0].claimdeadpoolid(hash_of_n, claim_address, str(p))['hex']
         decoded_claim = self.nodes[0].decoderawtransaction(claim_tx)
         assert_equal(len(decoded_claim['vin']), 5)
         assert_equal(decoded_claim['vout'][0]['value'], 5 * entry_amount - Decimal(committed_fee) / COIN)
@@ -252,6 +264,7 @@ class DeadpoolTest(BitcoinTestFramework):
         address = node.getnewaddress()
         amount = Decimal("0.1")
         manual_fee = Decimal("0.0001")
+        higher_fee = Decimal("0.0002")
 
         self.post_entry(n, amount)
         self.generate(node, 1)
@@ -263,15 +276,75 @@ class DeadpoolTest(BitcoinTestFramework):
         template = node.announcedeadpoolclaim(Decimal("0.01"), address, str(n), str(p), manual_fee)
         self.post_announcement(template)
         self.generate(node, 1)
+        first_ann_height = node.getblockcount()
         self.wait_for_async_indexer(deadpoolid, 1, 1)
         announcement = node.getdeadpoolentry(deadpoolid)['announcements'][0]
         assert_equal(announcement['fee_committed'], True)
         assert_equal(Decimal(announcement['claim_fee']), manual_fee)
+        assert_raises_rpc_error(-1, "Unable to find a mature fee-committed announcement",
+                                node.claimdeadpoolid, deadpoolid, address, str(p))
+
+        # The fee output is syntactically valid, but its Hfee does not match P and S.
+        wrong_template = node.announcedeadpoolclaim(Decimal("0.01"), address, str(n), str(p), higher_fee)
+        wrong_funded = node.fundrawtransaction(wrong_template, {"fee_rate": 10})
+        wrong_tx = tx_from_hex(wrong_funded['hex'])
+        fee_outputs = [out for out in wrong_tx.vout if bytes(out.scriptPubKey).startswith(bytes.fromhex('6a28'))]
+        assert_equal(len(fee_outputs), 1)
+        wrong_script = bytes(fee_outputs[0].scriptPubKey)
+        fee_outputs[0].scriptPubKey = CScript(wrong_script[:-1] + bytes([wrong_script[-1] ^ 1]))
+        wrong_signed = node.signrawtransactionwithwallet(wrong_tx.serialize().hex())
+        node.sendrawtransaction(wrong_signed['hex'], 0, maxburnamount="0.01")
+        self.generate(node, 1)
+
+        for _ in range(2):
+            template = node.announcedeadpoolclaim(Decimal("0.01"), address, str(n), str(p), higher_fee)
+            self.post_announcement(template)
+            self.generate(node, 1)
+        self.wait_for_async_indexer(deadpoolid, 1, 4)
 
         self.generate(node, ANNOUNCE_MATURITY)
-        claim = node.claimdeadpoolid(deadpoolid, address, str(p))
-        assert_equal(node.decoderawtransaction(claim)['vout'][0]['value'], amount - manual_fee)
-        node.sendrawtransaction(claim, 0)
+
+        result = node.claimdeadpoolid(deadpoolid, address, str(p))
+        assert_equal(Decimal(result['selected_fee']), manual_fee)
+        assert_equal(len(result['announcements']), 3)
+        assert_equal([Decimal(choice['fee']) for choice in result['announcements']],
+                     [manual_fee, higher_fee, higher_fee])
+        assert_equal([choice['selected'] for choice in result['announcements']], [True, False, False])
+        assert "3 mature matching announcements" in result['warning']
+        for choice in result['announcements']:
+            fee_text = format(Decimal(choice['fee']).normalize(), 'f')
+            assert_equal(choice['command'],
+                         f'factorn-cli claimdeadpoolid "{deadpoolid}" "{address}" "{p}" false {fee_text}')
+        assert_equal(node.decoderawtransaction(result['hex'])['vout'][0]['value'], amount - manual_fee)
+
+        entry = node.getdeadpoolentry(deadpoolid)['entries'][0]
+        entry_input = {"txid": entry['txid'], "vout": entry['vout']}
+        txs_result = node.claimdeadpooltxs([entry_input], address, str(p))
+        assert_equal(Decimal(txs_result['selected_fee']), manual_fee)
+        assert_equal(len(txs_result['announcements']), 3)
+        for choice in txs_result['announcements']:
+            fee_text = format(Decimal(choice['fee']).normalize(), 'f')
+            assert choice['command'].startswith("factorn-cli claimdeadpooltxs '[{")
+            assert choice['command'].endswith(f'"{address}" "{p}" false {fee_text}')
+
+        selected = node.claimdeadpoolid(deadpoolid, address, str(p), False, higher_fee)
+        assert_equal(Decimal(selected['selected_fee']), higher_fee)
+        assert_equal([choice['selected'] for choice in selected['announcements']], [False, True, True])
+        assert_equal(node.decoderawtransaction(selected['hex'])['vout'][0]['value'], amount - higher_fee)
+        selected_txs = node.claimdeadpooltxs([entry_input], address, str(p), False, higher_fee)
+        assert_equal(selected_txs['hex'], selected['hex'])
+        assert_raises_rpc_error(-8, "No mature fee-committed announcement matches claim_fee",
+                                node.claimdeadpoolid, deadpoolid, address, str(p), False, Decimal("0.0003"))
+
+        expiry_tip = first_ann_height + ANNOUNCE_MATURITY + ANNOUNCE_EXPIRY
+        if node.getblockcount() < expiry_tip:
+            self.generate(node, expiry_tip - node.getblockcount())
+        expired = node.claimdeadpoolid(deadpoolid, address, str(p))
+        assert_equal(Decimal(expired['selected_fee']), higher_fee)
+        assert_equal(len(expired['announcements']), 2)
+        assert_raises_rpc_error(-8, "No mature fee-committed announcement matches claim_fee",
+                                node.claimdeadpoolid, deadpoolid, address, str(p), False, manual_fee)
+        node.sendrawtransaction(expired['hex'], 0)
         self.generate(node, 1)
 
     def legacy_announcement_expiry_test(self):
@@ -290,7 +363,7 @@ class DeadpoolTest(BitcoinTestFramework):
         self.generate(node, 1)
         self.wait_for_async_indexer(deadpoolid, 3, 2)
         self.generate(node, ANNOUNCE_MATURITY)
-        claim = node.claimdeadpoolid(deadpoolid, address, str(p))
+        claim = node.claimdeadpoolid(deadpoolid, address, str(p))['hex']
         node.sendrawtransaction(claim, 0)
         self.generate(node, 1)
 

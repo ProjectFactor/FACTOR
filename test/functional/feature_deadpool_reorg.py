@@ -117,7 +117,7 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         # marker. Startup must rewind to that marker and replay this gap.
         self.restart_node(0)
         self.wait_for_record(deadpoolid, announcements=1, claimed=False)
-        claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))
+        claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))["hex"]
         claim_txid = node.sendrawtransaction(claim_hex, 0)
         claim_block = self.generate(node, 1)[0]
         record = self.wait_for_record(deadpoolid, announcements=1, claimed=True)

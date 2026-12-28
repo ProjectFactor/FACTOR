@@ -156,12 +156,21 @@ static CAmount CheckClaimFee(const NodeContext& node, const std::vector<COutPoin
 static CTransaction BuildClaimForCurrentRules(ChainstateManager& chainman, Chainstate& chainstate,
                                               const std::vector<COutPoint>& entries, CAmount total_value,
                                               const std::vector<uint8_t>& entry_n, const CScriptBignum& solution,
-                                              const CTxDestination& destination, bool legacy) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
+                                              const CTxDestination& destination, bool legacy,
+                                              std::optional<CAmount> requested_fee,
+                                              std::vector<CAnnouncedFee>& eligible_announcements) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
 {
     AssertLockHeld(cs_main);
+    eligible_announcements.clear();
     const CBlockIndex* tip = chainstate.m_chain.Tip();
     if (!DeploymentActiveAfter(tip, chainman, Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
+        if (requested_fee) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "claim_fee requires an active fee commitment deployment");
+        }
         return createClaimTx(entries, total_value, solution, destination, 10);
+    }
+    if (requested_fee && legacy) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "claim_fee cannot be used with a legacy claim");
     }
 
     const int activation_height = chainman.m_versionbitscache.StateSinceHeight(
@@ -204,17 +213,72 @@ static CTransaction BuildClaimForCurrentRules(ChainstateManager& chainman, Chain
         !announce_db->FindFeeAnnouncements(deadpool_id, claim_hash, secure_min_height, max_height, announced_fees)) {
         throw JSONRPCError(RPC_MISC_ERROR, "Unable to find a mature fee-committed announcement");
     }
-    std::optional<CAmount> chosen_fee;
     for (const CAnnouncedFee& announcement : announced_fees) {
         const CAmount fee = announcement.commitment.fee;
         if (fee <= 0 || !MoneyRange(fee) || fee >= total_value ||
             announcement.commitment.hash != MakeDeadpoolFeeHash(factor, payout_script, fee)) continue;
-        if (!chosen_fee || fee < *chosen_fee) chosen_fee = fee;
+        eligible_announcements.push_back(announcement);
     }
-    if (!chosen_fee) {
+    if (eligible_announcements.empty()) {
         throw JSONRPCError(RPC_MISC_ERROR, "No mature fee-committed announcement matches this claim");
     }
-    return CreateClaimTxWithExactFee(entries, total_value, solution, destination, *chosen_fee);
+    std::stable_sort(eligible_announcements.begin(), eligible_announcements.end(),
+                     [](const CAnnouncedFee& a, const CAnnouncedFee& b) {
+                         return a.commitment.fee < b.commitment.fee;
+                     });
+    const CAmount chosen_fee = requested_fee.value_or(eligible_announcements.front().commitment.fee);
+    if (requested_fee && std::none_of(eligible_announcements.begin(), eligible_announcements.end(),
+                                      [&](const CAnnouncedFee& ann) { return ann.commitment.fee == chosen_fee; })) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "No mature fee-committed announcement matches claim_fee");
+    }
+    return CreateClaimTxWithExactFee(entries, total_value, solution, destination, chosen_fee);
+}
+
+static UniValue ClaimResult(const CTransaction& tx, CAmount total_value,
+                           const std::vector<CAnnouncedFee>& announcements,
+                           const std::string& command_prefix)
+{
+    const CAmount selected_fee = total_value - tx.vout.at(0).nValue;
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("hex", EncodeHexTx(tx));
+    result.pushKV("selected_fee", ValueFromAmount(selected_fee));
+
+    UniValue choices(UniValue::VARR);
+    for (const CAnnouncedFee& ann : announcements) {
+        UniValue choice(UniValue::VOBJ);
+        choice.pushKV("txid", ann.locator.hash.GetHex());
+        choice.pushKV("vout", uint64_t{ann.locator.n});
+        choice.pushKV("height", ann.height);
+        choice.pushKV("fee", ValueFromAmount(ann.commitment.fee));
+        choice.pushKV("selected", ann.commitment.fee == selected_fee);
+        choice.pushKV("command", command_prefix + " " + FormatMoney(ann.commitment.fee));
+        choices.push_back(choice);
+    }
+    result.pushKV("announcements", choices);
+    if (announcements.size() > 1) {
+        result.pushKV("warning", strprintf("%u mature matching announcements are available; listed commands show the committed fee choices. Announcements with the same fee produce the same claim.",
+                                           static_cast<unsigned>(announcements.size())));
+    }
+    return result;
+}
+
+static RPCResult ClaimResultDescription()
+{
+    return RPCResult{RPCResult::Type::OBJ, "", "The claim transaction and eligible fee choices.", {
+        {RPCResult::Type::STR_HEX, "hex", "The claim transaction."},
+        {RPCResult::Type::STR_AMOUNT, "selected_fee", "The fee paid by the claim, in " + CURRENCY_UNIT},
+        {RPCResult::Type::ARR, "announcements", "Mature announcements matching this claim that the RPC can use.", {
+            {RPCResult::Type::OBJ, "", "", {
+                {RPCResult::Type::STR_HEX, "txid", "The announcement transaction id"},
+                {RPCResult::Type::NUM, "vout", "The announcement output number"},
+                {RPCResult::Type::NUM, "height", "The announcement block height"},
+                {RPCResult::Type::STR_AMOUNT, "fee", "The committed claim fee, in " + CURRENCY_UNIT},
+                {RPCResult::Type::BOOL, "selected", "Whether this fee was selected"},
+                {RPCResult::Type::STR, "command", "A claim RPC command selecting this fee"},
+            }},
+        }},
+        {RPCResult::Type::STR, "warning", /*optional=*/true, "Present when multiple announcements match"},
+    }};
 }
 
 static bool IsDeadpoolActivated(const ChainstateManager& chainman) {
@@ -775,10 +839,9 @@ static RPCMethod claimdeadpooltxs()
             {"to_address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to claim to." },
             {"solution", RPCArg::Type::STR, RPCArg::Optional::NO, "The solution, in decimal notation."},
             {"legacy", RPCArg::Type::BOOL, RPCArg::Default{false}, "Use a still-valid pre-activation announcement to claim only pre-activation bounties under legacy fee rules."},
+            {"claim_fee", RPCArg::Type::AMOUNT, RPCArg::Optional::OMITTED, "Select this exact fee in " + CURRENCY_UNIT + " from a mature fee-committed announcement. Unavailable before activation or with legacy=true."},
         },
-        RPCResult{
-            RPCResult::Type::STR_HEX, "tx", "The claim transaction."
-        },
+        ClaimResultDescription(),
         RPCExamples{
             HelpExampleCli("claimdeadpooltxs", "[{\"txid\": \"entry_txid\", \"vout\": entry_vout}] \"your_address\" \"solution\"")
         },
@@ -807,6 +870,8 @@ static RPCMethod claimdeadpooltxs()
     // check p
     CScriptBignum p(request.params[2].get_str());
     const bool legacy = !request.params[3].isNull() && request.params[3].get_bool();
+    std::optional<CAmount> requested_fee;
+    if (!request.params[4].isNull()) requested_fee = AmountFromValue(request.params[4]);
 
     if (!p.IsValid() || p == 0 || p == 1 || p.sign()) {
         throw JSONRPCError(RPC_MISC_ERROR, "Invalid decimal number provided for solution");
@@ -879,9 +944,19 @@ static RPCMethod claimdeadpooltxs()
         throw JSONRPCError(RPC_MISC_ERROR, "Solution is not valid for given entry");
     }
 
+    std::vector<CAnnouncedFee> announcements;
     CTransaction tx = BuildClaimForCurrentRules(chainman, active_chainstate, entries, total_bounty,
-                                                entry_n, p, destination, legacy);
-    return EncodeHexTx(tx);
+                                                entry_n, p, destination, legacy, requested_fee, announcements);
+    UniValue command_inputs(UniValue::VARR);
+    for (const COutPoint& entry : entries) {
+        UniValue input(UniValue::VOBJ);
+        input.pushKV("txid", entry.hash.GetHex());
+        input.pushKV("vout", uint64_t{entry.n});
+        command_inputs.push_back(input);
+    }
+    const std::string command_prefix = strprintf("factorn-cli claimdeadpooltxs '%s' \"%s\" \"%s\" false",
+                                                 command_inputs.write(), address, p.GetDec());
+    return ClaimResult(tx, total_bounty, announcements, command_prefix);
 }
     };
 }
@@ -896,10 +971,9 @@ static RPCMethod claimdeadpoolid()
             {"to_address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to claim to." },
             {"solution", RPCArg::Type::STR, RPCArg::Optional::NO, "The solution, in decimal notation."},
             {"legacy", RPCArg::Type::BOOL, RPCArg::Default{false}, "Use a still-valid pre-activation announcement to claim only pre-activation bounties under legacy fee rules."},
+            {"claim_fee", RPCArg::Type::AMOUNT, RPCArg::Optional::OMITTED, "Select this exact fee in " + CURRENCY_UNIT + " from a mature fee-committed announcement. Unavailable before activation or with legacy=true."},
         },
-        RPCResult{
-            RPCResult::Type::STR_HEX, "tx", "The claim transaction."
-        },
+        ClaimResultDescription(),
         RPCExamples{
             HelpExampleCli("claimdeadpoolid", "\"deadpoolid\" \"your_address\" \"solution\"")
         },
@@ -940,6 +1014,8 @@ static RPCMethod claimdeadpoolid()
     // check p
     CScriptBignum p(request.params[2].get_str());
     const bool legacy = !request.params[3].isNull() && request.params[3].get_bool();
+    std::optional<CAmount> requested_fee;
+    if (!request.params[4].isNull()) requested_fee = AmountFromValue(request.params[4]);
 
     if (!p.IsValid() || p == 0 || p == 1 || p.sign()) {
         throw JSONRPCError(RPC_MISC_ERROR, "Invalid decimal number provided for solution");
@@ -998,10 +1074,12 @@ static RPCMethod claimdeadpoolid()
         throw JSONRPCError(RPC_MISC_ERROR, "Solution is not valid for given entry");
     }
 
+    std::vector<CAnnouncedFee> announcements;
     CTransaction tx = BuildClaimForCurrentRules(chainman, active_chainstate, unclaimed_entries, total_bounty,
-                                                entry_n, p, destination, legacy);
-
-    return EncodeHexTx(tx);
+                                                entry_n, p, destination, legacy, requested_fee, announcements);
+    const std::string command_prefix = strprintf("factorn-cli claimdeadpoolid \"%s\" \"%s\" \"%s\" false",
+                                                 deadpoolId.GetHex(), address, p.GetDec());
+    return ClaimResult(tx, total_bounty, announcements, command_prefix);
 }
     };
 }
