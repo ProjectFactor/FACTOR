@@ -16,7 +16,7 @@ Query `getnetworkinfo` for the node version and `help <method>` for its actual s
 
 ## Registered Deadpool methods
 
-Decimal integers are JSON **strings** to avoid precision loss; hashes/transaction bytes are hex strings. Amounts accept JSON numbers or decimal strings via `AmountFromValue`, measured in FACT. Optional arguments appear in brackets. All construction methods return hex rather than broadcasting automatically.
+Decimal integers are JSON **strings** to avoid precision loss; hashes/transaction bytes are hex strings. Amounts accept JSON numbers or decimal strings via `AmountFromValue`, measured in FACT. Optional arguments appear in brackets. Entry and announcement construction return hex; claim construction returns an object containing `hex`. None of these methods broadcasts automatically.
 
 | Signature | Return and behavior |
 | --- | --- |
@@ -25,12 +25,14 @@ Decimal integers are JSON **strings** to avoid precision loss; hashes/transactio
 | `listdeadpoolentries [num_blocks=1000] [limit=1000] [include_claimed=false] [include_announced=true]` | Array of objects with `deadpoolid`, `bounty` FACT amount, numeric `entries` and `announcements`. Discovery uses recent entry heights, not a complete unbounded marketplace view. |
 | `createdeadpoolentry amount n` | Unfunded, unsigned entry transaction template. Requires activation. |
 | `announcedeadpoolclaim burn_amount address entry_n solution [fee]` | Unfunded, unsigned announcement template. Before `deadpool_fee` activation, retains the earlier bare format and rejects `fee`. From activation, adds mandatory paired fee metadata. Omitted `fee` uses four times the current node policy cost of the prospective complete claim; an exact supplied fee must meet current policy and leave a valid payout. Both choices require confirmed unspent bounty outputs and a current Deadpool index. |
-| `claimdeadpooltxs inputs to_address solution [legacy=false]` | Claim hex for explicit bounty outpoints. `inputs` is an array of objects with hex `txid` and numeric `vout`. After fee activation, the default requires a mature fee-committed announcement. `legacy=true` uses a still-eligible pre-activation announcement and only pre-activation bounty outputs. |
-| `claimdeadpoolid deadpoolid to_address solution [legacy=false]` | Claim hex selecting indexed entry outputs still in the UTXO set. After fee activation, the default requires a mature fee-committed announcement; `legacy=true` is restricted to old-only bounties with a still-eligible pre-activation announcement. |
+| `claimdeadpooltxs inputs to_address solution [legacy=false] [claim_fee]` | Claim result for explicit bounty outpoints. `inputs` is an array of objects with hex `txid` and numeric `vout`. After fee activation, omitted `claim_fee` selects the lowest eligible mature committed fee; an exact supplied FACT amount selects a matching commitment. `legacy=true` uses a still-eligible pre-activation announcement and only pre-activation bounty outputs; it cannot be combined with `claim_fee`. |
+| `claimdeadpoolid deadpoolid to_address solution [legacy=false] [claim_fee]` | Claim result selecting indexed entry outputs still in the UTXO set. Fee selection and legacy restrictions match `claimdeadpooltxs`. |
 
 `getdeadpoolentry.entries` supplies `txid`, `vout`, `amount`, `height`, `claimed`, with optional `claim_height`, `claim_blockhash`, `claim_txid`, `solution`. Announcement records supply `txid`, `vout`, `burn_amount`, `height`, `fee_committed`, and, when paired metadata is indexed, `claim_fee` and `fee_commitment`. Its top-level `bounty` sums all indexed entry values, including claimed values. `listdeadpoolentries` excludes claimed values by default but announcement filtering considers indexed announcement existence, not necessarily a presently mature commitment. Reorgs and asynchronous indexing limit discovery accuracy.
 
-Before fee activation, both claim helpers use 10 base units per estimated byte. After activation, that legacy calculation is available only with `legacy=true`, old-only bounty inputs and a still-valid pre-activation announcement. The default claim uses the exact committed fee `F` from a mature post-activation announcement: for bounty-only inputs totaling `B`, its single payout is `B − F`. One announcement can cover all eligible bounties for the same `N`; a later bounty increases the payout by its full value while `F` stays fixed. No child fee transaction is required. The 4× default is an announcement-time quote, not a consensus minimum or a future relay guarantee. Decode and assess returned hex before broadcasting.
+Before fee activation, both claim helpers use 10 base units per estimated byte and reject `claim_fee`. After activation, that legacy calculation is available only with `legacy=true`, old-only bounty inputs and a still-valid pre-activation announcement. The default strict claim uses the lowest eligible exact committed fee `F` from a mature post-activation announcement: for bounty-only inputs totaling `B`, its single payout is `B − F`. An explicit `claim_fee` selects an existing eligible commitment; it does not change an announcement. One announcement can cover all eligible bounties for the same `N`; a later bounty increases the payout by its full value while `F` stays fixed. No child fee transaction is required. The 4× default is an announcement-time quote, not a consensus minimum or a future relay guarantee.
+
+Both claim helpers return `{hex, selected_fee, announcements, warning?}`. Each `announcements` item is mature and matches the requested `N`, factor, payout address and bounty-only fee constraints; it includes `txid`, `vout`, `height`, `fee`, `selected`, and a complete `factorn-cli` command using that fee as argument five. `warning` appears when more than one matching announcement is available. Equal-fee announcements have the same claim command because claims do not identify announcement outpoints. These commands use the node's default network and data directory unless the caller supplies CLI options. A committed fee is fixed even if later bounties enlarge the claim; current relay policy may still reject a claim. Decode and assess the returned `hex` before broadcasting. Callers that previously consumed a bare claim hex string must now read the `hex` field.
 
 ## Examples
 
@@ -54,9 +56,11 @@ announcedeadpoolclaim 0.01 "<FACT address>" "<decimal N>" "<proper divisor>"
 # After fee activation, an optional fifth amount sets the exact claim fee.
 # Fund, sign and broadcast the announcement; wait for an eligible height.
 claimdeadpooltxs [{"txid":"<entry txid>","vout":0}] "<same payout address>" "<same divisor>"
+# The claim result includes hex and any matching fee choices. To select one:
+claimdeadpooltxs [{"txid":"<entry txid>","vout":0}] "<same payout address>" "<same divisor>" false <committed fee in FACT>
 # Only while a pre-activation announcement is still eligible, an old-only
 # claim may use a fourth argument: true.
-# Decode and validate returned claim before sendrawtransaction.
+# Decode and validate the result's hex before sendrawtransaction.
 ```
 
 Funding/signing uses a loaded wallet and available funds. Bounty publication and announcement burns move or destroy real value when broadcast and confirmed. Review [Deadpool](factor-deadpool.md) for the actual inclusive window and public-data behavior.
