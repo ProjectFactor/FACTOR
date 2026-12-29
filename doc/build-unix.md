@@ -1,9 +1,9 @@
 # Build FACTOR Core on Unix
 
-This guide describes a source build of the **pre-release v32.1 integration
-tree**. The production daemon, wallet tool, and GUI currently refuse startup.
-Use the [root status note](../README.md#status) and do not use validation
-binaries on live node data.
+This guide describes a source build of the **v32.1 integration tree**.
+Production use was approved by the maintainer. Use the
+[root README](../README.md) for project and build guidance.
+Specialized validation binaries require isolated data.
 
 ## Prerequisites
 
@@ -42,4 +42,4 @@ and report the exact cases run. Build success alone does not establish
 historical FACTOR chain compatibility or release readiness.
 
 The inherited Bitcoin Core Unix guide supplied the CMake layout. FACTOR's
-source and [release gates](release-process.md) govern this port.
+source governs this port.

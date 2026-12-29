@@ -1,7 +1,7 @@
 # FACTOR Core build dependencies
 
-This v32.1 integration tree uses CMake 3.22 or newer. Its production binaries
-are guarded while runtime and historical-chain validation continue.
+This v32.1 integration tree uses CMake 3.22 or newer. Production use was
+approved; release artifact checks remain open.
 
 | Dependency | Requirement in this tree |
 | --- | --- |

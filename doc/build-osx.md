@@ -1,8 +1,8 @@
 # Build FACTOR Core on macOS
 
 macOS artifacts from this v32.1 integration tree are **not yet release
-validated**. Production daemon, wallet tool, and GUI startup are guarded.
-Use an isolated source build only for port development and testing.
+validated**. macOS artifact and runtime checks remain open. Inspect a source
+build before deployment.
 
 Install Xcode command-line tools and CMake 3.22 or newer. FACTOR also requires
 GMP 6.3.0 and Crypto++ 8.6.0 exactly, including without a wallet. The
@@ -19,9 +19,9 @@ cmake --build build -j2
 
 If dependencies are installed separately, provide CMake their exact
 locations. For GUI development, install Qt 6.2+ and configure
-`-DBUILD_GUI=ON`; its startup remains guarded. See
-[dependencies](dependencies.md), the [functional test guide](../test/functional/README.md),
-and the [release gates](release-process.md). Do not copy Bitcoin Core
+`-DBUILD_GUI=ON`. See
+[dependencies](dependencies.md) and the [functional test guide](../test/functional/README.md).
+Do not copy Bitcoin Core
 `~/Library/Application Support/Bitcoin` instructions: FACTOR's default is
 `~/Library/Application Support/Factorn`.
 

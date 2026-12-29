@@ -1,7 +1,7 @@
 # Build FACTOR Core on Windows
 
 Windows artifacts from this v32.1 integration tree are **not yet release
-validated**. Production daemon, wallet tool, and GUI startup are guarded.
+validated**. Native artifact checks remain open.
 
 For a Linux build inside WSL, keep the source and build tree in the WSL
 filesystem and follow the [Unix build guide](build-unix.md). A WSL binary
@@ -15,5 +15,5 @@ are not FACTOR instructions.
 
 FACTOR's native Windows default data directory is
 `%APPDATA%\Factorn`, as implemented by [GetDefaultDataDir()](../src/common/args.cpp).
-Use [factorn.conf](bitcoin-conf.md) and the [release gates](release-process.md)
+Review [factorn.conf](bitcoin-conf.md) and native platform test results
 before considering an artifact deployable.

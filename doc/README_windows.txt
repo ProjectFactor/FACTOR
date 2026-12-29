@@ -1,9 +1,8 @@
 FACTOR Core v32.1 integration
 ============================
 
-This source tree is a pre-release FACTOR port. Production daemon, wallet
-tool, and GUI startup are guarded until historical chain and wallet
-compatibility are validated. Its binaries are not an operational upgrade.
+Production use of the v32.1 source was approved. Native Windows release
+artifacts and platform checks remain pending.
 
 FACTOR is an independent UTXO chain with factoring proof of work, its own
 monetary rules, and Deadpool factorization bounties. FACT is the native coin.
