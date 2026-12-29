@@ -26,7 +26,6 @@
 #include <QSettings>
 #include <QMessageBox>
 
-#include <cmath>
 #include <cstdlib>
 
 namespace {
@@ -58,7 +57,7 @@ Intro::Intro(QWidget *parent, int64_t blockchain_size_gb, int64_t chain_state_si
     );
     ui->lblExplanation2->setText(ui->lblExplanation2->text().arg(CLIENT_NAME));
 
-    const int min_prune_target_GB = std::ceil(MIN_DISK_SPACE_FOR_BLOCK_FILES / 1e9);
+    const int min_prune_target_GB = MIN_DISK_SPACE_FOR_BLOCK_FILES / GB_BYTES + (MIN_DISK_SPACE_FOR_BLOCK_FILES % GB_BYTES != 0);
     ui->pruneGB->setRange(min_prune_target_GB, std::numeric_limits<int>::max());
     if (const auto arg{gArgs.GetIntArg("-prune")}) {
         m_prune_checkbox_is_default = false;
@@ -210,7 +209,8 @@ void Intro::setStatus(int status, const QString &message, quint64 bytesAvailable
     } else {
         m_bytes_available = bytesAvailable;
         if (ui->prune->isEnabled() && m_prune_checkbox_is_default) {
-            ui->prune->setChecked(m_bytes_available < (m_blockchain_size_gb + m_chain_state_size_gb + 10) * GB_BYTES);
+            ui->prune->setChecked(m_prune_target_gb < m_blockchain_size_gb &&
+                                  m_bytes_available < (m_blockchain_size_gb + m_chain_state_size_gb + 10) * GB_BYTES);
         }
         UpdateFreeSpaceLabel();
     }
@@ -297,19 +297,15 @@ QString Intro::getPathToCheck()
 void Intro::UpdatePruneLabels(bool prune_checked)
 {
     m_required_space_gb = m_blockchain_size_gb + m_chain_state_size_gb;
-    QString storageRequiresMsg = tr("At least %1 GB of data will be stored in this directory, and it will grow over time.");
+    QString storageRequiresMsg = tr("Allow about %1 GB of space in this directory. Usage will grow over time.");
     if (prune_checked && m_prune_target_gb <= m_blockchain_size_gb) {
         m_required_space_gb = m_prune_target_gb + m_chain_state_size_gb;
-        storageRequiresMsg = tr("Approximately %1 GB of data will be stored in this directory.");
+        storageRequiresMsg = tr("Allow about %1 GB of space in this directory.");
     }
     ui->lblExplanation3->setVisible(prune_checked);
     ui->pruneGB->setEnabled(prune_checked);
-    static constexpr uint64_t nPowTargetSpacing = 10 * 60;  // from chainparams, which we don't have at this stage
-    static constexpr uint32_t expected_block_data_size = 2250000;  // includes undo data
-    const uint64_t expected_backup_days = m_prune_target_gb * 1e9 / (uint64_t(expected_block_data_size) * 86400 / nPowTargetSpacing);
     ui->lblPruneSuffix->setText(
-        //: Explanatory text on the capability of the current prune target.
-        tr("(sufficient to restore backups %n day(s) old)", "", expected_backup_days));
+        tr("(blocks within %n of the tip are protected from pruning)", "", MIN_BLOCKS_TO_KEEP));
     ui->sizeWarningLabel->setText(
         tr("%1 will download and store a copy of the FACTOR blockchain.").arg(CLIENT_NAME) + " " +
         storageRequiresMsg.arg(m_required_space_gb) + " " +

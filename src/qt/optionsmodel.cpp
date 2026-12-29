@@ -95,7 +95,7 @@ static bool PruneEnabled(const common::SettingsValue& prune_setting)
 //! pruning is not enabled, just show default recommended pruning size (2GB).
 static int PruneSizeGB(const common::SettingsValue& prune_setting)
 {
-    int value = SettingTo<int64_t>(prune_setting, 0);
+    int64_t value = SettingTo<int64_t>(prune_setting, 0);
     return value > 1 ? PruneMiBtoGB(value) : DEFAULT_PRUNE_TARGET_GB;
 }
 

@@ -203,8 +203,10 @@ public:
         pchMessageStart = {0xca, 0xfe, 0xca, 0xfe};
         nDefaultPort = 30030;
         nPruneAfterHeight = 1;
-        m_assumed_blockchain_size = 420;
-        m_assumed_chain_state_size = 6;
+        // Near-tip mainnet data at height 185627 (2026-12-09) used less than
+        // 1 GB each for the block store and chainstate; round up for planning.
+        m_assumed_blockchain_size = 1;
+        m_assumed_chain_state_size = 1;
 
         genesis = CreateGenesisBlock(1650449340, 4081969520ULL, 230, 0, 2375, 0);
         consensus.hashGenesisBlock = genesis.GetHash();

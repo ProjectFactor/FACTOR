@@ -14,6 +14,7 @@
 #include <QFont>
 
 #include <cassert>
+#include <limits>
 #include <variant>
 
 struct bilingual_str;
@@ -25,9 +26,17 @@ extern const char *DEFAULT_GUI_PROXY_HOST;
 inline constexpr uint16_t DEFAULT_GUI_PROXY_PORT = 9050;
 
 /**
- * Convert configured prune target MiB to displayed GB. Round up to avoid underestimating max disk usage.
+ * Convert configured prune target MiB to displayed GB. Round up when representable,
+ * and saturate at the largest value the GUI can display.
  */
-static inline int PruneMiBtoGB(int64_t mib) { return (mib * 1_MiB + GB_BYTES - 1) / GB_BYTES; }
+static inline int PruneMiBtoGB(int64_t mib)
+{
+    if (mib <= 0) return 0;
+    constexpr uint64_t max_display_mib{static_cast<uint64_t>(std::numeric_limits<int>::max()) * GB_BYTES / 1_MiB};
+    const auto unsigned_mib{static_cast<uint64_t>(mib)};
+    if (unsigned_mib >= max_display_mib) return std::numeric_limits<int>::max();
+    return static_cast<int>((unsigned_mib * 1_MiB + GB_BYTES - 1) / GB_BYTES);
+}
 
 /**
  * Convert displayed prune target GB to configured MiB. Round down so roundtrip GB -> MiB -> GB conversion is stable.

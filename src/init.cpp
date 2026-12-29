@@ -2037,19 +2037,21 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
 
     // On first startup, warn on low block storage space
     if (!do_reindex && !do_reindex_chainstate && chain_active_height <= 1) {
-        uint64_t assumed_chain_bytes{chainparams.AssumedBlockchainSize() * 1_GiB};
-        uint64_t additional_bytes_needed{
+        constexpr uint64_t GB_BYTES{1'000'000'000};
+        const uint64_t assumed_chain_bytes{chainparams.AssumedBlockchainSize() * GB_BYTES};
+        const uint64_t additional_bytes_needed{
             chainman.m_blockman.IsPruneMode() ?
                 std::min(chainman.m_blockman.GetPruneTarget(), assumed_chain_bytes) :
                 assumed_chain_bytes};
 
         if (!CheckDiskSpace(args.GetBlocksDirPath(), additional_bytes_needed)) {
+            const uint64_t estimated_block_gb{additional_bytes_needed / GB_BYTES + (additional_bytes_needed % GB_BYTES != 0)};
             InitWarning(strprintf(_(
                     "Disk space for %s may not accommodate the block files. " \
-                    "Approximately %u GB of data will be stored in this directory."
+                    "Allow approximately %u GB of space for block files in this directory."
                 ),
                 fs::quoted(fs::PathToString(args.GetBlocksDirPath())),
-                chainparams.AssumedBlockchainSize()
+                estimated_block_gb
             ));
         }
     }
