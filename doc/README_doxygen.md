@@ -1,15 +1,10 @@
 \mainpage notitle
 
-\section intro_sec Introduction
+\section intro_sec FACTOR Core
 
-This is the developer documentation of the reference client for an experimental new digital currency called Bitcoin,
-which enables instant payments to anyone, anywhere in the world. Bitcoin uses peer-to-peer technology to operate
-with no central authority: managing transactions and issuing money are carried out collectively by the network.
+FACTOR (formerly FACT0RN) is an independent UTXO blockchain with integer-factorization proof of work and the Deadpool Integer Factorization as a Service mechanism. FACT is its native coin. This source descends from Bitcoin Core v22.0 and retains upstream copyright and MIT licensing; its consensus, header, difficulty, chainwork and monetary rules differ.
 
-The software is a community-driven open source project, released under the MIT license.
-
-See https://github.com/bitcoin/bitcoin and https://bitcoincore.org/ for further information about the project.
+Use <a href="https://github.com/ProjectFactor/FACTOR">the FACTOR repository</a>, its doc/README.md engineering index and versioned source to interpret this generated reference. The <a href="https://projectfactor.io/">official website</a> provides conceptual knowledge. Generated comments can preserve historical assumptions and are not a substitute for validation code or active chain state.
 
 \section Navigation
-Use <a href="modules.html"><code>Modules</code></a>, <a href="namespaces.html"><code>Namespaces</code></a>, <a href="classes.html"><code>Classes</code></a>, or <a href="files.html"><code>Files</code></a> at the top of the page to start navigating the code.
-
+Use <a href="modules.html"><code>Modules</code></a>, <a href="namespaces.html"><code>Namespaces</code></a>, <a href="classes.html"><code>Classes</code></a>, or <a href="files.html"><code>Files</code></a> to navigate the code.
