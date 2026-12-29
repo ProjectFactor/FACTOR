@@ -42,6 +42,7 @@
 #include <primitives/transaction.h>
 #include <random.h>
 #include <script/script.h>
+#include <script/bignum.h>
 #include <script/sigcache.h>
 #include <signet.h>
 #include <tinyformat.h>
@@ -75,6 +76,7 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -123,25 +125,120 @@ const std::vector<std::string> CHECKLEVEL_DOC {
  * */
 static constexpr int PRUNE_LOCK_BUFFER{10};
 
-/** A Deadpool entry claim needs a matching announcement in the v22 maturity window. */
+/** New bounty outputs have one canonical N push before the existing opcodes. */
+static bool CheckDeadpoolFeeEntryOutput(const CTxOut& txout, TxValidationState& state)
+{
+    if (!IsDeadpoolEntry(txout)) return true;
+    std::vector<uint8_t> n_bytes;
+    GetEntryN(txout, n_bytes);
+    const CScript canonical = CScript() << n_bytes << OP_CHECKDIVVERIFY << OP_DROP
+                                        << OP_ANNOUNCEVERIFY << OP_DROP << OP_DROP << OP_TRUE;
+    if (txout.scriptPubKey != canonical) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-entry-format");
+    }
+    return true;
+}
+
+/** Check a claim using the rules active at its target height. */
 static bool DeadpoolClaimIsAnnounced(const CTransaction& tx, const CCoinsView& coins_view,
                                     const CAnnounceDB* announce_db, const Consensus::Params& params,
-                                    int32_t target_height, TxValidationState& state)
+                                    int32_t target_height, bool fee_active, int32_t fee_activation_height,
+                                    CAmount actual_fee, TxValidationState& state) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
 {
     AssertLockHeld(cs_main);
     const int64_t min_height = std::max<int64_t>(1, int64_t{target_height} - params.DeadpoolAnnounceMaxAge());
     const int64_t max_height = int64_t{target_height} - params.nDeadpoolAnnounceMaturity;
+    bool has_bounty{false};
+    bool has_new_bounty{false};
     for (const CTxIn& txin : tx.vin) {
         const auto coin{coins_view.GetCoin(txin.prevout)};
         if (!coin) {
             return state.Invalid(TxValidationResult::TX_MISSING_INPUTS, "bad-txns-inputs-missingorspent");
         }
         if (!IsDeadpoolEntry(coin->out)) continue;
-        const uint256 deadpool_id = GetEntryNHash(coin->out);
-        const uint256 claim_hash = GetClaimHashFromScriptSig(txin);
-        if (max_height < min_height || !announce_db ||
-            !announce_db->ClaimExists(deadpool_id, claim_hash, min_height, max_height)) {
+        has_bounty = true;
+        if (fee_active && coin->nHeight >= static_cast<uint32_t>(fee_activation_height)) has_new_bounty = true;
+    }
+    if (!has_bounty) return true;
+    if (max_height < min_height || !announce_db) {
+        return state.Invalid(TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE, "deadpool-claim-no-announce");
+    }
+
+    // A pre-activation announcement can authorize old-only bounty inputs until
+    // its existing maturity/expiry window ends. No later announcement renews it.
+    if (!fee_active || !has_new_bounty) {
+        const int64_t legacy_max_height = fee_active ? std::min<int64_t>(max_height, fee_activation_height - 1) : max_height;
+        bool all_legacy{legacy_max_height >= min_height};
+        if (all_legacy) {
+            for (const CTxIn& txin : tx.vin) {
+                const auto coin{coins_view.GetCoin(txin.prevout)};
+                if (!IsDeadpoolEntry(coin->out)) continue;
+                if (!announce_db->ClaimExists(GetEntryNHash(coin->out), GetClaimHashFromScriptSig(txin),
+                                              min_height, legacy_max_height)) {
+                    all_legacy = false;
+                    break;
+                }
+            }
+        }
+        if (all_legacy) return true;
+        if (!fee_active) {
             return state.Invalid(TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE, "deadpool-claim-no-announce");
+        }
+    }
+
+    if (tx.vout.size() != 1 || actual_fee <= 0 || !MoneyRange(actual_fee)) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-claim");
+    }
+    const CScript& payout_script = tx.vout[0].scriptPubKey;
+    const int64_t fee_min_height = std::max<int64_t>(min_height, fee_activation_height);
+    std::map<std::pair<uint256, uint256>, std::vector<CAnnouncedFee>> fee_announcements_cache;
+    for (const CTxIn& txin : tx.vin) {
+        const auto coin{coins_view.GetCoin(txin.prevout)};
+        if (!IsDeadpoolEntry(coin->out)) continue;
+
+        CScript::const_iterator it{txin.scriptSig.begin()};
+        opcodetype h0_opcode, factor_opcode;
+        std::vector<uint8_t> h0_bytes, factor_bytes;
+        if (!txin.scriptSig.GetOp(it, h0_opcode, h0_bytes) || h0_opcode > OP_PUSHDATA4 ||
+            !txin.scriptSig.GetOp(it, factor_opcode, factor_bytes) || factor_opcode > OP_PUSHDATA4 ||
+            h0_bytes.size() != 32) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-input-format");
+        }
+        const bool new_bounty{coin->nHeight >= static_cast<uint32_t>(fee_activation_height)};
+        if (new_bounty && (it != txin.scriptSig.end() || factor_bytes.empty())) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-input-format");
+        }
+
+        std::vector<uint8_t> n_bytes;
+        GetEntryN(coin->out, n_bytes);
+        const CScriptBignum n(n_bytes);
+        const CScriptBignum factor(factor_bytes);
+        if (!n.IsValid() || !factor.IsValid() || factor == 0 || factor == 1 || factor.sign() ||
+            n == factor || n.sign() || n % factor != 0 ||
+            (new_bounty && factor.Serialize() != factor_bytes)) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-factor");
+        }
+        const uint256 h0(h0_bytes);
+        if (MakeDeadpoolClaimHash(factor_bytes, payout_script) != h0) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-claimhash");
+        }
+
+        const uint256 n_hash{GetEntryNHash(coin->out)};
+        const auto key{std::make_pair(n_hash, h0)};
+        auto cached{fee_announcements_cache.find(key)};
+        if (cached == fee_announcements_cache.end()) {
+            std::vector<CAnnouncedFee> announcements;
+            if (!announce_db->FindFeeAnnouncements(n_hash, h0, fee_min_height, max_height, announcements)) {
+                return state.Invalid(TxValidationResult::TX_DEADPOOL_NO_ANNOUNCE, "deadpool-claim-no-fee-announce");
+            }
+            cached = fee_announcements_cache.emplace(key, std::move(announcements)).first;
+        }
+        const uint256 expected_fee_hash{MakeDeadpoolFeeHash(factor_bytes, payout_script, actual_fee)};
+        const bool matching_fee{std::any_of(cached->second.begin(), cached->second.end(), [&](const CAnnouncedFee& ann) {
+            return ann.commitment.fee == actual_fee && ann.commitment.hash == expected_fee_hash;
+        })};
+        if (!matching_fee) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-fee-commitment");
         }
     }
     return true;
@@ -373,6 +470,13 @@ void Chainstate::MaybeUpdateMempoolForReorg(
     // the disconnectpool that were added back and cleans up the mempool state.
     m_mempool->UpdateTransactionsFromBlock(vHashUpdate);
 
+    const CBlockIndex* tip{m_chain.Tip()};
+    const bool deadpool_fee_active{DeploymentActiveAfter(tip, m_chainman, Consensus::DEPLOYMENT_DEADPOOL_FEE)};
+    const int32_t deadpool_fee_activation_height = deadpool_fee_active
+        ? m_chainman.m_versionbitscache.StateSinceHeight(tip, m_chainman.GetConsensus(),
+                                                         Consensus::DEPLOYMENT_DEADPOOL_FEE)
+        : -1;
+
     // Predicate to use for filtering transactions in removeForReorg.
     // Checks whether the transaction is still final and, if it spends a coinbase output, mature.
     // Also updates valid entries' cached LockPoints if needed.
@@ -417,6 +521,19 @@ void Chainstate::MaybeUpdateMempoolForReorg(
                 if (coin.IsCoinBase() && mempool_spend_height - coin.nHeight < COINBASE_MATURITY) {
                     return true;
                 }
+            }
+        }
+        if (deadpool_fee_active) {
+            TxValidationState deadpool_state;
+            for (const CTxOut& output : tx.vout) {
+                if (!CheckDeadpoolFeeEntryOutput(output, deadpool_state)) return true;
+            }
+            if (!CheckDeadpoolAnnouncementFormat(tx, deadpool_state)) return true;
+            const CCoinsViewMemPool view{&CoinsTip(), *m_mempool};
+            if (!DeadpoolClaimIsAnnounced(tx, view, AnnounceDB(), m_chainman.GetConsensus(),
+                                          tip->nHeight + 1, /*fee_active=*/true,
+                                          deadpool_fee_activation_height, it->GetFee(), deadpool_state)) {
+                return true;
             }
         }
         // Transaction is still valid and cached LockPoints are updated.
@@ -824,6 +941,9 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
 
     // Alias what we need out of ws
     TxValidationState& state = ws.m_state;
+    const auto& chainman = m_active_chainstate.m_chainman;
+    const bool deadpool_fee_active = DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), chainman,
+                                                            Consensus::DEPLOYMENT_DEADPOOL_FEE);
 
     if (!CheckTransaction(tx, state)) {
         return false; // state filled in by CheckTransaction
@@ -947,12 +1067,12 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // Keep track of transactions that spend a coinbase, which we re-scan
     // during reorgs to ensure COINBASE_MATURITY is still met.
     bool fSpendsCoinbase = false;
+    bool fSpendsDeadpoolEntry = false;
     for (const CTxIn &txin : tx.vin) {
         const Coin &coin = m_view.AccessCoin(txin.prevout);
-        if (coin.IsCoinBase()) {
-            fSpendsCoinbase = true;
-            break;
-        }
+        fSpendsCoinbase |= coin.IsCoinBase();
+        fSpendsDeadpoolEntry |= IsDeadpoolEntry(coin.out);
+        if (fSpendsCoinbase && fSpendsDeadpoolEntry) break;
     }
 
     // v22 applies these policy checks and counts qualifying announcement
@@ -960,11 +1080,13 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     CAmount burn_amount{0};
     for (const CTxOut& txout : tx.vout) {
         if (!CheckTxOutDeadpoolIntegers(txout, state)) return false;
+        if (deadpool_fee_active && !CheckDeadpoolFeeEntryOutput(txout, state)) return false;
         if (IsDeadpoolAnnouncement(txout) &&
             txout.nValue >= m_active_chainstate.m_chainman.GetConsensus().nDeadpoolAnnounceMinBurn) {
             burn_amount += txout.nValue;
         }
     }
+    if (deadpool_fee_active && !CheckDeadpoolAnnouncementFormat(tx, state)) return false;
 
     // Set entry_sequence to 0 when bypass_limits is used; this allows txs from a block
     // reorg to be marked earlier than any child txs that were already in the mempool.
@@ -972,7 +1094,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (!m_subpackage.m_changeset) {
         m_subpackage.m_changeset = m_pool.GetChangeSet();
     }
-    ws.m_tx_handle = m_subpackage.m_changeset->StageAddition(ptx, ws.m_base_fees, nAcceptTime, m_active_chainstate.m_chain.Height(), entry_sequence, fSpendsCoinbase, nSigOpsCost, lock_points.value(), burn_amount);
+    ws.m_tx_handle = m_subpackage.m_changeset->StageAddition(ptx, ws.m_base_fees, nAcceptTime, m_active_chainstate.m_chain.Height(), entry_sequence, fSpendsCoinbase, nSigOpsCost, lock_points.value(), burn_amount, fSpendsDeadpoolEntry);
 
     // ws.m_modified_fees includes any fee deltas from PrioritiseTransaction
     ws.m_modified_fees = ws.m_tx_handle->GetModifiedFee();
@@ -1188,6 +1310,12 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     const auto& chainman = m_active_chainstate.m_chainman;
     const bool deadpool_active = DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), chainman,
                                                        Consensus::DEPLOYMENT_DEADPOOL);
+    const bool deadpool_fee_active = DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), chainman,
+                                                           Consensus::DEPLOYMENT_DEADPOOL_FEE);
+    const int32_t deadpool_fee_activation_height = deadpool_fee_active
+        ? chainman.m_versionbitscache.StateSinceHeight(m_active_chainstate.m_chain.Tip(),
+                                                       chainman.GetConsensus(), Consensus::DEPLOYMENT_DEADPOOL_FEE)
+        : -1;
     if (deadpool_active) scriptVerifyFlags |= SCRIPT_VERIFY_DEADPOOL;
 
     // Check input scripts and signatures.
@@ -1203,7 +1331,8 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
 
     if (deadpool_active &&
         !DeadpoolClaimIsAnnounced(tx, m_view, m_active_chainstate.AnnounceDB(), chainman.GetConsensus(),
-                                  m_active_chainstate.m_chain.Height() + 1, state)) {
+                                  m_active_chainstate.m_chain.Height() + 1, deadpool_fee_active,
+                                  deadpool_fee_activation_height, ws.m_base_fees, state)) {
         return false;
     }
 
@@ -2012,11 +2141,14 @@ bool Chainstate::ReconcileAnnouncements()
     const uint256 tip_hash{tip ? tip->GetBlockHash() : uint256::ZERO};
     uint32_t version{};
     uint256 marker;
+    uint256 fee_marker;
     bool has_version;
     bool has_marker;
+    bool has_fee_marker;
     try {
         has_version = m_announce_db->ReadVersion(version);
         has_marker = m_announce_db->ReadTip(marker);
+        has_fee_marker = m_announce_db->ReadFeeTip(fee_marker);
     } catch (const dbwrapper_error& e) {
         LogError("Cannot read Deadpool announcement database state: %s\n", e.what());
         return false;
@@ -2027,7 +2159,7 @@ bool Chainstate::ReconcileAnnouncements()
         return false;
     }
 
-    const auto have_data = [](const CBlockIndex* index) {
+    const auto have_data = [](const CBlockIndex* index) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
         return index && (index->nStatus & BLOCK_HAVE_DATA);
     };
     const auto read_announcements = [&](const CBlockIndex& index, std::vector<CLocdAnnouncement>& announcements) {
@@ -2051,7 +2183,46 @@ bool Chainstate::ReconcileAnnouncements()
         return m_announce_db->CommitBlock(hash, announcements, connect,
             /*checkpoint=*/!connect || index.nHeight % ANNOUNCE_DB_CHECKPOINT_INTERVAL == 0);
     };
-    const auto rebuild = [&]() {
+    const auto reconcile_fee = [&]() EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+        // A separate marker prevents a v2 announcement database from being
+        // treated as though it already contains the new fee sidecars.
+        if (!tip || !DeploymentActiveAt(*tip, m_chainman, Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
+            if (has_fee_marker && fee_marker == tip_hash) return true;
+            return m_announce_db->SetFeeTip(tip_hash);
+        }
+        const int activation_height = m_chainman.m_versionbitscache.StateSinceHeight(
+            tip->pprev, m_chainman.GetConsensus(), Consensus::DEPLOYMENT_DEADPOOL_FEE);
+        if (has_fee_marker && fee_marker == tip_hash) return true;
+
+        int replay_from{activation_height};
+        if (has_fee_marker && !fee_marker.IsNull()) {
+            const CBlockIndex* recorded{m_blockman.LookupBlockIndex(fee_marker)};
+            if (!recorded) {
+                LogError("Cannot locate Deadpool fee index marker %s\n", fee_marker.ToString());
+                return false;
+            }
+            const CBlockIndex* common{m_chain.FindFork(*recorded)};
+            if (!common) return false;
+            for (const CBlockIndex* index = recorded; index && index != common; index = index->pprev) {
+                if (!have_data(index) || !apply(*index, /*connect=*/false)) {
+                    LogError("Cannot rewind Deadpool fee metadata at height %d\n", index->nHeight);
+                    return false;
+                }
+            }
+            replay_from = std::max(replay_from, common->nHeight + 1);
+        }
+        for (int height = replay_from; height <= tip->nHeight; ++height) {
+            if (!have_data(m_chain[height])) {
+                LogError("Cannot backfill Deadpool fee metadata: block data missing at height %d\n", height);
+                return false;
+            }
+        }
+        for (int height = replay_from; height <= tip->nHeight; ++height) {
+            if (!apply(*m_chain[height], /*connect=*/true)) return false;
+        }
+        return m_announce_db->SetTip(tip_hash) && m_announce_db->SetFeeTip(tip_hash);
+    };
+    const auto rebuild = [&]() EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
         // Reject pruned/incomplete block data before destroying legacy rows.
         for (int height = 1; tip && height <= tip->nHeight; ++height) {
             if (!have_data(m_chain[height])) {
@@ -2065,7 +2236,7 @@ bool Chainstate::ReconcileAnnouncements()
             if (height % 10'000 == 0) LogInfo("Rebuilding Deadpool announcements at height %d", height);
             if (!apply(*m_chain[height], /*connect=*/true)) return false;
         }
-        return m_announce_db->SetTip(tip_hash);
+        return m_announce_db->SetTip(tip_hash) && m_announce_db->SetFeeTip(tip_hash);
     };
 
     // v22 had no schema marker, and some old databases lost active entries
@@ -2073,7 +2244,7 @@ bool Chainstate::ReconcileAnnouncements()
     if (!has_version || version != CAnnounceDB::CURRENT_VERSION || !has_marker) {
         return rebuild();
     }
-    if (marker == tip_hash) return true;
+    if (marker == tip_hash) return reconcile_fee();
     if (!tip) return rebuild();
 
     const CBlockIndex* marked_index{marker.IsNull() ? nullptr : m_blockman.LookupBlockIndex(marker)};
@@ -2111,7 +2282,8 @@ bool Chainstate::ReconcileAnnouncements()
     for (int height = replay_height; height <= tip->nHeight; ++height) {
         if (!apply(*m_chain[height], /*connect=*/true)) return false;
     }
-    return m_announce_db->SetTip(tip_hash);
+    if (!m_announce_db->SetTip(tip_hash)) return false;
+    return reconcile_fee();
 }
 
 void Chainstate::InitCoinsCache(size_t cache_size_bytes)
@@ -2697,6 +2869,12 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     // v22 starts the announcement requirement one block before the Deadpool
     // script and output rules. Preserve that historical boundary exactly.
     const bool deadpool_active{DeploymentActiveAfter(pindex, m_chainman, Consensus::DEPLOYMENT_DEADPOOL)};
+    const bool deadpool_fee_active{DeploymentActiveAt(*pindex, m_chainman,
+                                                     Consensus::DEPLOYMENT_DEADPOOL_FEE)};
+    const int32_t deadpool_fee_activation_height = deadpool_fee_active
+        ? m_chainman.m_versionbitscache.StateSinceHeight(pindex->pprev, params.GetConsensus(),
+                                                         Consensus::DEPLOYMENT_DEADPOOL_FEE)
+        : -1;
 
     // Get the script flags for this block
     script_verify_flags flags{GetBlockScriptFlags(*pindex, m_chainman)};
@@ -2744,10 +2922,27 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         const CTransaction &tx = *(block.vtx[i]);
 
         nInputs += tx.vin.size();
+        if (deadpool_fee_active) {
+            TxValidationState output_state;
+            for (const CTxOut& output : tx.vout) {
+                if (!CheckTxOutDeadpoolIntegers(output, output_state) ||
+                    !CheckDeadpoolFeeEntryOutput(output, output_state)) {
+                    state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
+                                  output_state.GetRejectReason(), output_state.GetDebugMessage());
+                    break;
+                }
+            }
+            if (!state.IsValid()) break;
+            if (!CheckDeadpoolAnnouncementFormat(tx, output_state)) {
+                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
+                              output_state.GetRejectReason(), output_state.GetDebugMessage());
+                break;
+            }
+        }
+        CAmount txfee{0};
 
         if (!tx.IsCoinBase())
         {
-            CAmount txfee = 0;
             TxValidationState tx_state;
             if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee)) {
                 // Any transaction validation failure in ConnectBlock is a block consensus failure
@@ -2813,7 +3008,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         if (!tx.IsCoinBase()) {
             TxValidationState tx_state;
             if (deadpool_active &&
-                !DeadpoolClaimIsAnnounced(tx, view, m_announce_db.get(), params.GetConsensus(), pindex->nHeight, tx_state)) {
+                !DeadpoolClaimIsAnnounced(tx, view, m_announce_db.get(), params.GetConsensus(), pindex->nHeight,
+                                          deadpool_fee_active, deadpool_fee_activation_height, txfee, tx_state)) {
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
                               tx_state.GetRejectReason(), tx_state.GetDebugMessage());
                 break;
@@ -3513,6 +3709,34 @@ bool Chainstate::ActivateBestChainStep(BlockValidationState& state, CBlockIndex&
         // If any blocks were disconnected, disconnectpool may be non empty.  Add
         // any disconnected transactions back to the mempool.
         MaybeUpdateMempoolForReorg(disconnectpool, true);
+    } else if (m_mempool && m_chain.Tip() != pindexOldTip &&
+               DeploymentActiveAfter(m_chain.Tip(), m_chainman,
+                                     Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
+        if (!DeploymentActiveAfter(pindexOldTip, m_chainman, Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
+            // Recheck every entry once when the rules become active for the next block.
+            MaybeUpdateMempoolForReorg(disconnectpool, false);
+        } else {
+            // On a forward chain, only claims can lose announcement eligibility.
+            // Snapshot their ids because removing a claim also removes its descendants.
+            std::vector<Txid> claim_txids;
+            const auto& claims{m_mempool->mapTx.get<index_by_deadpool_claim>()};
+            const auto [first, last]{claims.equal_range(true)};
+            for (auto it = first; it != last; ++it) claim_txids.push_back(it->GetTx().GetHash());
+
+            const int32_t activation_height = m_chainman.m_versionbitscache.StateSinceHeight(
+                m_chain.Tip(), m_chainman.GetConsensus(), Consensus::DEPLOYMENT_DEADPOOL_FEE);
+            for (const Txid& txid : claim_txids) {
+                const auto it{m_mempool->mapTx.find(txid)};
+                if (it == m_mempool->mapTx.end()) continue;
+                const CCoinsViewMemPool view{&CoinsTip(), *m_mempool};
+                TxValidationState claim_state;
+                if (!DeadpoolClaimIsAnnounced(it->GetTx(), view, AnnounceDB(), m_chainman.GetConsensus(),
+                                              m_chain.Height() + 1, /*fee_active=*/true,
+                                              activation_height, it->GetFee(), claim_state)) {
+                    m_mempool->removeRecursive(it->GetTx(), MemPoolRemovalReason::REORG);
+                }
+            }
+        }
     }
     if (m_mempool) m_mempool->check(this->CoinsTip(), this->m_chain.Height() + 1);
 
@@ -4439,6 +4663,8 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     }
 
     if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_DEADPOOL)) {
+        const bool deadpool_fee_active = DeploymentActiveAfter(pindexPrev, chainman,
+                                                                Consensus::DEPLOYMENT_DEADPOOL_FEE);
         UniqueDeadpoolIds found_announcements;
         for (const CTransactionRef& tx : block.vtx) {
             TxValidationState tx_state;
@@ -4447,6 +4673,14 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
                     return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, tx_state.GetRejectReason(),
                                          strprintf("Deadpool Integer check failed (tx hash %s)", tx->GetHash().ToString()));
                 }
+                if (deadpool_fee_active && !CheckDeadpoolFeeEntryOutput(txout, tx_state)) {
+                    return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, tx_state.GetRejectReason(),
+                                         strprintf("Deadpool entry format failed (tx hash %s)", tx->GetHash().ToString()));
+                }
+            }
+            if (deadpool_fee_active && !CheckDeadpoolAnnouncementFormat(*tx, tx_state)) {
+                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, tx_state.GetRejectReason(),
+                                     strprintf("Deadpool announcement format failed (tx hash %s)", tx->GetHash().ToString()));
             }
             std::vector<CLocdAnnouncement> announcements;
             if (ExtractAnnouncements(*tx, 0, announcements)) {

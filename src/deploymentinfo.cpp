@@ -21,6 +21,10 @@ const std::array<VBDeploymentInfo,Consensus::MAX_VERSION_BITS_DEPLOYMENTS> Versi
         .name = "asert",
         .gbt_optional_rule = true,
     },
+    VBDeploymentInfo{
+        .name = "deadpool_fee",
+        .gbt_optional_rule = true,
+    },
 };
 
 std::string DeploymentName(Consensus::BuriedDeployment dep)

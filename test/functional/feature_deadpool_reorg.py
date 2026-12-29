@@ -103,17 +103,21 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         announce_block = self.generate(node, 1)[0]
         record = self.wait_for_record(deadpoolid, announcements=1, claimed=False)
         assert_equal(record["announcements"][0]["txid"], announce_txid)
+        fee_fields = {key: record["announcements"][0][key]
+                      for key in ("fee_committed", "claim_fee", "fee_commitment")}
+        assert_equal(fee_fields["fee_committed"], True)
 
         self.log.info("Crash after the announcement block and recover its index")
         self.crash_and_restart()
-        self.wait_for_record(deadpoolid, announcements=1, claimed=False)
+        recovered = self.wait_for_record(deadpoolid, announcements=1, claimed=False)
+        assert_equal({key: recovered["announcements"][0][key] for key in fee_fields}, fee_fields)
 
         self.generate(node, 5)  # Regtest announcement maturity.
         # Empty blocks advance the locator beyond the last index completion
         # marker. Startup must rewind to that marker and replay this gap.
         self.restart_node(0)
         self.wait_for_record(deadpoolid, announcements=1, claimed=False)
-        claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))
+        claim_hex = node.claimdeadpoolid(deadpoolid, claim_address, str(p))["hex"]
         claim_txid = node.sendrawtransaction(claim_hex, 0)
         claim_block = self.generate(node, 1)[0]
         record = self.wait_for_record(deadpoolid, announcements=1, claimed=True)
@@ -127,6 +131,7 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         node.invalidateblock(claim_block)
         self.assert_record(deadpoolid, announcements=1, claimed=False)
         assert_equal(node.getbestblockhash(), node.getblockheader(claim_block)["previousblockhash"])
+        assert claim_txid in node.getrawmempool()
         self.restart_node(0)
         self.wait_for_record(deadpoolid, announcements=1, claimed=False)
         node.reconsiderblock(claim_block)
@@ -137,15 +142,17 @@ class DeadpoolReorgTest(BitcoinTestFramework):
         node.invalidateblock(announce_block)
         self.assert_record(deadpoolid, announcements=0, claimed=False)
         assert_equal(node.getbestblockhash(), entry_block)
+        assert claim_txid not in node.getrawmempool()
         self.restart_node(0)
         self.wait_for_record(deadpoolid, announcements=0, claimed=False)
-        assert_raises_rpc_error(-26, "deadpool-claim-no-announce", node.sendrawtransaction, claim_hex, 0)
+        assert_raises_rpc_error(-26, "deadpool-claim-no-fee-announce", node.sendrawtransaction, claim_hex, 0)
 
         self.log.info("Restore the announcement and claim chain")
         node.reconsiderblock(announce_block)
         record = self.assert_record(deadpoolid, announcements=1, claimed=True)
         assert_equal(node.getbestblockhash(), claim_block)
         assert_equal(record["entries"][0]["claim_txid"], claim_txid)
+        assert_equal({key: record["announcements"][0][key] for key in fee_fields}, fee_fields)
 
         self.log.info("Disconnect and restore the entry and its descendants")
         node.invalidateblock(entry_block)

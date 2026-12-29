@@ -79,6 +79,7 @@ private:
     const uint64_t entry_sequence;  //!< Sequence number used to determine whether this transaction is too recent for relay
     const unsigned int entryHeight; //!< Chain height when entering the mempool
     const bool spendsCoinbase;      //!< keep track of transactions that spend a coinbase
+    const bool spendsDeadpoolEntry; //!< keep track of transactions that spend a Deadpool bounty
     const int64_t sigOpCost;        //!< Total sigop cost
     mutable CAmount m_modified_fee; //!< Used for determining the priority of the transaction for mining in a block
     mutable LockPoints lockPoints;  //!< Track the height and time at which tx was final
@@ -88,7 +89,7 @@ public:
     CTxMemPoolEntry(const CTransactionRef& tx, CAmount fee,
                     int64_t time, unsigned int entry_height, uint64_t entry_sequence,
                     bool spends_coinbase,
-                    int64_t sigops_cost, LockPoints lp, CAmount burn_amount = 0)
+                    int64_t sigops_cost, LockPoints lp, CAmount burn_amount = 0, bool spends_deadpool_entry = false)
         : tx{tx},
           nFee{fee},
           nBurnAmount{burn_amount},
@@ -98,6 +99,7 @@ public:
           entry_sequence{entry_sequence},
           entryHeight{entry_height},
           spendsCoinbase{spends_coinbase},
+          spendsDeadpoolEntry{spends_deadpool_entry},
           sigOpCost{sigops_cost},
           m_modified_fee{nFee},
           lockPoints{lp} {}
@@ -137,6 +139,7 @@ public:
     }
 
     bool GetSpendsCoinbase() const { return spendsCoinbase; }
+    bool GetSpendsDeadpoolEntry() const { return spendsDeadpoolEntry; }
 
     mutable size_t idx_randomized; //!< Index in mempool's txns_randomized
 };

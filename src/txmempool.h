@@ -27,6 +27,7 @@
 #include <boost/multi_index/hashed_index.hpp>
 #include <boost/multi_index/identity.hpp>
 #include <boost/multi_index/indexed_by.hpp>
+#include <boost/multi_index/mem_fun.hpp>
 #include <boost/multi_index/ordered_index.hpp>
 #include <boost/multi_index/sequenced_index.hpp>
 #include <boost/multi_index/tag.hpp>
@@ -104,6 +105,7 @@ public:
 // Multi_index tag names
 struct entry_time {};
 struct index_by_wtxid {};
+struct index_by_deadpool_claim {};
 
 /**
  * Information about a mempool transaction.
@@ -227,6 +229,11 @@ public:
                 boost::multi_index::tag<entry_time>,
                 boost::multi_index::identity<CTxMemPoolEntry>,
                 CompareTxMemPoolEntryByEntryTime
+            >,
+            // group transactions that spend Deadpool bounties
+            boost::multi_index::ordered_non_unique<
+                boost::multi_index::tag<index_by_deadpool_claim>,
+                boost::multi_index::const_mem_fun<CTxMemPoolEntry, bool, &CTxMemPoolEntry::GetSpendsDeadpoolEntry>
             >
         >
     >;
@@ -659,7 +666,7 @@ public:
 
         using TxHandle = CTxMemPool::txiter;
 
-        TxHandle StageAddition(const CTransactionRef& tx, CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp, CAmount burn_amount = 0);
+        TxHandle StageAddition(const CTransactionRef& tx, CAmount fee, int64_t time, unsigned int entry_height, uint64_t entry_sequence, bool spends_coinbase, int64_t sigops_cost, LockPoints lp, CAmount burn_amount = 0, bool spends_deadpool_entry = false);
 
         void StageRemoval(CTxMemPool::txiter it);
 

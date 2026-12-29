@@ -143,6 +143,11 @@ static void SetFactorDeployments(Consensus::Params& params, uint32_t period,
     asert.nTimeout = asert_timeout;
     asert.period = period;
     asert.threshold = threshold;
+
+    auto& deadpool_fee = params.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+    deadpool_fee.bit = 23;
+    deadpool_fee.period = period;
+    deadpool_fee.threshold = static_cast<uint32_t>((uint64_t{period} * 95 + 99) / 100);
 }
 
 static void SetFactorConsensusDefaults(Consensus::Params& params)
@@ -188,6 +193,10 @@ public:
         consensus.nDeadpoolAnnounceValidity = 672;
         SetFactorDeployments(consensus, 672, 639, 1767225600LL, 1784505600LL,
                              1772323200LL, 1803859200LL);
+        auto& deadpool_fee = consensus.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+        deadpool_fee.nStartTime = 1798078712LL;
+        deadpool_fee.nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        deadpool_fee.min_activation_height = 186450;
         ApplyDeploymentOptions(opts.dep_opts);
         consensus.nMinimumChainWork = uint256{"00000000000000000000000000000000000000000000000000000000000010a8"};
 
@@ -246,6 +255,10 @@ public:
                              Consensus::BIP9Deployment::NO_TIMEOUT,
                              Consensus::BIP9Deployment::ALWAYS_ACTIVE,
                              Consensus::BIP9Deployment::NO_TIMEOUT);
+        auto& deadpool_fee = consensus.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+        deadpool_fee.nStartTime = 1798089431LL;
+        deadpool_fee.nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+        deadpool_fee.min_activation_height = 22;
         ApplyDeploymentOptions(opts.dep_opts);
         consensus.nMinimumChainWork = uint256{"00000000000000000000000000000000000000000000000000000000000010a8"};
 
@@ -298,6 +311,9 @@ public:
         SetFactorDeployments(consensus, 32, 24, 0,
                              Consensus::BIP9Deployment::NO_TIMEOUT, 0,
                              Consensus::BIP9Deployment::NO_TIMEOUT);
+        auto& deadpool_fee = consensus.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+        deadpool_fee.nStartTime = 0;
+        deadpool_fee.nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
         auto& dummy = consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY];
         dummy.nStartTime = 0;
         ApplyDeploymentOptions(opts.dep_opts);

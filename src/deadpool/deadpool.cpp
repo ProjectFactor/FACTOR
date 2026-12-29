@@ -10,10 +10,135 @@
 #include <script/script.h>
 #include <script/solver.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+namespace {
+
+std::array<uint8_t, 8> FeeBytes(CAmount fee)
+{
+    std::array<uint8_t, 8> bytes{};
+    const uint64_t value{static_cast<uint64_t>(fee)};
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<uint8_t>(value >> (8 * i));
+    }
+    return bytes;
+}
+
+bool IsAnnouncementOpcode(const CTxOut& output)
+{
+    return !output.scriptPubKey.empty() && output.scriptPubKey[0] == OP_ANNOUNCE;
+}
+
+bool ParseFeeScript(const CTxOut& output, CDeadpoolFeeCommitment& commitment)
+{
+    if (output.nValue != 0) return false;
+    const CScript& script{output.scriptPubKey};
+    CScript::const_iterator it{script.begin()};
+    opcodetype opcode;
+    std::vector<uint8_t> data;
+    if (!script.GetOp(it, opcode) || opcode != OP_RETURN ||
+        !script.GetOp(it, opcode, data) || data.size() != 40 || it != script.end()) {
+        return false;
+    }
+    if (script != (CScript() << OP_RETURN << data)) return false;
+
+    uint64_t raw_fee{0};
+    for (size_t i = 0; i < 8; ++i) {
+        raw_fee |= uint64_t{data[i]} << (8 * i);
+    }
+    if (raw_fee == 0 || raw_fee > static_cast<uint64_t>(MAX_MONEY)) return false;
+    commitment.fee = static_cast<CAmount>(raw_fee);
+    std::copy_n(data.begin() + 8, 32, commitment.hash.begin());
+    return true;
+}
+
+bool IsCanonicalAnnouncement(const CTxOut& output)
+{
+    const CScript& script{output.scriptPubKey};
+    CScript::const_iterator it{script.begin()};
+    opcodetype opcode;
+    std::vector<uint8_t> claim_hash;
+    std::vector<uint8_t> n;
+    if (!script.GetOp(it, opcode) || opcode != OP_ANNOUNCE ||
+        !script.GetOp(it, opcode, claim_hash) || claim_hash.size() != 32 ||
+        !script.GetOp(it, opcode, n) || it != script.end()) {
+        return false;
+    }
+    if (script != (CScript() << OP_ANNOUNCE << claim_hash << n)) return false;
+    if (!IsDeadpoolAnnouncement(output)) return false;
+    TxValidationState state;
+    return CheckTxOutDeadpoolIntegers(output, state);
+}
+
+bool ParsePairedFeeCommitment(const CTransaction& tx, CDeadpoolFeeCommitment& commitment)
+{
+    const CTxOut* announcement{nullptr};
+    const CTxOut* data_output{nullptr};
+    for (const CTxOut& output : tx.vout) {
+        if (IsAnnouncementOpcode(output)) {
+            if (announcement) return false;
+            announcement = &output;
+        }
+        if (!output.scriptPubKey.empty() && output.scriptPubKey[0] == OP_RETURN) {
+            if (data_output) return false;
+            data_output = &output;
+        }
+    }
+    return announcement && data_output && IsCanonicalAnnouncement(*announcement) &&
+           ParseFeeScript(*data_output, commitment);
+}
+
+} // namespace
+
+uint256 MakeDeadpoolClaimHash(const std::vector<uint8_t>& factor, const CScript& payout_script)
+{
+    uint256 factor_hash;
+    uint256 script_hash;
+    uint256 claim_hash;
+    CSHA256().Write(factor.data(), factor.size()).Finalize(factor_hash.begin());
+    CSHA256().Write(payout_script.data(), payout_script.size()).Finalize(script_hash.begin());
+    CSHA256().Write(factor_hash.begin(), factor_hash.size())
+            .Write(script_hash.begin(), script_hash.size()).Finalize(claim_hash.begin());
+    return claim_hash;
+}
+
+uint256 MakeDeadpoolFeeHash(const std::vector<uint8_t>& factor, const CScript& payout_script, CAmount fee)
+{
+    uint256 factor_hash;
+    uint256 script_hash;
+    uint256 fee_hash;
+    const auto fee_bytes{FeeBytes(fee)};
+    CSHA256().Write(factor.data(), factor.size()).Finalize(factor_hash.begin());
+    CSHA256().Write(payout_script.data(), payout_script.size()).Finalize(script_hash.begin());
+    CSHA256().Write(factor_hash.begin(), factor_hash.size())
+            .Write(script_hash.begin(), script_hash.size())
+            .Write(fee_bytes.data(), fee_bytes.size()).Finalize(fee_hash.begin());
+    return fee_hash;
+}
+
+CScript MakeDeadpoolFeeScript(const CDeadpoolFeeCommitment& commitment)
+{
+    const auto fee_bytes{FeeBytes(commitment.fee)};
+    std::vector<uint8_t> data(fee_bytes.begin(), fee_bytes.end());
+    data.insert(data.end(), commitment.hash.begin(), commitment.hash.end());
+    return CScript() << OP_RETURN << data;
+}
+
+bool CheckDeadpoolAnnouncementFormat(const CTransaction& tx, TxValidationState& state)
+{
+    const bool has_announcement{std::any_of(tx.vout.begin(), tx.vout.end(), IsAnnouncementOpcode)};
+    if (!has_announcement) return true;
+    CDeadpoolFeeCommitment commitment;
+    if (!ParsePairedFeeCommitment(tx, commitment)) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-deadpool-announcement-format");
+    }
+    return true;
+}
 
 /** Hashes whatever data is in the scriptPubKey from pos 34 to end */
 uint256 CAnnounce::NHash() const
@@ -53,11 +178,16 @@ bool ExtractAnnouncements(const CTransaction& tx, const int32_t nHeight, std::ve
     bool fHasAnnouncement = false;
     std::vector<std::vector<unsigned char>> dummy;
 
+    CDeadpoolFeeCommitment commitment;
+    const bool has_fee_commitment{ParsePairedFeeCommitment(tx, commitment)};
+
     for (size_t i = 0; i < tx.vout.size(); i++) {
         TxoutType type = Solver(tx.vout[i].scriptPubKey, dummy);
         if (type == TxoutType::DEADPOOL_ANNOUNCE) {
             fHasAnnouncement = true;
-            anns.push_back(CLocdAnnouncement({COutPoint(tx.GetHash(), i), CAnnounce(tx.vout[i], nHeight)}));
+            CLocdAnnouncement found{COutPoint(tx.GetHash(), i), CAnnounce(tx.vout[i], nHeight), std::nullopt};
+            if (has_fee_commitment) found.fee_commitment = commitment;
+            anns.push_back(std::move(found));
         }
     }
 

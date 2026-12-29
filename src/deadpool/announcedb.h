@@ -31,6 +31,12 @@ public:
   }
 };
 
+struct CAnnouncedFee {
+    COutPoint locator;
+    int32_t height;
+    CDeadpoolFeeCommitment commitment;
+};
+
 class CAnnounceDB : public CDBWrapper
 {
 public:
@@ -42,11 +48,17 @@ public:
     bool AddAnnouncements(const std::vector<CLocdAnnouncement> &list);
     bool RemoveAnnouncements(const std::vector<CLocdAnnouncement> &list);
     bool ClaimExists(const uint256 &hash, const uint256 &claim, const int32_t minHeight, const int32_t maxHeight) const;
+    /** Return true when at least one matching mature announcement has paired fee metadata. */
+    bool FindFeeAnnouncements(const uint256& n_hash, const uint256& claim_hash,
+                              int32_t min_height, int32_t max_height,
+                              std::vector<CAnnouncedFee>& result) const;
+    bool GetFeeCommitment(const COutPoint& locator, CDeadpoolFeeCommitment& commitment) const;
 
     /** The marker identifies the last block whose announcement changes were
      * atomically applied. A null marker means replay starts at genesis. */
     bool ReadVersion(uint32_t& version) const;
     bool ReadTip(uint256& hash) const;
+    bool ReadFeeTip(uint256& hash) const;
 
     /** Erase a legacy/incomplete index. The rebuilding version persists before
      * any deletion, so an interrupted rebuild is retried on startup. */
@@ -58,6 +70,7 @@ public:
     bool CommitBlock(const uint256& hash, const std::vector<CLocdAnnouncement>& list,
                      bool connect, bool checkpoint = false);
     bool SetTip(const uint256& hash);
+    bool SetFeeTip(const uint256& hash);
 };
 
 #endif // FACTOR_DEADPOOL_ANNOUNCEDB_H

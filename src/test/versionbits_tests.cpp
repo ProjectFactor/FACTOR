@@ -466,13 +466,18 @@ BOOST_FIXTURE_TEST_CASE(versionbits_computeblockversion, BlockVersionTest)
             // which are above Bitcoin's VERSIONBITS_NUM_BITS policy range.
             if (dep == Consensus::DEPLOYMENT_INTERIM_DAA) BOOST_CHECK_EQUAL(dep_info.bit, 25);
             if (dep == Consensus::DEPLOYMENT_ASERT) BOOST_CHECK_EQUAL(dep_info.bit, 24);
+            if (dep == Consensus::DEPLOYMENT_DEADPOOL_FEE) BOOST_CHECK_EQUAL(dep_info.bit, 23);
             if (chain_type != ChainType::REGTEST) {
                 if (dep == Consensus::DEPLOYMENT_TESTDUMMY) {
                     BOOST_CHECK_EQUAL(dep_info.nStartTime, Consensus::BIP9Deployment::NEVER_ACTIVE);
                     BOOST_CHECK_EQUAL(dep_info.nTimeout, Consensus::BIP9Deployment::NO_TIMEOUT);
                 }
             }
-            check_computeblockversion(vbcache, chainParams->GetConsensus(), dep);
+            Consensus::Params test_params{chainParams->GetConsensus()};
+            if (dep == Consensus::DEPLOYMENT_DEADPOOL_FEE) {
+                test_params.vDeployments[dep].min_activation_height = 4 * dep_info.period;
+            }
+            check_computeblockversion(vbcache, test_params, dep);
         }
     }
 

@@ -94,6 +94,27 @@ BOOST_AUTO_TEST_CASE(network_identity_and_deployments)
                       Consensus::BIP9Deployment::ALWAYS_ACTIVE);
     BOOST_CHECK_EQUAL(r.vDeployments[Consensus::DEPLOYMENT_INTERIM_DAA].nStartTime, 0);
 
+    const auto& main_fee = m.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+    const auto& test_fee = t.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+    const auto& regtest_fee = r.vDeployments[Consensus::DEPLOYMENT_DEADPOOL_FEE];
+    BOOST_CHECK_EQUAL(main_fee.bit, 23);
+    BOOST_CHECK_EQUAL(main_fee.period, 672U);
+    BOOST_CHECK_EQUAL(main_fee.threshold, 639U);
+    BOOST_CHECK_EQUAL(main_fee.nStartTime, 1798078712LL);
+    BOOST_CHECK_EQUAL(main_fee.nTimeout, Consensus::BIP9Deployment::NO_TIMEOUT);
+    BOOST_CHECK_EQUAL(main_fee.min_activation_height, 186450);
+    BOOST_CHECK_EQUAL(test_fee.bit, 23);
+    BOOST_CHECK_EQUAL(test_fee.period, 288U);
+    BOOST_CHECK_EQUAL(test_fee.threshold, 274U);
+    BOOST_CHECK_EQUAL(test_fee.nStartTime, 1798089431LL);
+    BOOST_CHECK_EQUAL(test_fee.nTimeout, Consensus::BIP9Deployment::NO_TIMEOUT);
+    BOOST_CHECK_EQUAL(test_fee.min_activation_height, 22);
+    BOOST_CHECK_EQUAL(regtest_fee.bit, 23);
+    BOOST_CHECK_EQUAL(regtest_fee.period, 32U);
+    BOOST_CHECK_EQUAL(regtest_fee.threshold, 31U);
+    BOOST_CHECK_EQUAL(regtest_fee.nStartTime, 0);
+    BOOST_CHECK_EQUAL(regtest_fee.nTimeout, Consensus::BIP9Deployment::NO_TIMEOUT);
+
     for (const auto* params : {main.get(), test.get(), regtest.get()}) {
         BOOST_CHECK(params->GetAvailableSnapshotHeights().empty());
         BOOST_CHECK_EQUAL(params->GetConsensus().nSubsidyHalvingInterval, 0);

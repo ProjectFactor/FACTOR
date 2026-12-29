@@ -6,11 +6,14 @@
 #define FACTOR_DEADPOOL_DEADPOOL_H
 
 #include <coins.h>                  // for Coin
+#include <consensus/amount.h>
+#include <script/script.h>
 #include <util/hasher.h>            // for SaltedUint256Hasher
 #include <primitives/transaction.h> // for CTxOut, COutPoint, CTransaction
 #include <uint256.h>
 
 #include <cstdint>
+#include <optional>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -19,6 +22,16 @@ class TxValidationState;
 class CScriptBignum;
 
 typedef std::unordered_set<uint256, SaltedUint256Hasher> UniqueDeadpoolIds;
+
+/** Fixed miner fee committed by a fee-bearing announcement. */
+struct CDeadpoolFeeCommitment {
+    CAmount fee{0};
+    uint256 hash{};
+
+    SERIALIZE_METHODS(CDeadpoolFeeCommitment, obj) {
+        READWRITE(obj.fee, obj.hash);
+    }
+};
 
 /** Helper class for deadpool announcements, extends Coin */
 class CAnnounce : public Coin
@@ -40,12 +53,24 @@ class CLocdAnnouncement {
 public:
     COutPoint locator;
     CAnnounce announcement;
+    /** Parsed from the containing transaction; not part of legacy serialization. */
+    std::optional<CDeadpoolFeeCommitment> fee_commitment;
 
     SERIALIZE_METHODS(CLocdAnnouncement, obj) {
       READWRITE(obj.locator);
       READWRITE(obj.announcement);
     }
 };
+
+/** Claim commitments use the exact factor bytes pushed by the claim input. */
+uint256 MakeDeadpoolClaimHash(const std::vector<uint8_t>& factor, const CScript& payout_script);
+uint256 MakeDeadpoolFeeHash(const std::vector<uint8_t>& factor, const CScript& payout_script, CAmount fee);
+
+/** Canonical zero-value OP_RETURN payload: LE64(fee) || fee hash. */
+CScript MakeDeadpoolFeeScript(const CDeadpoolFeeCommitment& commitment);
+
+/** Validate the required paired announcement format; transactions without announcements pass. */
+bool CheckDeadpoolAnnouncementFormat(const CTransaction& tx, TxValidationState& state);
 
 //// Helper functions for announcements ////
 
