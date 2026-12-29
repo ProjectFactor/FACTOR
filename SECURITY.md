@@ -30,8 +30,8 @@ Coordinate disclosure with the maintainers.
 [FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases) identify
 published software, but do not establish a supported-version matrix. Read
 the applicable release notes and consensus requirements before choosing a
-version. This v32.1 integration tree is pre-release: production startup is
-guarded, and validation binaries require isolated disposable data.
+version. Production use of the v32.1 source was approved; specialized
+validation binaries still require isolated disposable data.
 
 The planned support policy ends critical security fixes for v22 on the actual
 v32 release date. No v32 release date has been set; the policy does not mean

@@ -2,8 +2,7 @@
 
 FACTOR is an independent UTXO chain with factoring proof of work, its own
 monetary rules, and Deadpool. This tree integrates Bitcoin Core v32.1
-components with that chain. Production startup is guarded while the port is
-validated; see the [status](README.md#status).
+components with that chain. Production use was approved.
 
 Use [FACTOR issues](https://github.com/ProjectFactor/FACTOR/issues) and
 [pull requests](https://github.com/ProjectFactor/FACTOR/pulls) for this

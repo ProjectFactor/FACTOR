@@ -2,8 +2,8 @@
 
 These inherited tests are being adapted to FACTOR's existing mainnet, testnet,
 and regtest rules. Some framework classes retain Bitcoin names for source
-compatibility. The v32.1 integration build uses guarded validation binaries
-and isolated disposable data directories.
+compatibility. Specialized validation binaries use isolated disposable data
+directories.
 
 ### Writing Functional Tests
 
