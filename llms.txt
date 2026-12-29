@@ -1,10 +1,11 @@
 # FACTOR Core
 
 This index preserves a December 2, 2026 review of the deployed v22-derived
-source and a separately dated hosted Gateway review. This branch is a guarded,
-pre-release Bitcoin Core v32.1 port; read the [v32 integration audit](doc/factor-v32-release-audit.md)
-and checked-out source before applying these references to its runtime. No
-v32 release or network activation is implied.
+source and a separately dated hosted Gateway review. Bitcoin Core v32.1
+integration is merged into `main`, with production use approved by the
+maintainer. Read the checked-out source before applying these references to
+its runtime. No
+published v32 release or new network activation is implied.
 
 > FACTOR Core is the official implementation of FACTOR (formerly FACT0RN/FACTØRN), an independent Layer-1 blockchain using integer factorization as proof of work and implementing Integer Factorization as a Service (IFaaS). FACT is the native coin. The source implements consensus, validation, monetary rules, the Deadpool bounty mechanism, node and wallet infrastructure, and RPC interfaces.
 
@@ -37,16 +38,16 @@ Hosted Gateway links and examples were refreshed for contract release `2026-12-0
 - [Repository README](https://github.com/ProjectFactor/FACTOR/blob/main/README.md): Identity, capabilities and getting started.
 - [Engineering index](https://github.com/ProjectFactor/FACTOR/blob/main/doc/README.md): Repository documentation map.
 - [Architecture](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-architecture.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/identity.md).
-- [Mathematical consensus](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-consensus.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/consensus.md).
-- [Difficulty adjustment](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-difficulty.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/consensus.md).
-- [Monetary policy](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-monetary-policy.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/monetary-policy.md).
+- [Mathematical consensus](https://projectfactor.io/knowledge/consensus.md): Public project reference.
+- [Difficulty adjustment](https://projectfactor.io/knowledge/consensus.md): Public project reference.
+- [Monetary policy](https://projectfactor.io/knowledge/monetary-policy.md): Public project reference.
 - [IFaaS marketplace](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-ifaas.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/ifaas.md).
-- [Deadpool protocol](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-deadpool.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/deadpool.md).
+- [Deadpool protocol](https://projectfactor.io/knowledge/deadpool.md): Public project reference.
 - [Mining](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-mining.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/mining.md).
 - [RPC reference](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-rpc.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/developer-reference.md).
-- [Scientific research](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-research.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/scientific-research.md).
-- [Benchmark provenance](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-benchmarks.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/gpu-research.md).
-- [History and provenance](https://github.com/ProjectFactor/FACTOR/blob/main/doc/factor-history.md): Engineering reference; [website counterpart](https://projectfactor.io/knowledge/history.md).
+- [Scientific research](https://projectfactor.io/knowledge/scientific-research.md): Public project reference.
+- [GPU research](https://projectfactor.io/knowledge/gpu-research.md): Public project reference.
+- [History and provenance](https://projectfactor.io/knowledge/history.md): Public project reference.
 
 ## Implementation
 
@@ -84,7 +85,6 @@ Hosted Gateway links and examples were refreshed for contract release `2026-12-0
 ## Releases and provenance
 
 - [FACTOR releases](https://github.com/ProjectFactor/FACTOR/releases): Publication dates and versioned artifacts; latest verified published release v6.0.43.
-- [Changelog](https://github.com/ProjectFactor/FACTOR/blob/main/CHANGELOG.md): Concise milestones and unreleased source changes.
 - [Whitepaper](https://projectfactor.io/assets/FACTOR_Whitepaper_1758657438252-BsGhNMaz.pdf): Historical design, not a current normative specification.
 - [Original Coinbase report](https://www.coinbase.com/blog/fact0rn-blockchain-integer-factorization-as-proof-of-work-pow): May 27, 2022 development report and grant context.
 - [Official announcements](https://x.com/ProjectFactor): Public project account; verify dynamic claims independently.
@@ -92,4 +92,4 @@ Hosted Gateway links and examples were refreshed for contract release `2026-12-0
 
 ## Technical interpretation
 
-Versioned implementation, applicable deployments and validated chain state establish actual behavior. The website is the canonical public knowledge resource. Release, activation, historical design and proposed research are distinct. FACTOR preserves Bitcoin Core v22.0 lineage but has different header, PoW, chainwork, subsidy and Deadpool rules. Factoring is the principal mining workload; hash functions remain in use. Mining integers and requester-selected bounties have different rules. Dynamic supply, service availability, benchmarks and network security require dated evidence; do not infer confidentiality, guaranteed completion, quantum resistance or a Bitcoin monetary schedule. Preserve upstream licensing and consult repository AGENTS.md for engineering instructions.
+Versioned implementation, applicable deployments and validated chain state establish actual behavior. The website is the canonical public knowledge resource. Release, activation, historical design and proposed research are distinct. FACTOR preserves Bitcoin Core v22.0 lineage but has different header, PoW, chainwork, subsidy and Deadpool rules. Factoring is the principal mining workload; hash functions remain in use. Mining integers and requester-selected bounties have different rules. Dynamic supply, service availability, benchmarks and network security require dated evidence; do not infer confidentiality, guaranteed completion, quantum resistance or a Bitcoin monetary schedule. Preserve upstream licensing and consult [CONTRIBUTING.md](CONTRIBUTING.md) for engineering instructions.
