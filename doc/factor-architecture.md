@@ -4,11 +4,11 @@ FACTOR Core implements an independent UTXO blockchain whose principal mining wor
 
 Reviewed source: [`e224c5277`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chainparams.cpp), version fields 6.0.43; documentation review December 2, 2026. This is a descriptive engineering reference. The applicable implementation and validated chain state determine active behavior; release publication alone does not prove activation.
 
-**Port status:** This page records the cited FACTOR v22-derived rule or service review. The checked-out v32.1 integration is guarded and pre-release; follow [its audit](factor-v32-release-audit.md) and current source for port-specific behavior. No v32 network activation is implied.
+**Port status:** This page records the cited FACTOR v22-derived rule or service review. The v32.1 integration is merged into `main`; follow current source for port-specific behavior. No new network activation is implied.
 
 ## Components and trust boundaries
 
-The deployed implementation descends from Bitcoin Core v22.0; this guarded port uses Bitcoin Core v32.1 infrastructure. It retains transaction inputs and outputs, Script, peer networking, a mempool, block storage, wallets and local JSON-RPC. Its network, proof of work, header, difficulty, chainwork, subsidy and Deadpool rules differ from Bitcoin. Bitcoin nodes and miners cannot validate or mine FACTOR by using Bitcoin consensus rules.
+The deployed implementation descends from Bitcoin Core v22.0; the merged port uses Bitcoin Core v32.1 infrastructure. It retains transaction inputs and outputs, Script, peer networking, a mempool, block storage, wallets and local JSON-RPC. Its network, proof of work, header, difficulty, chainwork, subsidy and Deadpool rules differ from Bitcoin. Bitcoin nodes and miners cannot validate or mine FACTOR by using Bitcoin consensus rules.
 
 | Component | Implementation and responsibility |
 | --- | --- |
@@ -45,10 +45,10 @@ A bearer token scopes access to private Gateway request records. It does not mak
 
 ## Trace a claim
 
-For mining, follow [`gHash` and `CheckProofOfWork`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/pow.cpp) into contextual validation and [`GetBlockProof`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chain.cpp). For a bounty, follow [`RegisterDeadpoolRPCCommands`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/rpc/deadpool.cpp), Script verification and `DeadpoolClaimIsAnnounced` into block connection. Start with [consensus](factor-consensus.md), [Deadpool](factor-deadpool.md) and [RPC](factor-rpc.md). Existing evidence includes [PoW unit tests](../src/test/pow_tests.cpp), [Deadpool unit tests](../src/test/deadpool_tests.cpp) and [functional lifecycle tests](../test/functional/feature_deadpool.py).
+For mining, follow [`gHash` and `CheckProofOfWork`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/pow.cpp) into contextual validation and [`GetBlockProof`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chain.cpp). For a bounty, follow [`RegisterDeadpoolRPCCommands`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/rpc/deadpool.cpp), Script verification and `DeadpoolClaimIsAnnounced` into block connection. Start with the current source and [RPC](factor-rpc.md). Existing evidence includes [PoW unit tests](../src/test/pow_tests.cpp), [Deadpool unit tests](../src/test/deadpool_tests.cpp) and [functional lifecycle tests](../test/functional/feature_deadpool.py).
 
 ## Further reading
 
 [Identity](https://projectfactor.io/knowledge/identity.md) · [Ecosystem](https://projectfactor.io/knowledge/ecosystem.md)
 
-[Documentation index](README.md) · [Release history](factor-history.md) · [Repository knowledge index](../llms.txt)
+[Documentation index](README.md) · [Repository knowledge index](../llms.txt)

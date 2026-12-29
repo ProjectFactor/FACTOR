@@ -4,7 +4,7 @@ IFaaS is FACTOR's implemented on-chain bounty mechanism for requester-selected i
 
 Reviewed source: [`e224c5277`](https://github.com/ProjectFactor/FACTOR/blob/e224c5277e3ce23677804e0eea6f5c836d30e5eb/src/chainparams.cpp), version fields 6.0.43; documentation review December 2, 2026. This is a descriptive engineering reference. The applicable implementation and validated chain state determine active behavior; release publication alone does not prove activation.
 
-**Port status:** This page records the cited FACTOR v22-derived rule or service review. The checked-out v32.1 integration is guarded and pre-release; follow [its audit](factor-v32-release-audit.md) and current source for port-specific behavior. No v32 network activation is implied.
+**Port status:** This page records the cited FACTOR v22-derived rule or service review. The v32.1 integration is merged into `main`; follow current source for port-specific behavior. No new network activation is implied.
 
 ## Participants and lifecycle
 
@@ -12,7 +12,7 @@ Reviewed source: [`e224c5277`](https://github.com/ProjectFactor/FACTOR/blob/e224
 2. **Announce:** a solver who has a divisor commits to the solution and payout script, publishing `N` and burning FACT. The announcement withholds the factor until redemption.
 3. **Claim:** after maturity and within the eligible window, the solver spends selected bounty outputs, reveals a qualifying nontrivial divisor and pays one output bound by the commitment, less transaction fees.
 
-The [Deadpool reference](factor-deadpool.md) specifies script shapes, commitment bytes, limits and inclusive heights; the [RPC reference](factor-rpc.md) specifies construction helpers. Entry and announcement RPCs return unfunded templates, not confirmations. Funding, signing, broadcast, inclusion and finality are separate steps.
+The Deadpool implementation defines script shapes, commitment bytes, limits and inclusive heights; the [RPC reference](factor-rpc.md) describes construction helpers. Entry and announcement RPCs return unfunded templates, not confirmations. Funding, signing, broadcast, inclusion and finality are separate steps.
 
 ## Relationship to mining
 
@@ -75,4 +75,4 @@ Source: [Deadpool RPCs](../src/rpc/deadpool.cpp), [transaction helpers](../src/d
 
 [IFaaS knowledge](https://projectfactor.io/knowledge/ifaas.md) · [IFaaS reference](https://projectfactor.io/docs/ifaas)
 
-[Documentation index](README.md) · [Release history](factor-history.md) · [Repository knowledge index](../llms.txt)
+[Documentation index](README.md) · [Repository knowledge index](../llms.txt)
