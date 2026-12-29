@@ -2,7 +2,7 @@
 
 These tools include code inherited from Bitcoin Core. Review each tool's
 network assumptions before using it with FACTOR. The v32 integration is
-guarded against production node startup and is not a release.
+merged into `main` with production use approved; release artifacts are pending.
 
 | Area | Use |
 | --- | --- |
@@ -18,5 +18,5 @@ guarded against production node startup and is not a release.
 
 The inherited `verify-binaries` and `verify-commits` directories reflect
 Bitcoin Core's signing infrastructure. They are not FACTOR release
-verification instructions. The [release gates](../doc/release-process.md)
-describe what must be validated before publication.
+verification instructions. Validate FACTOR artifacts independently before
+publication.

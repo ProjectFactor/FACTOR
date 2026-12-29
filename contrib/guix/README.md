@@ -2,8 +2,7 @@
 
 This directory contains an inherited Bitcoin Core Guix workflow adapted for
 FACTOR artifact names. The FACTOR Guix builds and release signatures have not
-been validated. The current v32 integration is guarded against chain startup;
-its output is not a FACTOR release. See [release gates](../../doc/release-process.md).
+been validated. Guix output is not a published FACTOR release.
 
 [Bootstrappability][b17e] furthers our binary security guarantees by allowing us
 to _audit and reproduce_ our toolchain instead of blindly _trusting_ binary
@@ -71,7 +70,6 @@ following from the top of a clean repository:
 The `guix-codesign` command attaches codesignatures to existing unsigned
 outputs. FACTOR has no established detached signature repository in this
 integration; configure one and validate the full workflow before relying on it.
-See the [release gates](../../doc/release-process.md).
 
 It respects many of the same environment variable flags as `guix-build`, with 2
 crucial differences:

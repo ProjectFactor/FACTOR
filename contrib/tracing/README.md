@@ -5,9 +5,8 @@ probe names and payload layouts are unchanged; the bpftrace binary path and
 Python usage text now refer to `factornd`. Confirm that your FACTOR build
 includes the required USDT probes before using a script.
 
-The current v32 daemon remains guarded against production startup. The
-examples can be exercised only with a validated test build. They have not
-been run against a FACTOR node in this port.
+These examples require a build with USDT probes and have not been run
+against a FACTOR node in this port.
 
 ## Setup
 
