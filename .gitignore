@@ -106,3 +106,17 @@ share/qt/Info.plist
 /doc/factor-v32-release-audit.md
 /doc/factor-v32-upgrade.md
 /doc/release-process.md
+
+# Local v32 working files
+/FACTOR_REPOSITORY_KNOWLEDGE_UPDATE.md
+/doc/bitcoin-core-upgrade-baseline.md
+/doc/bitcoin-core-upgrade-plan.md
+/doc/bitcoin-core-upgrade-stage2.md
+/upgrade/bitcoin-core-v32.1-commit-plan.md
+/upgrade/bitcoin-core-v32.1-factor-compat-slice.diff
+/upgrade/bitcoin-core-v32.1-factor-consensus-slice.diff
+/upgrade/bitcoin-core-v32.1-factor-integration-slice.diff
+/upgrade/bitcoin-core-v32.1-factor-runtime-slice.diff
+/upgrade/bitcoin-core-v32.1-headless-names.diff
+/upgrade/bitcoin-core-v32.1-platform.diff
+/upgrade/scan_factor_announcement_encoding.py
