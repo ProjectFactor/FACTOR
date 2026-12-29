@@ -1,9 +1,12 @@
-# FACTOR Core v32.1 integration tree
+# FACTOR Core v32.1.0 release candidate
 
 FACTOR is an independent UTXO Layer-1 with factoring proof of work, Deadpool
 factorization bounties, and the FACT coin. It descends from Bitcoin Core v22.0.
-This tree is integrating Bitcoin Core v32.1 components while preserving
+This source integrates Bitcoin Core v32.1 infrastructure while preserving
 FACTOR's own consensus, network identity, monetary rules, and Deadpool.
+Linux and Windows release candidate binaries are planned for validation. A
+source merge or binary version does not establish publication or soft fork activation;
+see the [release notes](doc/release-notes.md) for the planned changes.
 
 ## Use FACTOR from an AI agent
 
@@ -63,7 +66,7 @@ for the boundaries between these components.
 ## Getting started
 
 Read the [Unix build guide](doc/build-unix.md) and [dependencies](doc/dependencies.md)
-for a v32 source build. Build the native headless node with the pinned depends
+for a v32.1 source build. Build the native headless node with the pinned depends
 packages and CMake:
 
 ```sh

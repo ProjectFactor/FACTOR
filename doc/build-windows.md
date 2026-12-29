@@ -1,7 +1,16 @@
-# Build FACTOR Core on Windows
+# Build and install FACTOR Core on Windows
 
-Windows artifacts from this v32.1 integration tree are **not yet release
-validated**. Native artifact checks remain open.
+The portable Windows x86_64 v32.1.0 candidate is planned for cross-build and
+validation. It targets the node, command-line tools, wallet tool, and GUI.
+A native Windows run remains necessary before the package is release-ready;
+the current candidate does not include an installer.
+
+When an approved package is available, verify its checksum and any published
+signature, back up wallets, and stop the existing FACTOR node before replacing
+executables. Extract the archive into a new directory and check the executable
+version and GUI startup on Windows. Keep the existing data directory until
+the new node has started and caught up. See [wallet and data files](files.md)
+and the [FACTOR release notes](release-notes.md).
 
 For a Linux build inside WSL, keep the source and build tree in the WSL
 filesystem and follow the [Unix build guide](build-unix.md). A WSL binary

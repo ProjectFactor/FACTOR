@@ -1,15 +1,18 @@
-# FACTOR Core Linux install status
+# Install FACTOR Core on Linux
 
-Production use of the v32.1 source was approved. Published artifacts and
-final platform checks remain pending; inspect
-the intended build before installing it.
+The portable Linux x86_64 v32.1.0 candidate is planned; validation is pending.
+Before using an approved package, compare its checksum with the
+[FACTOR release](https://github.com/ProjectFactor/FACTOR/releases) and verify
+any published signature. Back up wallets and stop a running FACTOR
+node fully before replacing executables. Extract the package into a new
+directory, check the executable version, and retain the previous data
+directory until the new node has caught up. See [wallet and data files](files.md).
 
-Linux builders must use the exact required GMP 6.3.0 and Crypto++ 8.6.0
-versions and inspect runtime library linkage on the target distribution.
-The GUI additionally depends on Qt and platform plugins. Source build
-instructions are in [build-unix.md](build-unix.md).
+The candidate targets `factornd`, `factorn-cli`, the other command-line tools,
+the wallet tool, and `factorn-qt`. Builders must use the exact required GMP
+6.3.0 and Crypto++ 8.6.0 versions, and check runtime library linkage. The GUI
+also needs Qt and its platform plugins. Source build instructions are in the
+[Unix build guide](build-unix.md).
 
-Read the release notes and verified checksums of an approved
-[FACTOR release](https://github.com/ProjectFactor/FACTOR/releases) before
-installing it. Bitcoin Core binaries and support resources do not serve
-the FACTOR chain.
+Read the [FACTOR release notes](release-notes.md) for the claim RPC change and
+the staged soft fork. Bitcoin Core binaries do not serve the FACTOR chain.

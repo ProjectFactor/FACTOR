@@ -1,9 +1,11 @@
 # FACTOR Core documentation
 
-This tree integrates Bitcoin Core v32.1 infrastructure with FACTOR's
-factoring proof of work, network identity, monetary rules, and Deadpool
-protocol. The source is merged into `main`; production use was approved by the
-maintainer. The [root README](../README.md) provides project and build guidance.
+This v32.1.0 release candidate integrates Bitcoin Core v32.1 infrastructure
+with FACTOR's factoring proof of work, network identity, monetary rules, and
+Deadpool protocol. The source is merged into `main`; Linux and Windows
+packages are planned for validation. The [root README](../README.md) provides
+project and build guidance. Read the [FACTOR release notes](release-notes.md) before an
+upgrade; a source merge does not establish network activation.
 
 ## FACTOR references
 
@@ -16,8 +18,8 @@ maintainer. The [root README](../README.md) provides project and build guidance.
 
 ## Build, data, and release guides
 
-- [Dependencies](dependencies.md) and [Unix build](build-unix.md)
-- [macOS build status](build-osx.md) and [Windows build status](build-windows.md)
+- [Dependencies](dependencies.md), [Unix build](build-unix.md), and [Linux installation](INSTALL_linux.md)
+- [Windows build and installation status](build-windows.md)
 - [FreeBSD](build-freebsd.md), [OpenBSD](build-openbsd.md), and [NetBSD](build-netbsd.md) build status
 - [Configuration](bitcoin-conf.md) and [data paths](files.md)
 - [FACTOR manpages](man/README.md)
