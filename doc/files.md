@@ -1,9 +1,9 @@
 # FACTOR data and installed files
 
-FACTOR uses its own data paths and configuration filename. This v32.1 tree is
-a pre-release port: production node, wallet tool, and GUI startup are guarded.
-Use validation binaries only with disposable data under
-`FACTOR_VALIDATION_ROOT`; do not point them at a live node's data.
+FACTOR uses its own data paths and configuration filename. The v32.1 source is
+merged into `main`. Specialized validation
+binaries still require disposable data under `FACTOR_VALIDATION_ROOT`; do not
+point those tools at a live node's data.
 
 ## Default data directory
 

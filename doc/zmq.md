@@ -2,7 +2,7 @@
 
 This inherited Bitcoin Core v32 interface carries FACTOR transaction bytes and
 FACTOR's 218-byte block headers. Subscribers must decode FACTOR serialization.
-The production node remains guarded during integration validation.
+Verify each subscriber against FACTOR serialization.
 
 [ZeroMQ](https://zeromq.org/) is a lightweight wrapper around TCP
 connections, inter-process communication, and shared-memory,

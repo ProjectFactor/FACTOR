@@ -1,8 +1,8 @@
 # Managing FACTOR wallets
 
-This guide applies to the FACTOR v32 integration. Its production node and
-wallet startup are guarded while the port is validated; use the supported
-FACTOR release for live funds. See [data paths](files.md) before handling files.
+This guide applies to the FACTOR v32 integration. Production use was approved.
+See [data paths](files.md) and back up wallets
+before handling live funds.
 
 ## 1. Backing Up and Restoring The Wallet
 

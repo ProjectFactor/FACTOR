@@ -2,7 +2,7 @@
 
 These instructions describe the v32 integration's Tor support. Use the
 network's configured P2P port: 30030 for mainnet, 42069 for testnet3, or 18444
-for regtest. Production startup is guarded while this port is validated.
+for regtest. Verify the intended network and proxy configuration before use.
 
 It is possible to run FACTOR Core as a Tor onion service, and connect to such services.
 

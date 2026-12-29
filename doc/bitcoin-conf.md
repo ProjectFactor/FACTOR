@@ -1,9 +1,9 @@
 # FACTOR `factorn.conf` configuration
 
 FACTOR's configuration filename is `factorn.conf`. It is read by `factornd`,
-`factorn-qt`, and `factorn-cli`. This v32.1 integration tree is pre-release:
-production node and GUI startup are guarded, and validation binaries require
-an isolated disposable data root. See the [root README](../README.md#status).
+`factorn-qt`, and `factorn-cli`. Specialized validation binaries require an
+isolated disposable data root.
+See the [root README](../README.md).
 
 The default configuration file is in the [base data directory](files.md).
 `-datadir` selects another data directory; `-conf` selects another file.

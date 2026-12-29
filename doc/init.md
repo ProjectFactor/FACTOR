@@ -2,9 +2,8 @@
 
 The [sample service files](../contrib/init/README.md) descend from Bitcoin Core
 init examples and use FACTOR binaries and paths. They are packaging examples,
-not a validated release. Production startup remains guarded in this v32 port;
-do not enable these services against chain data until the release gates in
-[release-process.md](release-process.md) are complete.
+not a validated release artifact. Review service paths and permissions
+before enabling a template.
 
 ## Linux defaults
 
@@ -46,4 +45,4 @@ The inherited Upstart and SysV variants have not been run on this port.
 launches `/usr/local/bin/factornd` as the current user. Its default data and
 configuration paths come from FACTOR: `~/Library/Application Support/Factorn`
 and `factorn.conf` within that directory. Review the executable path before
-installing the LaunchAgent. It is also subject to the production startup guard.
+installing the LaunchAgent and confirm the intended data directory.
