@@ -101,3 +101,8 @@ libbitcoinconsensus.pc
 contrib/devtools/split-debug.sh
 share/setup.nsi
 share/qt/Info.plist
+
+# Local v32 review notes
+/doc/factor-v32-release-audit.md
+/doc/factor-v32-upgrade.md
+/doc/release-process.md
