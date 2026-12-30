@@ -22,6 +22,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QPainter>
+#include <QProgressBar>
 #include <QRadialGradient>
 #include <QScreen>
 
@@ -126,6 +127,11 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     setFixedSize(r.size());
     move(QGuiApplication::primaryScreen()->geometry().center() - r.center());
 
+    m_progress_bar = new QProgressBar(this);
+    m_progress_bar->setGeometry(20, height() - 28, width() - 40, 16);
+    m_progress_bar->setRange(0, 0);
+    m_progress_bar->setTextVisible(false);
+
     installEventFilter(this);
 
     GUIUtil::handleCloseWindowShortcut(this);
@@ -172,10 +178,22 @@ static void InitMessage(SplashScreen *splash, const std::string &message)
 
 static void ShowProgress(SplashScreen *splash, const std::string &title, int nProgress, bool resume_possible)
 {
-    InitMessage(splash, title + std::string("\n") +
-            (resume_possible ? SplashScreen::tr("(press q to shutdown and continue later)").toStdString()
-                                : SplashScreen::tr("press q to shutdown").toStdString()) +
-            strprintf("\n%d", nProgress) + "%");
+    bool invoked = QMetaObject::invokeMethod(splash, "showProgress",
+        Qt::QueuedConnection,
+        Q_ARG(QString, QString::fromStdString(title)),
+        Q_ARG(int, nProgress),
+        Q_ARG(bool, resume_possible));
+    assert(invoked);
+}
+
+static void ShowStartupProgress(SplashScreen *splash, const std::string &title, int basis_points, bool resume_possible)
+{
+    bool invoked = QMetaObject::invokeMethod(splash, "showStartupProgress",
+        Qt::QueuedConnection,
+        Q_ARG(QString, QString::fromStdString(title)),
+        Q_ARG(int, basis_points),
+        Q_ARG(bool, resume_possible));
+    assert(invoked);
 }
 
 void SplashScreen::subscribeToCoreSignals()
@@ -186,6 +204,9 @@ void SplashScreen::subscribeToCoreSignals()
     });
     m_handler_show_progress = m_node->handleShowProgress([this](const std::string& title, int nProgress, bool resume_possible) {
         ShowProgress(this, title, nProgress, resume_possible);
+    });
+    m_handler_show_startup_progress = m_node->handleShowStartupProgress([this](const std::string& title, int basis_points, bool resume_possible) {
+        ShowStartupProgress(this, title, basis_points, resume_possible);
     });
     m_handler_init_wallet = m_node->handleInitWallet([this]() { handleLoadWallet(); });
 }
@@ -208,6 +229,7 @@ void SplashScreen::unsubscribeFromCoreSignals()
     // Disconnect signals from client
     m_handler_init_message->disconnect();
     m_handler_show_progress->disconnect();
+    m_handler_show_startup_progress->disconnect();
     for (const auto& handler : m_connected_wallet_handlers) {
         handler->disconnect();
     }
@@ -220,6 +242,56 @@ void SplashScreen::showMessage(const QString &message, int alignment, const QCol
     curMessage = message;
     curAlignment = alignment;
     curColor = color;
+    m_startup_progress_active = false;
+    m_startup_progress_title.clear();
+    m_progress_bar->setRange(0, 0);
+    m_progress_bar->setTextVisible(false);
+    update();
+}
+
+void SplashScreen::showProgress(const QString& title, int progress, bool resume_possible)
+{
+    if (m_startup_progress_active && !title.isEmpty() && title == m_startup_progress_title) return;
+    m_startup_progress_active = false;
+    m_startup_progress_title.clear();
+    m_progress_bar->setFormat("%p%");
+    if (!title.isEmpty()) {
+        curMessage = title + "\n" + (resume_possible ? tr("(press q to shutdown and continue later)") : tr("press q to shutdown"));
+    }
+    curAlignment = Qt::AlignBottom | Qt::AlignHCenter;
+    curColor = QColor(55, 55, 55);
+    if (progress == 0) {
+        curMessage += "\n0%";
+        m_progress_bar->setRange(0, 0);
+        m_progress_bar->setTextVisible(false);
+    } else {
+        m_progress_bar->setRange(0, 100);
+        m_progress_bar->setValue(progress);
+        m_progress_bar->setTextVisible(true);
+    }
+    update();
+}
+
+void SplashScreen::showStartupProgress(const QString& title, int basis_points, bool resume_possible)
+{
+    m_startup_progress_active = true;
+    m_startup_progress_title = title;
+    if (!title.isEmpty()) {
+        curMessage = title + "\n" + (resume_possible ? tr("(press q to shutdown and continue later)") : tr("press q to shutdown"));
+    }
+    curAlignment = Qt::AlignBottom | Qt::AlignHCenter;
+    curColor = QColor(55, 55, 55);
+    const QString percent = QString::number(basis_points / 100.0, 'f', 2) + "%";
+    if (basis_points == 0) {
+        curMessage += "\n" + percent;
+        m_progress_bar->setRange(0, 0);
+        m_progress_bar->setTextVisible(false);
+    } else {
+        m_progress_bar->setRange(0, 10000);
+        m_progress_bar->setFormat(percent);
+        m_progress_bar->setValue(basis_points);
+        m_progress_bar->setTextVisible(true);
+    }
     update();
 }
 
@@ -227,7 +299,7 @@ void SplashScreen::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
     painter.drawPixmap(0, 0, pixmap);
-    QRect r = rect().adjusted(5, 5, -5, -5);
+    QRect r = rect().adjusted(5, 5, -5, -35);
     painter.setPen(curColor);
     painter.drawText(r, curAlignment, curMessage);
 }

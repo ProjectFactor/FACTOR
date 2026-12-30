@@ -1991,7 +1991,18 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     }
 
     // Init indexes
-    for (auto index : node.indexes) if (!index->Init()) return false;
+    const bool optional_indexes_enabled{node.indexes.size() > 1}; // Deadpool index is always present.
+    if (optional_indexes_enabled) {
+        uiInterface.InitMessage(_("Initializing indexes…"));
+        uiInterface.ShowProgress(_("Initializing indexes…"), 0, false);
+    }
+    size_t initialized_indexes{0};
+    for (auto index : node.indexes) {
+        if (!index->Init()) return false;
+        if (optional_indexes_enabled) {
+            uiInterface.ShowProgress(_("Initializing indexes…"), static_cast<int>(++initialized_indexes * 100 / node.indexes.size()), false);
+        }
+    }
 
     // ********************************************************* Step 9: load wallet
     for (const auto& client : node.chain_clients) {
@@ -2007,9 +2018,15 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     if (chainman.m_blockman.IsPruneMode()) {
         if (chainman.m_blockman.m_blockfiles_indexed) {
             LOCK(cs_main);
-            for (const auto& chainstate : chainman.m_chainstates) {
+            const size_t chainstate_count{chainman.m_chainstates.size()};
+            if (chainstate_count > 0) {
                 uiInterface.InitMessage(_("Pruning blockstore…"));
+                uiInterface.ShowProgress(_("Pruning blockstore…"), 0, false);
+            }
+            size_t pruned_chainstates{0};
+            for (const auto& chainstate : chainman.m_chainstates) {
                 chainstate->PruneAndFlush();
+                uiInterface.ShowProgress(_("Pruning blockstore…"), static_cast<int>(++pruned_chainstates * 100 / chainstate_count), false);
             }
         }
     } else {
@@ -2143,6 +2160,11 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
      *
      * In these case it's connected by a call to ActivateBestChain() in the initload thread.
      */
+    const bool waiting_for_tip{WITH_LOCK(kernel_notifications.m_tip_block_mutex, return !kernel_notifications.TipBlock())};
+    if (waiting_for_tip) {
+        uiInterface.InitMessage(_("Preparing chain tip…"));
+        uiInterface.ShowProgress(_("Preparing chain tip…"), 0, false);
+    }
     {
         WAIT_LOCK(kernel_notifications.m_tip_block_mutex, lock);
         kernel_notifications.m_tip_block_cv.wait(lock, [&]() EXCLUSIVE_LOCKS_REQUIRED(kernel_notifications.m_tip_block_mutex) {
@@ -2153,6 +2175,7 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     if (ShutdownRequested(node)) {
         return true;
     }
+    if (waiting_for_tip) uiInterface.ShowProgress(_("Preparing chain tip…"), 100, false);
 
     // ********************************************************* Step 12: start node
 

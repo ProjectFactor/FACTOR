@@ -119,8 +119,16 @@ bool LoadWallets(WalletContext& context)
 {
     interfaces::Chain& chain = *context.chain;
     try {
+        const auto wallets{chain.getSettingsList("wallet")};
+        const std::string progress_title{_("Loading wallet…")};
+        if (!wallets.empty()) chain.showProgress(progress_title, 0, false);
+        size_t processed{0};
+        const auto report_processed = [&] {
+            ++processed;
+            chain.showProgress(progress_title, static_cast<int>(processed * 100 / wallets.size()), false);
+        };
         std::set<fs::path> wallet_paths;
-        for (const auto& wallet : chain.getSettingsList("wallet")) {
+        for (const auto& wallet : wallets) {
             if (!wallet.isStr()) {
                 chain.initError(_("Invalid value detected for '-wallet' or '-nowallet'. "
                                   "'-wallet' requires a string value, while '-nowallet' accepts only '1' to disable all wallets"));
@@ -128,6 +136,7 @@ bool LoadWallets(WalletContext& context)
             }
             const auto& name = wallet.get_str();
             if (!wallet_paths.insert(fs::PathFromString(name)).second) {
+                report_processed();
                 continue;
             }
             DatabaseOptions options;
@@ -139,14 +148,19 @@ bool LoadWallets(WalletContext& context)
             std::vector<bilingual_str> warnings;
             std::unique_ptr<WalletDatabase> database = MakeWalletDatabase(name, options, status, error);
             if (!database) {
-                if (status == DatabaseStatus::FAILED_NOT_FOUND) continue;
+                if (status == DatabaseStatus::FAILED_NOT_FOUND) {
+                    report_processed();
+                    continue;
+                }
                 if (status == DatabaseStatus::FAILED_LEGACY_DISABLED) {
                     // Inform user that legacy wallet is not loaded and suggest upgrade options
                     chain.initWarning(error);
+                    report_processed();
                     continue;
                 }
             }
             chain.initMessage(_("Loading wallet…"));
+            chain.showProgress(progress_title, static_cast<int>(processed * 100 / wallets.size()), false);
             std::shared_ptr<CWallet> pwallet = database ? CWallet::LoadExisting(context, name, std::move(database), error, warnings) : nullptr;
             if (!warnings.empty()) chain.initWarning(Join(warnings, Untranslated("\n")));
             if (!pwallet) {
@@ -156,6 +170,7 @@ bool LoadWallets(WalletContext& context)
 
             NotifyWalletLoaded(context, pwallet);
             AddWallet(context, pwallet);
+            report_processed();
         }
         return true;
     } catch (const std::runtime_error& e) {

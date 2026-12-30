@@ -3863,6 +3863,12 @@ bool CConnman::InitBinds(const Options& options)
 bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
 {
     AssertLockNotHeld(m_total_bytes_sent_mutex);
+    const std::string progress_title{_("Starting network threads…")};
+    const auto report_progress = [&](int percent) {
+        if (m_client_interface) m_client_interface->ShowProgress(progress_title, percent, false);
+    };
+    if (m_client_interface) m_client_interface->InitMessage(progress_title);
+    report_progress(0);
     Init(connOptions);
 
     if (fListen && !InitBinds(connOptions)) {
@@ -3896,10 +3902,6 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         LogInfo("%i block-relay-only anchors will be tried for connections.\n", m_anchors.size());
     }
 
-    if (m_client_interface) {
-        m_client_interface->InitMessage(_("Starting network threads…"));
-    }
-
     fAddressesInitialized = true;
 
     if (semOutbound == nullptr) {
@@ -3910,6 +3912,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         // initialize semaphore
         semAddnode = std::make_unique<std::counting_semaphore<>>(m_max_addnode);
     }
+    report_progress(25);
 
     //
     // Start threads
@@ -3933,6 +3936,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
 
     // Initiate manual connections
     threadOpenAddedConnections = std::thread(&util::TraceThread, "addcon", [this] { ThreadOpenAddedConnections(); });
+    report_progress(50);
 
     if (connOptions.m_use_addrman_outgoing && !connOptions.m_specified_outgoing.empty()) {
         if (m_client_interface) {
@@ -3960,6 +3964,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         threadPrivateBroadcast =
             std::thread(&util::TraceThread, "privbcast", [this] { ThreadPrivateBroadcast(); });
     }
+    report_progress(75);
 
     // Dump network addresses
     scheduler.scheduleEvery([this] { DumpAddresses(); }, DUMP_PEERS_INTERVAL);
@@ -3970,6 +3975,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         scheduler.scheduleEvery([this] { ASMapHealthCheck(); }, ASMAP_HEALTH_CHECK_INTERVAL);
     }
 
+    report_progress(100);
     return true;
 }
 

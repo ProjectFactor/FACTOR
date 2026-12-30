@@ -10,6 +10,7 @@
 #include <memory>
 
 class NetworkStyle;
+class QProgressBar;
 
 namespace interfaces {
 class Handler;
@@ -39,6 +40,8 @@ protected:
 public Q_SLOTS:
     /** Show message and progress */
     void showMessage(const QString &message, int alignment, const QColor &color);
+    void showProgress(const QString& title, int progress, bool resume_possible);
+    void showStartupProgress(const QString& title, int basis_points, bool resume_possible);
 
     /** Handle wallet load notifications. */
     void handleLoadWallet();
@@ -58,11 +61,15 @@ private:
     QString curMessage;
     QColor curColor;
     int curAlignment{0};
+    QProgressBar* m_progress_bar{nullptr};
+    QString m_startup_progress_title;
+    bool m_startup_progress_active{false};
 
     interfaces::Node* m_node = nullptr;
     bool m_shutdown = false;
     std::unique_ptr<interfaces::Handler> m_handler_init_message;
     std::unique_ptr<interfaces::Handler> m_handler_show_progress;
+    std::unique_ptr<interfaces::Handler> m_handler_show_startup_progress;
     std::unique_ptr<interfaces::Handler> m_handler_init_wallet;
     std::unique_ptr<interfaces::Handler> m_handler_load_wallet;
     std::list<std::unique_ptr<interfaces::Wallet>> m_connected_wallets;
