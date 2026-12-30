@@ -179,12 +179,13 @@ export GUIX_LD_WRAPPER_DISABLE_RPATH=yes
 # Source Tarball Building #
 ###########################
 
-GIT_ARCHIVE="${DIST_ARCHIVE_BASE}/${DISTNAME}.tar.gz"
+SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
+GIT_ARCHIVE="${DIST_ARCHIVE_BASE}/${DISTNAME}-${SOURCE_COMMIT}.tar.gz"
 
 # Create the source tarball if not already there
 if [ ! -e "$GIT_ARCHIVE" ]; then
     mkdir -p "$(dirname "$GIT_ARCHIVE")"
-    git archive --prefix="${DISTNAME}/" --output="$GIT_ARCHIVE" HEAD
+    git archive --prefix="${DISTNAME}/" --output="$GIT_ARCHIVE" "$SOURCE_COMMIT"
 fi
 
 mkdir -p "$OUTDIR"
