@@ -61,6 +61,21 @@ store_path() {
               --expression='s|"[[:space:]]*$||'
 }
 
+native_kernel_headers() {
+    local path
+    path="$(store_path linux-libre-headers)"
+    case "${path##*/}" in
+        *-linux-libre-headers-[0-9]*)
+            if [ -d "${path}/include" ]; then
+                printf '%s\n' "$path"
+                return 0
+            fi
+            ;;
+    esac
+    echo "Native linux-libre-headers are missing from the Guix environment" >&2
+    return 1
+}
+
 # Sanity check CROSS_*_PATH directories
 check_cross_paths() {
     local p paths
@@ -89,13 +104,14 @@ glibc_dynamic_linker() {
 gcc_toolchain() {
     # Set environment variables to point the NATIVE toolchain to the right
     # includes/libs
-    local NATIVE_GCC NATIVE_GCC_STATIC CROSS_GLIBC CROSS_GLIBC_STATIC CROSS_KERNEL CROSS_GCC CROSS_GCC_LIB_STORE CROSS_GCC_LIBS CROSS_GCC_LIB
+    local NATIVE_GCC NATIVE_GCC_STATIC NATIVE_KERNEL CROSS_GLIBC CROSS_GLIBC_STATIC CROSS_KERNEL CROSS_GCC CROSS_GCC_LIB_STORE CROSS_GCC_LIBS CROSS_GCC_LIB
 
     NATIVE_GCC="$(store_path gcc-toolchain)"
+    NATIVE_KERNEL="$(native_kernel_headers)"
 
     # Set native toolchain
-    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
-    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
+    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include -isystem ${NATIVE_KERNEL}/include"
+    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include -isystem ${NATIVE_KERNEL}/include"
     export CC_FOR_BUILD="${build_CC}"
 
     NATIVE_GCC_STATIC="$(store_path gcc-toolchain static)"
@@ -137,13 +153,14 @@ llvm_toolchain() {
 mingw_w64_toolchain() {
     # Set environment variables to point the NATIVE toolchain to the right
     # includes/libs
-    local NATIVE_GCC CROSS_GLIBC CROSS_GCC CROSS_GCC_LIB_STORE CROSS_GCC_LIBS CROSS_GCC_LIB
+    local NATIVE_GCC NATIVE_KERNEL CROSS_GLIBC CROSS_GCC CROSS_GCC_LIB_STORE CROSS_GCC_LIBS CROSS_GCC_LIB
 
     NATIVE_GCC="$(store_path gcc-toolchain)"
+    NATIVE_KERNEL="$(native_kernel_headers)"
 
     # Set native toolchain
-    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
-    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
+    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include -isystem ${NATIVE_KERNEL}/include"
+    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include -isystem ${NATIVE_KERNEL}/include"
     export CC_FOR_BUILD="${build_CC}"
 
     # Set environment variables to point the CROSS toolchain to the right
