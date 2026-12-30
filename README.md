@@ -1,12 +1,13 @@
-# FACTOR Core v32.1.0 release candidate
+# FACTOR Core v32.1.0
 
 FACTOR is an independent UTXO Layer-1 with factoring proof of work, Deadpool
 factorization bounties, and the FACT coin. It descends from Bitcoin Core v22.0.
-This source integrates Bitcoin Core v32.1 infrastructure while preserving
+This release integrates Bitcoin Core v32.1 infrastructure while preserving
 FACTOR's own consensus, network identity, monetary rules, and Deadpool.
-Linux and Windows release candidate binaries are planned for validation. A
-source merge or binary version does not establish publication or soft fork activation;
-see the [release notes](doc/release-notes.md) for the planned changes.
+Linux and Windows x86_64 release packages include the node, command-line
+tools, wallet tool, and GUI. Check the [release page][FACTOR releases] for
+published packages and checksums. Installing the software does not activate
+the Deadpool fee soft fork; see the [release notes](doc/release-notes.md).
 
 ## Use FACTOR from an AI agent
 

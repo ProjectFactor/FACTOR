@@ -1,11 +1,10 @@
 # FACTOR Core documentation
 
-This v32.1.0 release candidate integrates Bitcoin Core v32.1 infrastructure
-with FACTOR's factoring proof of work, network identity, monetary rules, and
-Deadpool protocol. The source is merged into `main`; Linux and Windows
-packages are planned for validation. The [root README](../README.md) provides
-project and build guidance. Read the [FACTOR release notes](release-notes.md) before an
-upgrade; a source merge does not establish network activation.
+FACTOR Core v32.1.0 integrates Bitcoin Core v32.1 infrastructure with FACTOR's
+factoring proof of work, network identity, monetary rules, and Deadpool
+protocol. The [root README](../README.md) provides project and build guidance.
+Read the [FACTOR release notes](release-notes.md) before an upgrade; installing
+the software does not activate the Deadpool fee soft fork.
 
 ## FACTOR references
 
