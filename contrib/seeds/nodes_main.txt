@@ -1,7 +1,10 @@
-# FACTOR fixed seed endpoints decoded from src/chainparamsseeds.h
+# FACTOR mainnet fixed seed endpoints (original entries retained)
 32yu3fvmq5ia4kno52tx4zimf4ivocyhdt3or6rtau6vs7djfof5nyqd.onion:30030
 cjgrwaerdr2ty7fn4h4ibtxdjqy4gf3cnwqw7nux3h2xkubywyj5gcqd.onion:30030
 wixi53ga4muoi7d6n6x4245netivdxflmhsdtzs325x7jvzykhznwhyd.onion:30030
 [2a01:7e00::f03c:93ff:fea1:affd]:30030
 178.79.171.40:30030
 74.208.28.151:30030
+62.84.176.247:30030
+185.32.162.191:30030
+[2a02:c207:2368:6664::1]:30030

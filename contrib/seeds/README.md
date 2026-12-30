@@ -1,9 +1,10 @@
 # FACTOR fixed seeds
 
-`src/chainparamsseeds.h` contains FACTOR mainnet and testnet3 fixed seeds. The
-`nodes_main.txt` and `nodes_test.txt` lists here were decoded from that checked-in
-header; generating from them preserves its serialized seed bytes. These are
-historical bootstrap endpoints, not a claim that every endpoint is live today.
+`src/chainparamsseeds.h` contains FACTOR mainnet and testnet3 fixed seeds.
+The original entries in `nodes_main.txt` and `nodes_test.txt` were decoded
+from the v6.0.43 header. These lists now drive `generate-seeds.py`, retaining
+those entries alongside additions. Seeds are bootstrap endpoints, not a claim
+that every endpoint is live today.
 FACTOR has no Signet or testnet4 network.
 
 To inspect the generated header without changing production source, run from
