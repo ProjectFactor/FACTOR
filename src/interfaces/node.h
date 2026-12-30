@@ -227,6 +227,10 @@ public:
     using ShowProgressFn = std::function<void(const std::string& title, int progress, bool resume_possible)>;
     virtual std::unique_ptr<Handler> handleShowProgress(ShowProgressFn fn) = 0;
 
+    //! Register handler for startup progress in hundredths of a percent.
+    using ShowStartupProgressFn = std::function<void(const std::string& title, int basis_points, bool resume_possible)>;
+    virtual std::unique_ptr<Handler> handleShowStartupProgress(ShowStartupProgressFn fn) = 0;
+
     //! Register handler for wallet loader constructed messages.
     using InitWalletFn = std::function<void()>;
     virtual std::unique_ptr<Handler> handleInitWallet(InitWalletFn fn) = 0;

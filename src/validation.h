@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -620,8 +621,8 @@ public:
     void InitAnnounceDB(size_t cache_size_bytes, bool in_memory, bool should_wipe);
     const CAnnounceDB* AnnounceDB() const { return m_announce_db.get(); }
 
-    /** Bring the announcement index to the persisted UTXO tip after replay. */
-    bool ReconcileAnnouncements() EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+    /** Bring the announcement index to the persisted UTXO tip after replay. Progress is in basis points (0..10000). */
+    bool ReconcileAnnouncements(std::function<void(int)> progress = {}) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 
     //! Initialize the in-memory coins cache (to be done after the health of the on-disk database
     //! is verified).

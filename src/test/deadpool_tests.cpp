@@ -26,6 +26,7 @@
 #include <test/util/setup_common.h>
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -657,15 +658,19 @@ BOOST_AUTO_TEST_CASE(announcement_unversioned_pruned_rejects_without_erasure)
   writable_db->Erase(uint8_t{'v'});
 
   bool reconciled{false};
+  std::vector<int> failed_progress;
   {
     LOCK(cs_main);
     CBlockIndex* withheld{chainman.ActiveChain()[1]};
     BOOST_REQUIRE(withheld->nStatus & BLOCK_HAVE_DATA);
     withheld->nStatus &= ~BLOCK_HAVE_DATA;
-    reconciled = chainstate.ReconcileAnnouncements();
+    reconciled = chainstate.ReconcileAnnouncements([&](int basis_points) { failed_progress.push_back(basis_points); });
     withheld->nStatus |= BLOCK_HAVE_DATA;
   }
   BOOST_CHECK(!reconciled);
+  BOOST_REQUIRE(!failed_progress.empty());
+  BOOST_CHECK_EQUAL(failed_progress.front(), 0);
+  BOOST_CHECK_LT(failed_progress.back(), 10000);
   uint32_t version;
   BOOST_CHECK(!db->ReadVersion(version));
   uint256 marker;
@@ -717,7 +722,13 @@ BOOST_AUTO_TEST_CASE(announcement_connect_reject_and_disconnect)
   BOOST_REQUIRE(writable_announce_db->CommitBlock(accepted.hashPrevBlock,
                                                   accepted_announcements, /*connect=*/false, /*checkpoint=*/true));
   BOOST_CHECK(!announce_db->ClaimExists(accepted_n_hash, accepted_claim_hash, 101, 101));
-  BOOST_REQUIRE(WITH_LOCK(cs_main, return chainstate.ReconcileAnnouncements()));
+  std::vector<int> catchup_progress;
+  BOOST_REQUIRE(WITH_LOCK(cs_main, return chainstate.ReconcileAnnouncements([&](int basis_points) { catchup_progress.push_back(basis_points); })));
+  BOOST_REQUIRE(!catchup_progress.empty());
+  BOOST_CHECK_EQUAL(catchup_progress.front(), 0);
+  BOOST_CHECK_EQUAL(catchup_progress.back(), 10000);
+  BOOST_CHECK(std::adjacent_find(catchup_progress.begin(), catchup_progress.end(),
+                                [](int left, int right) { return left >= right; }) == catchup_progress.end());
   BOOST_CHECK(announce_db->ClaimExists(accepted_n_hash, accepted_claim_hash, 101, 101));
 
   // Coinbase overpayment fails at the end of ConnectBlock, after the
@@ -730,7 +741,16 @@ BOOST_AUTO_TEST_CASE(announcement_connect_reject_and_disconnect)
   BOOST_REQUIRE(writable_announce_db->AddAnnouncements(stale_announcements));
   writable_announce_db->Erase(uint8_t{'v'});
   writable_announce_db->Erase(uint8_t{'T'});
-  BOOST_REQUIRE(WITH_LOCK(cs_main, return chainstate.ReconcileAnnouncements()));
+  std::vector<int> rebuild_progress;
+  BOOST_REQUIRE(WITH_LOCK(cs_main, return chainstate.ReconcileAnnouncements([&](int basis_points) { rebuild_progress.push_back(basis_points); })));
+  BOOST_REQUIRE(!rebuild_progress.empty());
+  BOOST_CHECK_EQUAL(rebuild_progress.front(), 0);
+  BOOST_CHECK_EQUAL(rebuild_progress.back(), 10000);
+  BOOST_CHECK(std::any_of(rebuild_progress.begin(), rebuild_progress.end(), [](int basis_points) {
+    return basis_points > 0 && basis_points < 10000 && basis_points % 100 != 0;
+  }));
+  BOOST_CHECK(std::adjacent_find(rebuild_progress.begin(), rebuild_progress.end(),
+                                [](int left, int right) { return left >= right; }) == rebuild_progress.end());
   BOOST_CHECK(announce_db->ClaimExists(accepted_n_hash, accepted_claim_hash, 101, 101));
   BOOST_CHECK(!announce_db->ClaimExists(rejected_n_hash, rejected_claim_hash, 102, 102));
   CBlock rejected = CreateBlock({rejected_tx}, coinbase_script);

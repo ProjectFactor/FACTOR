@@ -11,6 +11,7 @@
 #include <kernel/caches.h>
 #include <kernel/chainparams.h>
 #include <node/blockstorage.h>
+#include <node/interface_ui.h>
 #include <sync.h>
 #include <tinyformat.h>
 #include <txdb.h>
@@ -25,6 +26,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
 #include <vector>
 
 using kernel::CacheSizes;
@@ -34,7 +36,8 @@ namespace node {
 // to ChainstateManager::InitializeChainstate().
 static ChainstateLoadResult CompleteChainstateInitialization(
     ChainstateManager& chainman,
-    const ChainstateLoadOptions& options) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
+    const ChainstateLoadOptions& options,
+    const std::function<void(int)>& progress) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
 {
     if (chainman.m_interrupt) return {ChainstateLoadStatus::INTERRUPTED, {}};
 
@@ -45,6 +48,8 @@ static ChainstateLoadResult CompleteChainstateInitialization(
         if (chainman.m_interrupt) return {ChainstateLoadStatus::INTERRUPTED, {}};
         return {ChainstateLoadStatus::FAILURE, _("Error loading block database")};
     }
+    uiInterface.InitMessage(_("Loading chainstate…"));
+    progress(0);
 
     if (!chainman.BlockIndex().empty() &&
             !chainman.m_blockman.LookupBlockIndex(chainman.GetConsensus().hashGenesisBlock)) {
@@ -66,6 +71,7 @@ static ChainstateLoadResult CompleteChainstateInitialization(
     if (chainman.m_blockman.m_blockfiles_indexed && !chainman.LoadGenesisBlock()) {
         return {ChainstateLoadStatus::FAILURE, _("Error initializing block database")};
     }
+    progress(1000);
 
     auto is_coinsview_empty = [&](Chainstate& chainstate) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
         return options.wipe_chainstate_db || chainstate.CoinsTip().GetBestBlock().IsNull();
@@ -107,6 +113,7 @@ static ChainstateLoadResult CompleteChainstateInitialization(
             LogError("%s\n", err.what());
             return {ChainstateLoadStatus::FAILURE, _("Error opening coins database")};
         }
+        progress(2000);
 
         if (options.coins_error_cb) {
             chainstate->CoinsErrorCatcher().AddReadErrCallback(options.coins_error_cb);
@@ -128,6 +135,7 @@ static ChainstateLoadResult CompleteChainstateInitialization(
         // The on-disk coinsdb is now in a good state, create the cache
         chainstate->InitCoinsCache(chainman.m_total_coinstip_cache * init_cache_fraction);
         assert(chainstate->CanFlushToDisk());
+        progress(3000);
 
         if (!is_coinsview_empty(*chainstate)) {
             // LoadChainTip initializes the chain based on CoinsTip()'s best block
@@ -136,9 +144,11 @@ static ChainstateLoadResult CompleteChainstateInitialization(
             }
             assert(chainstate->m_chain.Tip() != nullptr);
         }
-        if (!chainstate->ReconcileAnnouncements()) {
+        progress(4000);
+        if (!chainstate->ReconcileAnnouncements([&](int basis_points) { progress(4000 + basis_points / 2); })) {
             return {ChainstateLoadStatus::FAILURE, _("Unable to reconcile the Deadpool announcement database with the chainstate. Restore complete block data and restart, or rebuild with -reindex.")};
         }
+        progress(9000);
     }
 
     // Populate setBlockIndexCandidates in a separate loop, after all LoadChainTip()
@@ -147,6 +157,7 @@ static ChainstateLoadResult CompleteChainstateInitialization(
     for (const auto& chainstate : chainman.m_chainstates) {
         chainstate->PopulateBlockIndexCandidates();
     }
+    progress(9500);
 
     const auto& chainstates{chainman.m_chainstates};
     if (std::any_of(chainstates.begin(), chainstates.end(),
@@ -154,11 +165,13 @@ static ChainstateLoadResult CompleteChainstateInitialization(
         return {ChainstateLoadStatus::FAILURE, strprintf(_("Witness data for blocks after height %d requires validation. Please restart with -reindex."),
                                                          chainman.GetConsensus().SegwitHeight)};
     };
+    progress(9700);
 
     // Now that chainstates are loaded and we're able to flush to
     // disk, rebalance the coins caches to desired levels based
     // on the condition of each chainstate.
     chainman.MaybeRebalanceCaches();
+    progress(9900);
 
     return {ChainstateLoadStatus::SUCCESS, {}};
 }
@@ -166,6 +179,20 @@ static ChainstateLoadResult CompleteChainstateInitialization(
 ChainstateLoadResult LoadChainstate(ChainstateManager& chainman, const CacheSizes& cache_sizes,
                                     const ChainstateLoadOptions& options)
 {
+    int last_progress{-1};
+    int last_whole_percent{-1};
+    const bilingual_str progress_title = _("Loading chainstate…");
+    const auto progress = [&](int basis_points) {
+        if (basis_points > last_progress) {
+            const int whole_percent{basis_points / 100};
+            if (whole_percent > last_whole_percent) {
+                chainman.GetNotifications().progress(progress_title, whole_percent, false);
+                last_whole_percent = whole_percent;
+            }
+            uiInterface.ShowStartupProgress(progress_title.translated, basis_points, false);
+            last_progress = basis_points;
+        }
+    };
     if (!chainman.AssumedValidBlock().IsNull()) {
         LogInfo("Assuming ancestors of block %s have valid signatures.", chainman.AssumedValidBlock().GetHex());
     } else {
@@ -203,7 +230,7 @@ ChainstateLoadResult LoadChainstate(ChainstateManager& chainman, const CacheSize
         assumeutxo_cs = nullptr;
     }
 
-    auto [init_status, init_error] = CompleteChainstateInitialization(chainman, options);
+    auto [init_status, init_error] = CompleteChainstateInitialization(chainman, options, progress);
     if (init_status != ChainstateLoadStatus::SUCCESS) {
         return {init_status, init_error};
     }
@@ -239,7 +266,7 @@ ChainstateLoadResult LoadChainstate(ChainstateManager& chainman, const CacheSize
         // for the fully validated chainstate.
         chainman.ActiveChainstate().ClearBlockIndexCandidates();
 
-        auto [init_status, init_error] = CompleteChainstateInitialization(chainman, options);
+        auto [init_status, init_error] = CompleteChainstateInitialization(chainman, options, progress);
         if (init_status != ChainstateLoadStatus::SUCCESS) {
             return {init_status, init_error};
         }
@@ -249,6 +276,7 @@ ChainstateLoadResult LoadChainstate(ChainstateManager& chainman, const CacheSize
            "Restart to resume normal initial block download, or try loading a different snapshot.")};
     }
 
+    progress(10000);
     return {ChainstateLoadStatus::SUCCESS, {}};
 }
 

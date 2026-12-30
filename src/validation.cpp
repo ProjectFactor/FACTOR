@@ -2132,10 +2132,23 @@ void Chainstate::InitAnnounceDB(size_t cache_size_bytes, bool in_memory, bool sh
     m_announce_db = std::make_unique<CAnnounceDB>(m_chainman.m_options.datadir, cache_size_bytes, in_memory, should_wipe);
 }
 
-bool Chainstate::ReconcileAnnouncements()
+bool Chainstate::ReconcileAnnouncements(std::function<void(int)> progress)
 {
     AssertLockHeld(::cs_main);
     if (!m_announce_db) return false;
+
+    int last_progress{-1};
+    const auto report_progress = [&](int basis_points) {
+        if (progress && basis_points > last_progress) {
+            progress(basis_points);
+            last_progress = basis_points;
+        }
+    };
+    const auto finish = [&](bool success) {
+        if (success) report_progress(10000);
+        return success;
+    };
+    report_progress(0);
 
     const CBlockIndex* const tip{m_chain.Tip()};
     const uint256 tip_hash{tip ? tip->GetBlockHash() : uint256::ZERO};
@@ -2183,7 +2196,7 @@ bool Chainstate::ReconcileAnnouncements()
         return m_announce_db->CommitBlock(hash, announcements, connect,
             /*checkpoint=*/!connect || index.nHeight % ANNOUNCE_DB_CHECKPOINT_INTERVAL == 0);
     };
-    const auto reconcile_fee = [&]() EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+    const auto reconcile_fee = [&](int start_basis_points) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
         // A separate marker prevents a v2 announcement database from being
         // treated as though it already contains the new fee sidecars.
         if (!tip || !DeploymentActiveAt(*tip, m_chainman, Consensus::DEPLOYMENT_DEADPOOL_FEE)) {
@@ -2195,21 +2208,30 @@ bool Chainstate::ReconcileAnnouncements()
         if (has_fee_marker && fee_marker == tip_hash) return true;
 
         int replay_from{activation_height};
+        const CBlockIndex* recorded{nullptr};
+        const CBlockIndex* common{nullptr};
         if (has_fee_marker && !fee_marker.IsNull()) {
-            const CBlockIndex* recorded{m_blockman.LookupBlockIndex(fee_marker)};
+            recorded = m_blockman.LookupBlockIndex(fee_marker);
             if (!recorded) {
                 LogError("Cannot locate Deadpool fee index marker %s\n", fee_marker.ToString());
                 return false;
             }
-            const CBlockIndex* common{m_chain.FindFork(*recorded)};
+            common = m_chain.FindFork(*recorded);
             if (!common) return false;
+            replay_from = std::max(replay_from, common->nHeight + 1);
+        }
+        const int64_t total = (recorded ? int64_t{recorded->nHeight} - common->nHeight : 0) +
+            std::max<int64_t>(0, int64_t{tip->nHeight} - replay_from + 1);
+        int64_t processed{0};
+        if (recorded) {
             for (const CBlockIndex* index = recorded; index && index != common; index = index->pprev) {
                 if (!have_data(index) || !apply(*index, /*connect=*/false)) {
                     LogError("Cannot rewind Deadpool fee metadata at height %d\n", index->nHeight);
                     return false;
                 }
+                ++processed;
+                if (progress && total > 0) report_progress(start_basis_points + static_cast<int>(processed * (9900 - start_basis_points) / total));
             }
-            replay_from = std::max(replay_from, common->nHeight + 1);
         }
         for (int height = replay_from; height <= tip->nHeight; ++height) {
             if (!have_data(m_chain[height])) {
@@ -2219,6 +2241,8 @@ bool Chainstate::ReconcileAnnouncements()
         }
         for (int height = replay_from; height <= tip->nHeight; ++height) {
             if (!apply(*m_chain[height], /*connect=*/true)) return false;
+            ++processed;
+            if (progress && total > 0) report_progress(start_basis_points + static_cast<int>(processed * (9900 - start_basis_points) / total));
         }
         return m_announce_db->SetTip(tip_hash) && m_announce_db->SetFeeTip(tip_hash);
     };
@@ -2229,14 +2253,16 @@ bool Chainstate::ReconcileAnnouncements()
                 LogError("Cannot rebuild Deadpool announcements: block data missing at height %d\n", height);
                 return false;
             }
+            if (progress) report_progress(static_cast<int>(int64_t{height} * 1000 / tip->nHeight));
         }
         LogInfo("Rebuilding Deadpool announcement database through height %d", tip ? tip->nHeight : -1);
         if (!m_announce_db->ResetForRebuild()) return false;
         for (int height = 1; tip && height <= tip->nHeight; ++height) {
             if (height % 10'000 == 0) LogInfo("Rebuilding Deadpool announcements at height %d", height);
             if (!apply(*m_chain[height], /*connect=*/true)) return false;
+            if (progress) report_progress(1000 + static_cast<int>(int64_t{height} * 8900 / tip->nHeight));
         }
-        return m_announce_db->SetTip(tip_hash) && m_announce_db->SetFeeTip(tip_hash);
+        return finish(m_announce_db->SetTip(tip_hash) && m_announce_db->SetFeeTip(tip_hash));
     };
 
     // v22 had no schema marker, and some old databases lost active entries
@@ -2244,7 +2270,7 @@ bool Chainstate::ReconcileAnnouncements()
     if (!has_version || version != CAnnounceDB::CURRENT_VERSION || !has_marker) {
         return rebuild();
     }
-    if (marker == tip_hash) return reconcile_fee();
+    if (marker == tip_hash) return finish(reconcile_fee(0));
     if (!tip) return rebuild();
 
     const CBlockIndex* marked_index{marker.IsNull() ? nullptr : m_blockman.LookupBlockIndex(marker)};
@@ -2276,14 +2302,22 @@ bool Chainstate::ReconcileAnnouncements()
     }
 
     LogInfo("Reconciling Deadpool announcements from %s to %s", marker.ToString(), tip_hash.ToString());
+    const int64_t total = (marked_index ? int64_t{marked_index->nHeight} - fork_height : 0) +
+        std::max<int64_t>(0, int64_t{tip->nHeight} - replay_height + 1);
+    int64_t processed{0};
     for (const CBlockIndex* index = marked_index; index && index != fork; index = index->pprev) {
         if (index->nHeight > 0 && !apply(*index, /*connect=*/false)) return false;
+        ++processed;
+        if (progress && total > 0) report_progress(static_cast<int>(processed * 6000 / total));
     }
     for (int height = replay_height; height <= tip->nHeight; ++height) {
         if (!apply(*m_chain[height], /*connect=*/true)) return false;
+        ++processed;
+        if (progress && total > 0) report_progress(static_cast<int>(processed * 6000 / total));
     }
     if (!m_announce_db->SetTip(tip_hash)) return false;
-    return reconcile_fee();
+    report_progress(6000);
+    return finish(reconcile_fee(6000));
 }
 
 void Chainstate::InitCoinsCache(size_t cache_size_bytes)

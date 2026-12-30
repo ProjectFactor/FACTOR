@@ -93,6 +93,9 @@ public:
      */
     btcsignals::signal<void(const std::string& title, int nProgress, bool resume_possible)> ShowProgress;
 
+    /** Startup progress in hundredths of a percent (0 through 10000). */
+    btcsignals::signal<void(const std::string& title, int basis_points, bool resume_possible)> ShowStartupProgress;
+
     /** New block has been accepted */
     btcsignals::signal<void(SynchronizationState, const CBlockIndex& block, double verification_progress)> NotifyBlockTip;
 
