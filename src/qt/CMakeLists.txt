@@ -13,6 +13,11 @@ endif()
 
 get_target_property(qt_lib_type Qt6::Core TYPE)
 
+if(qt_lib_type STREQUAL "STATIC_LIBRARY" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Fontconfig::Fontconfig)
+  find_package(EXPAT REQUIRED)
+  set_property(TARGET Fontconfig::Fontconfig APPEND PROPERTY INTERFACE_LINK_LIBRARIES "${EXPAT_LIBRARIES}")
+endif()
+
 function(import_plugins target)
   if(qt_lib_type STREQUAL "STATIC_LIBRARY")
     set(plugins Qt6::QMinimalIntegrationPlugin)
