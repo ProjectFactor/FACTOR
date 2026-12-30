@@ -1,12 +1,17 @@
 (use-modules (gnu packages)
+             ((gnu packages autotools) #:select (autoconf))
              ((gnu packages bash) #:select (bash-minimal))
+             ((gnu packages base) #:select (diffutils))
              ((gnu packages cmake) #:select (cmake-minimal))
              (gnu packages commencement)
-             ((gnu packages compression) #:select (gzip))
+             ((gnu packages compression) #:select (gzip unzip xz))
              (gnu packages cross-base)
+             ((gnu packages file) #:select (file))
+             ((gnu packages gawk) #:select (gawk))
              (gnu packages gcc)
              ((gnu packages linux) #:select (linux-libre-headers-6.1))
              (gnu packages llvm)
+             ((gnu packages m4) #:select (m4))
              (gnu packages mingw)
              ((gnu packages version-control) #:select (git-minimal))
              (guix build-system trivial)
@@ -269,18 +274,27 @@ chain for " target " development."))
         ;; Compression and archiving
         tar
         gzip
+        unzip
+        xz
         ;; Build tools
+        autoconf
         cmake-minimal
         gnu-make
+        m4
+        gawk
+        diffutils
+        file
         ;; Git
         git-minimal)
   (let ((target (getenv "HOST")))
     (cond ((string-suffix? "-mingw32" target)
            (list gcc-toolchain-14
+                 linux-libre-headers-6.1
                  (make-mingw-pthreads-cross-toolchain target)))
           ((string-contains target "-linux-")
            (list gcc-toolchain-14
                  (list gcc-toolchain-14 "static")
+                 linux-libre-headers-6.1
                  (make-bitcoin-cross-toolchain target)))
           ((string-contains target "darwin")
            (list clang-toolchain-19

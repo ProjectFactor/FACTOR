@@ -178,6 +178,7 @@ target_link_libraries(test_factorn
   bitcoin_cli
   bitcoin_node
   bitcoin_consensus
+  FACTOR::PlatformDeps
   minisketch
   secp256k1
   Boost::headers

@@ -94,8 +94,9 @@ gcc_toolchain() {
     NATIVE_GCC="$(store_path gcc-toolchain)"
 
     # Set native toolchain
-    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include"
-    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include"
+    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
+    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
+    export CC_FOR_BUILD="${build_CC}"
 
     NATIVE_GCC_STATIC="$(store_path gcc-toolchain static)"
     export LIBRARY_PATH="${NATIVE_GCC}/lib:${NATIVE_GCC_STATIC}/lib"
@@ -141,8 +142,9 @@ mingw_w64_toolchain() {
     NATIVE_GCC="$(store_path gcc-toolchain)"
 
     # Set native toolchain
-    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include"
-    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include"
+    export build_CC="${NATIVE_GCC}/bin/gcc -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
+    export build_CXX="${NATIVE_GCC}/bin/g++ -isystem ${NATIVE_GCC}/include/c++ -isystem ${NATIVE_GCC}/include -isystem ${GUIX_ENVIRONMENT}/include"
+    export CC_FOR_BUILD="${build_CC}"
 
     # Set environment variables to point the CROSS toolchain to the right
     # includes/libs for $HOST
