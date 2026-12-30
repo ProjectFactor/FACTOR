@@ -9,6 +9,7 @@
 #include <consensus/consensus.h>
 #include <consensus/merkle.h>
 #include <consensus/tx_verify.h>
+#include <deadpool/deadpool.h>
 #include <interfaces/mining.h>
 #include <interfaces/types.h>
 #include <kernel/chainparams.h>
@@ -804,6 +805,7 @@ void MinerTestingSetup::TestBurnPriority(const CScript& scriptPubKey, const std:
             n.back() = 1; // Canonical 161-bit Deadpool integer.
             const std::vector<unsigned char> claim_hash(32, marker);
             tx.vout.emplace_back(announce_burn, CScript() << OP_ANNOUNCE << claim_hash << n);
+            tx.vout.emplace_back(0, MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{1, uint256::ONE}));
         }
         tx.vout.emplace_back(input - fee - announce_burn, CScript() << OP_TRUE);
         return tx;
@@ -894,6 +896,7 @@ void MinerTestingSetup::TestDuplicateAnnouncements(const CScript& scriptPubKey, 
         for (int i = 0; i < output_count; ++i) {
             tx.vout.emplace_back(output_burn, CScript() << OP_ANNOUNCE << claim_hash << n);
         }
+        tx.vout.emplace_back(0, MakeDeadpoolFeeScript(CDeadpoolFeeCommitment{1, uint256::ONE}));
         tx.vout.emplace_back(value - fee - output_count * output_burn, CScript() << OP_TRUE);
         return tx;
     };
