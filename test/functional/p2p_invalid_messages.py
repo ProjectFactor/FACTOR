@@ -320,6 +320,16 @@ class InvalidMessagesTest(BitcoinTestFramework):
         with self.nodes[0].assert_debug_log(expected_msgs=MISBEHAVING_NONCONTINUOUS_HEADERS_MSGS):
             peer.send_without_ping(msg_headers(block_headers))
             peer.wait_for_disconnect()
+
+        # A sequence with both faults must fail the cheap continuity check first.
+        block_headers[-1].nP1 = 0
+        peer = self.nodes[0].add_p2p_connection(P2PInterface())
+        with self.nodes[0].assert_debug_log(
+            expected_msgs=MISBEHAVING_NONCONTINUOUS_HEADERS_MSGS,
+            unexpected_msgs=['header with invalid proof of work'],
+        ):
+            peer.send_without_ping(msg_headers([block_headers[0], block_headers[-1]]))
+            peer.wait_for_disconnect()
         self.nodes[0].disconnect_p2ps()
 
     def test_resource_exhaustion(self):
