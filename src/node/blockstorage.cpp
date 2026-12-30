@@ -118,7 +118,7 @@ bool BlockTreeDB::ReadFlag(const std::string& name, bool& fValue)
     return true;
 }
 
-bool BlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, std::function<CBlockIndex*(const uint256&)> insertBlockIndex, const util::SignalInterrupt& interrupt)
+bool BlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, std::function<CBlockIndex*(const uint256&)> insertBlockIndex, const util::SignalInterrupt& interrupt, std::function<void(int)> progress)
 {
     AssertLockHeld(::cs_main);
     std::unique_ptr<CDBIterator> pcursor(NewIterator());
@@ -128,6 +128,7 @@ bool BlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, s
     // would make startup impractical on the existing chain.
     constexpr uint32_t INDEX_POW_CHECK_RATE{100};
     FastRandomContext rng_pow_check;
+    int last_progress{0};
 
     // Load m_block_index
     while (pcursor->Valid()) {
@@ -157,6 +158,15 @@ bool BlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, s
                     !CheckProofOfWork(pindexNew->GetBlockHeader(), consensusParams)) {
                     LogError("%s: CheckProofOfWork failed: %s\n", __func__, pindexNew->ToString());
                     return false;
+                }
+
+                // Block-index keys are sorted by their uniformly distributed hash bytes.
+                // Their position in that keyspace estimates scan progress without another DB pass.
+                const uint32_t prefix{(uint32_t{key.second.begin()[0]} << 8) | key.second.begin()[1]};
+                const int percent{static_cast<int>(prefix * 80 / 65536)};
+                if (progress && percent > last_progress) {
+                    progress(percent);
+                    last_progress = percent;
                 }
 
                 pcursor->Next();
@@ -448,10 +458,20 @@ CBlockIndex* BlockManager::InsertBlockIndex(const uint256& hash)
 
 bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockhash)
 {
+    const bilingual_str progress_title = _("Loading block index…");
+    int last_progress{-1};
+    const auto report_progress = [&](int percent) {
+        if (percent > last_progress) {
+            m_opts.notifications.progress(progress_title, percent, false);
+            last_progress = percent;
+        }
+    };
+    report_progress(0);
     if (!m_block_tree_db->LoadBlockIndexGuts(
-            GetConsensus(), [this](const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return this->InsertBlockIndex(hash); }, m_interrupt)) {
+            GetConsensus(), [this](const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return this->InsertBlockIndex(hash); }, m_interrupt, report_progress)) {
         return false;
     }
+    report_progress(80);
 
     if (snapshot_blockhash) {
         const std::optional<AssumeutxoData> maybe_au_data = GetParams().AssumeutxoForBlockhash(*snapshot_blockhash);
@@ -483,6 +503,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
               CBlockIndexHeightOnlyComparator());
 
     CBlockIndex* previous_index{nullptr};
+    size_t processed{0};
     for (CBlockIndex* pindex : vSortedByHeight) {
         if (m_interrupt) return false;
         if (previous_index && pindex->nHeight > previous_index->nHeight + 1) {
@@ -530,6 +551,8 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
         if (pindex->pprev) {
             pindex->BuildSkip();
         }
+        ++processed;
+        report_progress(80 + static_cast<int>(processed * 19 / vSortedByHeight.size()));
     }
 
     return true;
@@ -613,6 +636,7 @@ bool BlockManager::LoadBlockIndexDB(const std::optional<uint256>& snapshot_block
     m_block_tree_db->ReadReindexing(fReindexing);
     if (fReindexing) m_blockfiles_indexed = false;
 
+    m_opts.notifications.progress(_("Loading block index…"), 100, false);
     return true;
 }
 
