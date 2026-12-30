@@ -350,6 +350,10 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
             QVERIFY(address.isEmpty());
             address = receiveRequestDialog->QObject::findChild<QLabel*>("address_content")->text();
             QVERIFY(!address.isEmpty());
+            QVERIFY(walletModel.validateAddress(address));
+            const CTxDestination destination{DecodeDestination(address.toStdString())};
+            QCOMPARE(QString::fromStdString(EncodeDestination(destination)), address);
+            QVERIFY(walletModel.wallet().isSpendable(destination));
 
             QCOMPARE(uri.count("amount=0.00000001"), 2);
             QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("amount_tag")->text(), QString("Amount:"));
