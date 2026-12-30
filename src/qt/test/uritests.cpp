@@ -6,8 +6,14 @@
 
 #include <qt/guiutil.h>
 #include <qt/bitcoinunits.h>
+#include <qt/paymentserver.h>
 #include <qt/walletmodel.h>
 
+#include <QCoreApplication>
+#include <QDataStream>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QTimer>
 #include <QUrl>
 
 void URITests::uriTests()
@@ -110,4 +116,67 @@ void URITests::uriTests()
     QVERIFY(rv.address == QString("175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W"));
     QVERIFY(rv.amount == 10000000000LL);
     QVERIFY(rv.label == QString("%3F"));
+
+    PaymentServer server(nullptr);
+    QLocalServer* listener = server.findChild<QLocalServer*>();
+    QVERIFY(listener);
+    QVERIFY(listener->isListening());
+    server.uiReady();
+    int received_count{0};
+    QString received_address;
+    connect(&server, &PaymentServer::receivedPaymentRequest, &server, [&](const SendCoinsRecipient& recipient) {
+        ++received_count;
+        received_address = recipient.address;
+    });
+
+    QByteArray frame;
+    QDataStream out(&frame, QIODevice::WriteOnly);
+    out.setVersion(QDataStream::Qt_4_0);
+    out << factor_uri;
+
+    QLocalSocket idle;
+    idle.connectToServer(listener->serverName());
+    QTRY_COMPARE_WITH_TIMEOUT(idle.state(), QLocalSocket::ConnectedState, 1000);
+    bool responsive{false};
+    QTimer::singleShot(0, &server, [&] { responsive = true; });
+    QTRY_VERIFY_WITH_TIMEOUT(responsive, 1000);
+    QCOMPARE(received_count, 0);
+    idle.abort();
+
+    QLocalSocket partial;
+    partial.connectToServer(listener->serverName());
+    QTRY_COMPARE_WITH_TIMEOUT(partial.state(), QLocalSocket::ConnectedState, 1000);
+    QCOMPARE(partial.write(frame.left(2)), 2LL);
+    partial.flush();
+    partial.disconnectFromServer();
+    QCoreApplication::processEvents();
+    QCOMPARE(received_count, 0);
+
+    QLocalSocket valid;
+    valid.connectToServer(listener->serverName());
+    QTRY_COMPARE_WITH_TIMEOUT(valid.state(), QLocalSocket::ConnectedState, 1000);
+    QCOMPARE(valid.write(frame.left(2)), 2LL);
+    valid.flush();
+    QCoreApplication::processEvents();
+    QCOMPARE(received_count, 0);
+    QCOMPARE(valid.write(frame.mid(2, 3)), 3LL);
+    valid.flush();
+    QCoreApplication::processEvents();
+    QCOMPARE(received_count, 0);
+    QCOMPARE(valid.write(frame.mid(5)), static_cast<qint64>(frame.size() - 5));
+    valid.flush();
+    QTRY_COMPARE_WITH_TIMEOUT(received_count, 1, 1000);
+    QCOMPARE(received_address, regtest_address);
+
+    QLocalSocket oversized;
+    oversized.connectToServer(listener->serverName());
+    QTRY_COMPARE_WITH_TIMEOUT(oversized.state(), QLocalSocket::ConnectedState, 1000);
+    QByteArray oversized_frame;
+    QDataStream oversized_out(&oversized_frame, QIODevice::WriteOnly);
+    oversized_out.setVersion(QDataStream::Qt_4_0);
+    oversized_out << quint32(64 * 1024);
+    QCOMPARE(oversized.write(oversized_frame), static_cast<qint64>(oversized_frame.size()));
+    oversized.flush();
+    QTRY_COMPARE_WITH_TIMEOUT(oversized.state(), QLocalSocket::UnconnectedState, 1000);
+    QCOMPARE(received_count, 1);
 }

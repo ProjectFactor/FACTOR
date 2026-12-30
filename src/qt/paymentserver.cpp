@@ -30,10 +30,13 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QStringList>
+#include <QTimer>
 #include <QUrlQuery>
 
 const int BITCOIN_IPC_CONNECT_TIMEOUT = 1000; // milliseconds
 const QString FACTOR_URI_PREFIX("factor:");
+static constexpr qint64 MAX_URI_IPC_BYTES = 64 * 1024;
+static constexpr int URI_IPC_READ_TIMEOUT = 10 * 1000; // milliseconds
 
 //
 // Create a name that is unique for:
@@ -245,22 +248,59 @@ void PaymentServer::handleURIOrFile(const QString& s)
 
 void PaymentServer::handleURIConnection()
 {
-    QLocalSocket *clientConnection = uriServer->nextPendingConnection();
+    QLocalSocket* clientConnection = uriServer->nextPendingConnection();
+    if (!clientConnection) return;
 
-    while (clientConnection->bytesAvailable() < (int)sizeof(quint32))
-        clientConnection->waitForReadyRead();
+    auto buffer = std::make_shared<QByteArray>();
+    auto complete = std::make_shared<bool>(false);
+    QTimer* timeout = new QTimer(clientConnection);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, clientConnection, &QLocalSocket::abort);
 
-    connect(clientConnection, &QLocalSocket::disconnected, clientConnection, &QLocalSocket::deleteLater);
+    const auto readMessage = [this, clientConnection, buffer, complete, timeout] {
+        if (*complete) return;
+        if (clientConnection->bytesAvailable() > MAX_URI_IPC_BYTES - buffer->size()) {
+            *complete = true;
+            clientConnection->abort();
+            return;
+        }
+        buffer->append(clientConnection->readAll());
+        if (buffer->size() < static_cast<qsizetype>(sizeof(quint32))) return;
 
-    QDataStream in(clientConnection);
-    in.setVersion(QDataStream::Qt_4_0);
-    if (clientConnection->bytesAvailable() < (int)sizeof(quint16)) {
-        return;
-    }
-    QString msg;
-    in >> msg;
+        QDataStream lengthStream(buffer.get(), QIODevice::ReadOnly);
+        lengthStream.setVersion(QDataStream::Qt_4_0);
+        quint32 length;
+        lengthStream >> length;
+        if (length > MAX_URI_IPC_BYTES - static_cast<qint64>(sizeof(quint32)) || length % sizeof(quint16) != 0) {
+            *complete = true;
+            clientConnection->abort();
+            return;
+        }
+        if (buffer->size() < static_cast<qsizetype>(sizeof(quint32)) + length) return;
 
-    handleURIOrFile(msg);
+        QDataStream in(buffer.get(), QIODevice::ReadOnly);
+        in.setVersion(QDataStream::Qt_4_0);
+        QString msg;
+        in >> msg;
+        if (in.status() != QDataStream::Ok) {
+            *complete = true;
+            clientConnection->abort();
+            return;
+        }
+
+        *complete = true;
+        timeout->stop();
+        clientConnection->disconnectFromServer();
+        handleURIOrFile(msg);
+    };
+    connect(clientConnection, &QLocalSocket::readyRead, this, readMessage);
+    connect(clientConnection, &QLocalSocket::disconnected, this, [clientConnection, readMessage] {
+        readMessage();
+        clientConnection->deleteLater();
+    });
+    timeout->start(URI_IPC_READ_TIMEOUT);
+    readMessage();
+    if (clientConnection->state() == QLocalSocket::UnconnectedState) clientConnection->deleteLater();
 }
 
 void PaymentServer::setOptionsModel(OptionsModel *_optionsModel)
