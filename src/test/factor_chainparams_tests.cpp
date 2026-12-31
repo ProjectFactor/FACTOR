@@ -43,7 +43,7 @@ BOOST_AUTO_TEST_CASE(network_identity_and_deployments)
     BOOST_CHECK_EQUAL(main->Bech32HRP(), "fact");
     BOOST_CHECK_EQUAL(test->Bech32HRP(), "tfact");
     BOOST_CHECK_EQUAL(regtest->Bech32HRP(), "bcrt");
-    BOOST_CHECK_EQUAL(main->FixedSeeds().size(), 144U);
+    BOOST_CHECK_EQUAL(main->FixedSeeds().size(), 180U);
     BOOST_CHECK_EQUAL(test->FixedSeeds().size(), 136U);
     BOOST_CHECK(regtest->FixedSeeds().empty());
     BOOST_CHECK_EQUAL(main->DNSSeeds().size(), 10U);

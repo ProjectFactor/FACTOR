@@ -384,7 +384,7 @@ class MiningTest(BitcoinTestFramework):
         assert_raises_rpc_error(-8, "getblocktemplate must be called with the segwit rule set", node.getblocktemplate, {})
 
         self.log.info("getblocktemplate: result should set the right rules")
-        assert_equal(['csv', '!segwit', 'taproot', 'asert', 'interim_daa', 'testdummy'],
+        assert_equal(['csv', '!segwit', 'taproot', 'asert', 'deadpool_fee', 'interim_daa', 'testdummy'],
                      self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS)['rules'])
 
         self.log.info("submitblock: Test block decode failure")

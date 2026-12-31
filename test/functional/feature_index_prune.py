@@ -163,15 +163,17 @@ class FeatureIndexPruneTest(BitcoinTestFramework):
             self.stop_node(i)
 
         self.log.info("make sure we get an init error when starting the nodes again with the indices")
-        filter_msg = "Error: basic block filter index best block of the index goes beyond pruned data (including undo data). Please disable the index or reindex (which will download the whole blockchain again)"
-        stats_msg = "Error: coinstatsindex best block of the index goes beyond pruned data (including undo data). Please disable the index or reindex (which will download the whole blockchain again)"
-        end_msg = f"{os.linesep}Error: A fatal internal error occurred, see debug.log for details: Failed to start indexes, shutting down…"
-        for i, msg in enumerate([filter_msg, stats_msg, filter_msg]):
-            self.nodes[i].assert_start_raises_init_error(extra_args=self.extra_args[i], expected_msg=msg+end_msg)
+        for i, name in enumerate(["basic block filter index", "coinstatsindex", "basic block filter index"]):
+            self.nodes[i].assert_start_raises_init_error(
+                extra_args=self.extra_args[i],
+                expected_msg=f"Error: {name} cannot resume because required block data is pruned. Restore full block data and reindex.")
 
         self.log.info("fetching the missing blocks with getblockfrompeer doesn't work for block filter index and coinstatsindex")
         # Only checking the first two nodes since this test takes a long time
         # and the third node is kind of redundant in this context
+        filter_msg = "Error: basic block filter index best block of the index goes beyond pruned data (including undo data). Please disable the index or reindex (which will download the whole blockchain again)"
+        stats_msg = "Error: coinstatsindex best block of the index goes beyond pruned data (including undo data). Please disable the index or reindex (which will download the whole blockchain again)"
+        end_msg = f"{os.linesep}Error: A fatal internal error occurred, see debug.log for details: Failed to start indexes, shutting down…"
         for i, msg in enumerate([filter_msg, stats_msg]):
             self.restart_node(i, extra_args=["-prune=1", "-fastprune"])
             node = self.nodes[i]
@@ -188,8 +190,7 @@ class FeatureIndexPruneTest(BitcoinTestFramework):
             for bh in hashes:
                 self.wait_until(lambda: self.check_for_block(i, bh), timeout=10)
 
-            # Upon restart we expect the same errors as previously although all
-            # necessary blocks have been fetched. Both indices need the undo
+            # Both indices still need the undo
             # data of the blocks to be available as well and getblockfrompeer
             # can not provide that.
             self.stop_node(i)
