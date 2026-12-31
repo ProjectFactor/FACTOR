@@ -308,10 +308,11 @@ class Binaries:
     def _argv(self, command, bin_path, *, need_ipc=False, use_gui=False):
         """Return argv array that should be used to invoke the command.
 
-        It either uses the bitcoin wrapper executable (if BITCOIN_CMD, need_ipc,
-        or use_gui are set), or the direct binary path (bitcoind, etc). When
-        bin_dir is set (by tests calling binaries from previous releases) it
-        always uses the direct path.
+        It uses the bitcoin wrapper executable for BITCOIN_CMD, IPC, or GUI
+        tests when the wrapper is built. Otherwise, GUI tests use factorn-qt
+        directly, and other tests use their direct binary paths. When bin_dir
+        is set (by tests calling binaries from previous releases), it always
+        uses the direct path.
 
         The returned args include valgrind, except when bin_dir is set
         (previous releases). Also, valgrind will only apply to the bitcoin
@@ -325,6 +326,8 @@ class Binaries:
             # The production multiprocess node is gated while the port is
             # validated. Exercise IPC with its isolated validation build.
             return self.valgrind_cmd + [self.paths.factor_ipc_validation_bin]
+        elif use_gui and not need_ipc and self.paths.bitcoin_cmd is None and not self.paths.build_bitcoin_bin:
+            return self.valgrind_cmd + [self.paths.factor_gui_bin]
         elif self.paths.bitcoin_cmd is not None or need_ipc or use_gui:
             # If the current test needs IPC or GUI functionality, use the
             # bitcoin wrapper binary and add appropriate options.
@@ -343,6 +346,7 @@ def get_binary_paths(config):
         "factorn": "BITCOIN_BIN",
         "factorn-node-validation": "FACTOR_IPC_VALIDATION_BIN",
         "factorn-qt-validation": "FACTOR_GUI_VALIDATION_BIN",
+        "factorn-qt": "FACTOR_GUI_BIN",
         "factornd": "BITCOIND",
         "bench_factorn": "BITCOIN_BENCH",
         "factorn-cli": "BITCOINCLI",
@@ -362,6 +366,7 @@ def get_binary_paths(config):
     # BITCOIN_CMD environment variable can be specified to invoke bitcoin
     # wrapper binary instead of other executables.
     paths.bitcoin_cmd = shlex.split(os.getenv("BITCOIN_CMD", "")) or None
+    paths.build_bitcoin_bin = config.getboolean("components", "BUILD_BITCOIN_BIN")
     return paths
 
 

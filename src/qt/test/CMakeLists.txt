@@ -22,6 +22,7 @@ target_link_libraries(test_factorn-qt
   test_util
   bitcoin_node
   Boost::headers
+  Qt6::Network
   Qt6::Test
 )
 
