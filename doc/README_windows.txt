@@ -1,15 +1,16 @@
-FACTOR Core v32.1 integration
-============================
+FACTOR Core v32.1.0 for Windows x86_64
+======================================
 
-Production use of the v32.1 source was approved. Native Windows release
-artifacts and platform checks remain pending.
+The release provides a ZIP with the node, wallet, GUI, and command-line tools.
+The node (factornd.exe) and GUI (factorn-qt.exe) are also available as separate
+downloads. These binaries were cross-built and their packages were checked.
+Native Windows execution, including the GUI, has not been verified for this
+release.
 
 FACTOR is an independent UTXO chain with factoring proof of work, its own
 monetary rules, and Deadpool factorization bounties. FACT is the native coin.
 
-For released software, read the release notes and verify artifacts at:
+Read the release notes and verify each download against SHA256SUMS at:
 https://github.com/ProjectFactor/FACTOR/releases
 
 The official project website is https://projectfactor.io/.
-Native Windows build and packaging status is documented in
-doc/build-windows-msvc.md in the source tree.

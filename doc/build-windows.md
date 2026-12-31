@@ -2,15 +2,18 @@
 
 The Windows x86_64 v32.1.0 archive is cross-built and includes `factornd`,
 `factorn-cli`, `factorn-tx`, `factorn-util`, `factorn-wallet`, and `factorn-qt`.
-It does not include an installer. The node's version command was checked under
-Wine; native Windows GUI behavior has not been verified.
+The release also offers `factornd.exe` and `factorn-qt.exe` as separate
+downloads. It does not include an installer. The packages passed checksum,
+binary security, and dependency checks; native Windows execution has not been
+verified for this release.
 
-Before installing a published package, compare its checksum with the
+Before installing any published download, compare its checksum with the
 [FACTOR release](https://github.com/ProjectFactor/FACTOR/releases) and verify
 any published signature. Back up wallets and stop the running FACTOR node
-before replacing executables. Extract the archive into a new directory, check
-the executable version and GUI startup, and keep the existing data directory
-until the new node has started and caught up. See [wallet and data files](files.md)
+before replacing executables. Extract the archive into a new directory, or
+save a separate executable where you want to run it. Check the executable
+version and GUI startup, and keep the existing data directory until the new
+node has started and caught up. See [wallet and data files](files.md)
 and the [FACTOR release notes](release-notes.md).
 
 For a Linux build inside WSL, keep the source and build tree in the WSL
