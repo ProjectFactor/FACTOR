@@ -101,7 +101,7 @@ def prepare_tests():
     content = "\n".join(lines) + "\n"
     config_path.write_text(content)
     print(content)
-    run([sys.executable, "-m", "pip", "install", "pyzmq"])
+    run([sys.executable, "-m", "pip", "install", "pyzmq", "sympy"])
 
     dest = workspace / "unit_test_data"
     download_script_assets(dest)
