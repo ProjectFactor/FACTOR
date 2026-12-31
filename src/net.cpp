@@ -3863,13 +3863,13 @@ bool CConnman::InitBinds(const Options& options)
 bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
 {
     AssertLockNotHeld(m_total_bytes_sent_mutex);
+    Init(connOptions);
     const std::string progress_title{_("Starting network threads…")};
     const auto report_progress = [&](int percent) {
         if (m_client_interface) m_client_interface->ShowProgress(progress_title, percent, false);
     };
     if (m_client_interface) m_client_interface->InitMessage(progress_title);
     report_progress(0);
-    Init(connOptions);
 
     if (fListen && !InitBinds(connOptions)) {
         if (m_client_interface) {
