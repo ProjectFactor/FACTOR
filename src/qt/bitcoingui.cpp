@@ -192,6 +192,7 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 
     // Progress bar and label for blocks download
     progressBarLabel = new QLabel();
+    progressBarLabel->setObjectName("progressBarLabel");
     progressBarLabel->setVisible(false);
     progressBar = new GUIUtil::ProgressBar();
     progressBar->setAlignment(Qt::AlignCenter);
@@ -1104,6 +1105,14 @@ void BitcoinGUI::updateNetworkState()
 void BitcoinGUI::setNumConnections(int count)
 {
     updateNetworkState();
+    if (!clientModel || progressBarLabel->isHidden() || m_node.isLoadingBlocks()) return;
+
+    const QString connecting = tr("Connecting to peers…");
+    const QString synchronizing = tr("Synchronizing with network…");
+    const QString current = progressBarLabel->text();
+    if (current == connecting || current == synchronizing) {
+        progressBarLabel->setText(count > 0 ? synchronizing : connecting);
+    }
 }
 
 void BitcoinGUI::setNetworkActive(bool network_active)

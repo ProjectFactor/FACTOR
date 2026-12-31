@@ -15,6 +15,8 @@
 #include <validation.h>
 
 #include <QAction>
+#include <QDateTime>
+#include <QLabel>
 #include <QLineEdit>
 #include <QRegularExpression>
 #include <QScopedPointer>
@@ -76,6 +78,25 @@ void AppTests::appTests()
 void AppTests::guiTests(BitcoinGUI* window)
 {
     HandleCallback callback{"guiTests", *this};
+
+    window->setNumBlocks(0, QDateTime::currentDateTime().addSecs(-2 * 60 * 60), 0.5,
+                         SyncType::BLOCK_SYNC, SynchronizationState::INIT_DOWNLOAD);
+    QLabel* progress_label = window->findChild<QLabel*>("progressBarLabel");
+    QVERIFY(progress_label);
+    QVERIFY(!progress_label->isHidden());
+    QCOMPARE(progress_label->text(), BitcoinGUI::tr("Connecting to peers…"));
+
+    window->setNumConnections(1);
+    QCOMPARE(progress_label->text(), BitcoinGUI::tr("Synchronizing with network…"));
+    window->setNumConnections(0);
+    QCOMPARE(progress_label->text(), BitcoinGUI::tr("Connecting to peers…"));
+
+    window->setNumBlocks(0, QDateTime::currentDateTime(), 1.0,
+                         SyncType::BLOCK_SYNC, SynchronizationState::POST_INIT);
+    QVERIFY(progress_label->isHidden());
+    window->setNumConnections(1);
+    QVERIFY(progress_label->isHidden());
+
     connect(window, &BitcoinGUI::consoleShown, this, &AppTests::consoleTests);
     expectCallback("consoleTests");
     QAction* action = window->findChild<QAction*>("openRPCConsoleAction");
